@@ -228,7 +228,7 @@ fn empty_module_reason(
     // Hints for the common environment-shaped absences; everything
     // else is a device/source the collector could not find or read.
     Cow::Borrowed(match mod_id {
-        id if linux_only(id) => match () {
+        id if linux_only(id) && !cfg!(target_os = "linux") => match () {
             #[cfg(target_os = "macos")]
             () => "not available on macOS (Linux only)",
             #[cfg(target_os = "windows")]
@@ -236,7 +236,7 @@ fn empty_module_reason(
             #[cfg(not(any(target_os = "macos", target_os = "windows")))]
             () => "not available on this OS (Linux only)",
         },
-        id if unix_only(id) => match () {
+        id if unix_only(id) && !cfg!(unix) => match () {
             #[cfg(target_os = "windows")]
             () => "not available on Windows (Unix only)",
             #[cfg(not(target_os = "windows"))]

@@ -199,6 +199,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
         with:
@@ -214,6 +216,8 @@ jobs:
           ls -lh dist
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
+          elif [ -f CHANGELOG.md ]; then
+            gh release create "$TAG" dist/* --title "$TAG" --notes-file CHANGELOG.md
           else
             gh release create "$TAG" dist/* --title "$TAG" --generate-notes
           fi
