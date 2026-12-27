@@ -2,12 +2,18 @@
 
 pub mod collectors;
 pub mod content;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod detail;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod hardware;
 pub mod key_labels;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod network;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod peripherals;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod system;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod visual;
 pub use collectors::*;
 

@@ -73,59 +73,31 @@ fn rss_leader_with_budget(proc_dir: &Path, budget: usize) -> Option<(Leader, usi
     }
 
     let mut pids: Vec<u32> = Vec::with_capacity(512);
-    let mut dent_buf = [0u8; 8192];
-
-    loop {
-        let nread = unsafe {
-            libc::syscall(
-                libc::SYS_getdents64,
-                fd,
-                dent_buf.as_mut_ptr(),
-                dent_buf.len(),
-            )
-        };
-        if nread <= 0 {
-            break;
+    crate::utils::scan_dir_fd_typed_while(fd, |name, _, _| {
+        if name.is_empty() || name.len() > 10 {
+            return true;
         }
-        let nread = nread as usize;
-        let mut pos = 0;
-        while pos + 19 < nread {
-            let reclen = u16::from_ne_bytes([dent_buf[pos + 16], dent_buf[pos + 17]]) as usize;
-            if reclen == 0 || pos + reclen > nread {
+        let mut pid = 0u32;
+        let mut valid = true;
+        for &digit in name {
+            if !digit.is_ascii_digit() {
+                valid = false;
                 break;
             }
-            let name_bytes = &dent_buf[pos + 19..pos + reclen];
-            let name_len = name_bytes
-                .iter()
-                .position(|&b| b == 0)
-                .unwrap_or(name_bytes.len());
-            let name = &name_bytes[..name_len];
-            pos += reclen;
-
-            if name.is_empty() || name.len() > 10 {
-                continue;
-            }
-            let mut pid = 0u32;
-            let mut valid = true;
-            for &digit in name {
-                if !digit.is_ascii_digit() {
-                    valid = false;
-                    break;
-                }
-                let Some(next) = pid
-                    .checked_mul(10)
-                    .and_then(|value| value.checked_add((digit - b'0') as u32))
-                else {
-                    valid = false;
-                    break;
-                };
-                pid = next;
-            }
-            if valid {
-                pids.push(pid);
-            }
+            let Some(next) = pid
+                .checked_mul(10)
+                .and_then(|value| value.checked_add((digit - b'0') as u32))
+            else {
+                valid = false;
+                break;
+            };
+            pid = next;
         }
-    }
+        if valid {
+            pids.push(pid);
+        }
+        true
+    });
     let scan_chunk = |chunk: &[u32]| -> (Option<Leader>, usize) {
         let mut rel_path = [0u8; 32];
         let mut buf = [0u8; 256];

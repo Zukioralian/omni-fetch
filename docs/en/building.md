@@ -2,7 +2,7 @@
 
 [Русский](../ru/building.md) | [README](../../README.md)
 
-omnifetch builds with Cargo. It targets Linux and depends on the `libc` crate plus the Rust standard library.
+omnifetch builds with Cargo. It targets Linux and macOS (`cfg(target_os = "linux")` / `cfg(target_os = "macos")`) and depends on the `libc` crate plus the Rust standard library. On macOS the collectors use sysctl, IOKit, and POSIX APIs instead of procfs/sysfs.
 
 ## Prerequisites
 
@@ -53,7 +53,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-The test suite covers library and binary targets. Formatting and lint checks don't replace runtime verification of output, configuration diagnostics, JSON validity, privacy masking, and cache behavior.
+The test suite covers library and binary targets. Formatting and lint checks don't replace runtime verification of output, configuration diagnostics, JSON validity, privacy masking, and cache behavior. Linux jobs stay on Ubuntu; a `macos-latest` job compiles and smokes the Darwin `target_os` collectors.
 
 A quick local smoke test:
 

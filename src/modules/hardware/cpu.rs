@@ -240,7 +240,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         model
     })?;
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     let cores = unsafe {
         let mut mask: libc::cpu_set_t = std::mem::zeroed();
         let ret: isize;
@@ -267,7 +267,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         }
     };
 
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     let cores = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }.max(1) as usize;
     let mut cores_buf = [0u8; 24];
     let cores_s = crate::utils::u64_to_ascii(cores as u64, &mut cores_buf);

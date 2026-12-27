@@ -1,9 +1,29 @@
-[build]
+# Linux GNU ld flags do not apply to ld64. Target triples keep the
+# original musl/linux release layout; Darwin only sets target-cpu.
+[target.x86_64-unknown-linux-gnu]
 rustflags = [
     "-C", "target-cpu=native",
     "-C", "link-arg=-Wl,--gc-sections",
     "-C", "link-arg=-Wl,-z,noseparate-code",
     "-C", "link-arg=-Wl,--build-id=none",
+]
+
+[target.aarch64-unknown-linux-gnu]
+rustflags = [
+    "-C", "target-cpu=native",
+    "-C", "link-arg=-Wl,--gc-sections",
+    "-C", "link-arg=-Wl,-z,noseparate-code",
+    "-C", "link-arg=-Wl,--build-id=none",
+]
+
+[target.aarch64-apple-darwin]
+rustflags = [
+    "-C", "target-cpu=native",
+]
+
+[target.x86_64-apple-darwin]
+rustflags = [
+    "-C", "target-cpu=native",
 ]
 
 # The musl artifact is meant to be copied between machines. x86-64-v2

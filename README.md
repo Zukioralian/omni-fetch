@@ -4,7 +4,7 @@
 
 [Русский](README.ru.md)
 
-omnifetch is a Linux system information fetcher written in Rust. It reads system data, prints a compact terminal table, and can emit JSON, SVG, or HTML. The module registry has 86 entries covering the OS and boot setup, desktop and terminal details, hardware, peripherals, network, storage, and custom content. The build has one crate dependency, `libc`.
+omnifetch is a Linux and macOS system information fetcher written in Rust. It reads system data, prints a compact terminal table, and can emit JSON, SVG, or HTML. The module registry has 86 entries covering the OS and boot setup, desktop and terminal details, hardware, peripherals, network, storage, and custom content. The build has one crate dependency, `libc`.
 
 ## Features
 
@@ -15,7 +15,7 @@ omnifetch is a Linux system information fetcher written in Rust. It reads system
 - ASCII distro logos, image logos in terminals that support Kitty graphics or iTerm2 images, and a plain fallback.
 - Built-in presets such as `minimal`, `hardware`, `detailed`, and `fastfetch`, plus user presets in the config directory.
 - A TOML-subset config with format templates, progress bars, conditional blocks, and unit settings.
-- A `/dev/shm` session cache, network modules gated behind `--network`, and `--privacy` masking for screenshots.
+- A session cache (`/dev/shm` on Linux, `/tmp` on macOS), network modules gated behind `--network`, and `--privacy` masking for screenshots.
 
 The modules read local kernel interfaces and other system files. Modules that need the network are `publicip` and `weather`; they don't send requests without `--network`, though a fresh cached value can still be printed. See [Configuration](docs/en/configuration.md) for the cache and privacy limits.
 

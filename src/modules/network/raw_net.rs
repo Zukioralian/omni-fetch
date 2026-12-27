@@ -25,6 +25,34 @@ fn remaining_ms(deadline: Instant) -> libc::c_int {
     }
 }
 
+fn socket_nonblock(domain: libc::c_int, socktype: libc::c_int) -> libc::c_int {
+    #[cfg(target_os = "linux")]
+    {
+        unsafe {
+            libc::socket(
+                domain,
+                socktype | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+                0,
+            )
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let fd = unsafe { libc::socket(domain, socktype, 0) };
+        if fd < 0 {
+            return fd;
+        }
+        unsafe {
+            libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            let flags = libc::fcntl(fd, libc::F_GETFL, 0);
+            if flags >= 0 {
+                libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
+            }
+        }
+        fd
+    }
+}
+
 fn make_sockaddr_in(ip: Ipv4Addr, port: u16) -> libc::sockaddr_in {
     let mut sa: libc::sockaddr_in = unsafe { std::mem::zeroed() };
     sa.sin_family = libc::AF_INET as libc::sa_family_t;
@@ -145,13 +173,7 @@ pub fn dns_query_a_servers(
     let mut qbuf = [0u8; 512];
     let qlen = build_dns_a_query(host, tx_id, &mut qbuf)?;
 
-    let sock = Fd(unsafe {
-        libc::socket(
-            libc::AF_INET,
-            libc::SOCK_DGRAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-            0,
-        )
-    });
+    let sock = Fd(socket_nonblock(libc::AF_INET, libc::SOCK_DGRAM));
     if sock.0 < 0 {
         return None;
     }
@@ -258,13 +280,7 @@ pub fn http_get_ipv4(
         return None;
     }
 
-    let sock = Fd(unsafe {
-        libc::socket(
-            libc::AF_INET,
-            libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-            0,
-        )
-    });
+    let sock = Fd(socket_nonblock(libc::AF_INET, libc::SOCK_STREAM));
     if sock.0 < 0 {
         return None;
     }

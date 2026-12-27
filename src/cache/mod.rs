@@ -61,7 +61,10 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
+#[cfg(target_os = "linux")]
 const CACHE_DIR: &str = "/dev/shm/omnifetch";
+#[cfg(target_os = "macos")]
+const CACHE_DIR: &str = "/tmp/omnifetch";
 const MAGIC: &[u8; 4] = b"OMNC";
 const VERSION: u32 = 3;
 const HEADER_SIZE: usize = 64;
@@ -75,21 +78,27 @@ const MAX_BUFFERED_CACHE: usize = 256 * 1024;
 /// second is generous; a larger move means reboot or a clock step.
 const BOOT_EPOCH_EPSILON_NS: i64 = 1_000_000_000;
 
-const AT_FDCWD: i32 = -100;
+const AT_FDCWD: i32 = libc::AT_FDCWD;
+#[cfg(target_os = "linux")]
 const AT_STATX_DONT_SYNC: i32 = 0x4000;
+#[cfg(target_os = "linux")]
 const STATX_MTIME: u32 = 0x40;
+#[cfg(target_os = "linux")]
 const STATX_INO: u32 = 0x100;
+#[cfg(target_os = "linux")]
 const STATX_SIZE: u32 = 0x200;
 
 /// Package databases tracked for invalidation, in probe order. The
 /// pacman entry is the `local` directory, whose mtime changes when
 /// package directories are added/removed; the old `db.lck` only exists
 /// mid-transaction, so a completed install used to go unnoticed.
-const PKG_DBS: [(u8, &std::ffi::CStr); 4] = [
+const PKG_DBS: [(u8, &std::ffi::CStr); 6] = [
     (1, c"/var/lib/pacman/local"),
     (2, c"/var/lib/dpkg/status"),
     (3, c"/var/lib/rpm/rpmdb.sqlite"),
     (4, c"/var/db/xbps"),
+    (5, c"/opt/homebrew/Cellar"),
+    (6, c"/usr/local/Cellar"),
 ];
 
 #[inline]
@@ -143,13 +152,7 @@ fn now_secs() -> u64 {
 /// stable across suspend/resume). 0 when the clocks cannot be read;
 /// a stored 0 disables the boot check rather than invalidating.
 fn boot_epoch_ns() -> i64 {
-    let (Some(realtime), Some(boottime)) = (
-        clock_ns(libc::CLOCK_REALTIME),
-        clock_ns(libc::CLOCK_BOOTTIME),
-    ) else {
-        return 0;
-    };
-    (realtime - boottime).clamp(i64::MIN as i128, i64::MAX as i128) as i64
+    crate::utils::boot_epoch_ns()
 }
 
 #[derive(Clone, Copy)]
@@ -166,31 +169,54 @@ struct StatxInfo {
 /// so editing a config symlink's target changes its fingerprint (the
 /// old `AT_SYMLINK_NOFOLLOW` check missed that).
 fn statx_no_sync(path: &std::ffi::CStr) -> Option<StatxInfo> {
-    let mut stx: libc::statx = unsafe { std::mem::zeroed() };
-    let rc = unsafe {
-        libc::statx(
-            AT_FDCWD,
-            path.as_ptr(),
-            AT_STATX_DONT_SYNC,
-            STATX_MTIME | STATX_INO | STATX_SIZE,
-            &mut stx,
-        )
-    };
-    if rc != 0 {
-        return None;
+    #[cfg(target_os = "linux")]
+    {
+        let mut stx: libc::statx = unsafe { std::mem::zeroed() };
+        let rc = unsafe {
+            libc::statx(
+                AT_FDCWD,
+                path.as_ptr(),
+                AT_STATX_DONT_SYNC,
+                STATX_MTIME | STATX_INO | STATX_SIZE,
+                &mut stx,
+            )
+        };
+        if rc != 0 {
+            return None;
+        }
+        let sec = stx.stx_mtime.tv_sec;
+        let nsec = stx.stx_mtime.tv_nsec;
+        if sec < 0 || nsec >= 1_000_000_000 {
+            return None;
+        }
+        Some(StatxInfo {
+            mtime_ns: sec as u64 * 1_000_000_000 + nsec as u64,
+            ino: stx.stx_ino,
+            dev_major: stx.stx_dev_major,
+            dev_minor: stx.stx_dev_minor,
+            size: stx.stx_size,
+        })
     }
-    let sec = stx.stx_mtime.tv_sec;
-    let nsec = stx.stx_mtime.tv_nsec;
-    if sec < 0 || nsec >= 1_000_000_000 {
-        return None;
+    #[cfg(target_os = "macos")]
+    {
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::fstatat(AT_FDCWD, path.as_ptr(), &mut st, 0) };
+        if rc != 0 {
+            return None;
+        }
+        let sec = st.st_mtime;
+        let nsec = st.st_mtime_nsec;
+        if sec < 0 || nsec >= 1_000_000_000 {
+            return None;
+        }
+        Some(StatxInfo {
+            mtime_ns: sec as u64 * 1_000_000_000 + nsec as u64,
+            ino: st.st_ino,
+            dev_major: (st.st_dev >> 24) as u32,
+            dev_minor: (st.st_dev & 0xffffff) as u32,
+            size: st.st_size as u64,
+        })
     }
-    Some(StatxInfo {
-        mtime_ns: sec as u64 * 1_000_000_000 + nsec as u64,
-        ino: stx.stx_ino,
-        dev_major: stx.stx_dev_major,
-        dev_minor: stx.stx_dev_minor,
-        size: stx.stx_size,
-    })
 }
 
 fn statx_path(path: &Path) -> Option<StatxInfo> {
@@ -259,7 +285,7 @@ fn parse_header(data: &[u8]) -> Option<Header> {
         return None;
     }
     let pkg_kind = data[44];
-    if pkg_kind > 4 {
+    if pkg_kind > 6 {
         return None;
     }
     Some(Header {

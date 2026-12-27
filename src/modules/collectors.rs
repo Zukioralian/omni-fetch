@@ -1,9 +1,16 @@
+#[cfg(not(target_os = "macos"))]
 use super::content;
+#[cfg(not(target_os = "macos"))]
 use super::detail;
+#[cfg(not(target_os = "macos"))]
 use super::hardware;
+#[cfg(not(target_os = "macos"))]
 use super::network;
+#[cfg(not(target_os = "macos"))]
 use super::peripherals;
+#[cfg(not(target_os = "macos"))]
 use super::system;
+#[cfg(not(target_os = "macos"))]
 use super::visual;
 
 use std::cell::Cell;
@@ -76,6 +83,12 @@ pub fn collect_module_data(
         return Some((val.clone(), vars));
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        crate::platform::macos::collect(id, ctx)
+    }
+
+    #[cfg(not(target_os = "macos"))]
     match id {
         // System
         "os" => system::os::collect(),

@@ -311,17 +311,24 @@ fn preview_lines(choices: &Choices, distro_id: &str) -> Vec<String> {
 
 /// Distro ID for the preview logo, read once (not per frame).
 fn detect_distro_id() -> String {
-    if let Ok(content) = fs::read_to_string("/etc/os-release") {
-        for line in content.lines() {
-            if let Some(id) = line.strip_prefix("ID=") {
-                let id = id.trim().trim_matches('"').trim_matches('\'');
-                if !id.is_empty() {
-                    return id.to_ascii_lowercase();
+    #[cfg(target_os = "macos")]
+    {
+        "macos".to_string()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Ok(content) = fs::read_to_string("/etc/os-release") {
+            for line in content.lines() {
+                if let Some(id) = line.strip_prefix("ID=") {
+                    let id = id.trim().trim_matches('"').trim_matches('\'');
+                    if !id.is_empty() {
+                        return id.to_ascii_lowercase();
+                    }
                 }
             }
         }
+        "linux".to_string()
     }
-    "linux".to_string()
 }
 
 // ---------------------------------------------------------------------

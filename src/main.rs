@@ -4,6 +4,7 @@ mod completion;
 mod config;
 mod export;
 mod modules;
+mod platform;
 mod presets;
 mod privacy;
 mod refresh;
@@ -452,11 +453,36 @@ fn prefetch(
             continue;
         }
         let spawned = match id {
-            "packages" => Prefetched::spawn(timing, modules::system::packages::collect),
-            "top" => Prefetched::spawn(timing, move || {
-                modules::detail::top::collect_with_budget(top_internal_workers)
+            "packages" => Prefetched::spawn(timing, {
+                #[cfg(target_os = "macos")]
+                {
+                    platform::macos::packages
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    modules::system::packages::collect
+                }
             }),
-            "lm" => Prefetched::spawn(timing, modules::detail::lm::collect),
+            "top" => Prefetched::spawn(timing, move || {
+                #[cfg(target_os = "macos")]
+                {
+                    platform::macos::top(top_internal_workers)
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    modules::detail::top::collect_with_budget(top_internal_workers)
+                }
+            }),
+            "lm" => {
+                #[cfg(target_os = "macos")]
+                {
+                    None
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    Prefetched::spawn(timing, modules::detail::lm::collect)
+                }
+            }
             "publicip" => {
                 let primary = cfg.publicip_host.clone();
                 let fallback = cfg.publicip_fallback.clone();
@@ -1670,8 +1696,10 @@ fn main() {
             continue;
         } else if mod_id == "title" {
             let user = utils::env_string(c"USER").unwrap_or_else(|| "user".to_string());
-            let host =
-                utils::read_first_line("/etc/hostname").unwrap_or_else(|| "localhost".to_string());
+            let host = utils::uname_nodename()
+                .map(str::to_owned)
+                .or_else(|| utils::read_first_line("/etc/hostname"))
+                .unwrap_or_else(|| "localhost".to_string());
             let fmt = cfg.format.get("title");
             // The FQDN lookup (/etc/hosts) and the GECOS lookup
             // (getpwuid) run only when actually requested: by
