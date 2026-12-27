@@ -18,12 +18,14 @@
 //! every worker has joined, and the child touches nothing but
 //! async-signal-safe calls before `execve`.
 
+#[cfg(unix)]
 use std::ffi::CString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::cache::CacheManager;
 use crate::config::Config;
+#[cfg(unix)]
 use crate::modules::network::{publicip, weather};
 
 pub const REFRESH_FLAG: &str = "--__refresh-network";
@@ -55,6 +57,7 @@ pub fn attempt_marker(id: &str) -> &'static str {
     marker(id, "try")
 }
 
+#[cfg(unix)]
 unsafe extern "C" {
     static mut environ: *mut *mut libc::c_char;
 }
@@ -90,77 +93,108 @@ pub fn spawn_detached(
     if modules.is_empty() {
         return;
     }
-    let fds = lock_fds
-        .iter()
-        .map(|fd| fd.to_string())
-        .collect::<Vec<_>>()
-        .join(",");
-    // Prepare every CString before the fork; the child must not
-    // allocate.
-    let mut args: Vec<CString> = vec![
-        CString::new("omnifetch").unwrap(),
-        CString::new(REFRESH_FLAG).unwrap(),
-        CString::new("--modules").unwrap(),
-        CString::new(modules).unwrap(),
-        CString::new("--deadline-ms").unwrap(),
-        CString::new(timeout_ms.to_string()).unwrap(),
-        CString::new("--lock-fds").unwrap(),
-        CString::new(fds).unwrap(),
-    ];
-    if let Some(path) = config_path {
-        use std::os::unix::ffi::OsStrExt;
-        if let Ok(path) = CString::new(path.as_os_str().as_bytes()) {
-            args.push(CString::new("--config").unwrap());
-            args.push(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let mut cmd = Command::new(exe);
+        cmd.arg(REFRESH_FLAG)
+            .arg("--modules")
+            .arg(&modules)
+            .arg("--deadline-ms")
+            .arg(timeout_ms.to_string());
+        if let Some(path) = config_path {
+            cmd.arg("--config").arg(path);
         }
-    }
-    for path in preset_files {
-        use std::os::unix::ffi::OsStrExt;
-        if let Ok(path) = CString::new(path.as_os_str().as_bytes()) {
-            args.push(CString::new("--preset-file").unwrap());
-            args.push(path);
+        for path in preset_files {
+            cmd.arg("--preset-file").arg(path);
         }
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+        let _ = cmd.spawn();
+        let _ = lock_fds;
     }
-    let mut argv: Vec<*const libc::c_char> = args.iter().map(|arg| arg.as_ptr()).collect();
-    argv.push(std::ptr::null());
-    // Fallback if /proc is unavailable; prepared in the parent.
-    let fallback = std::env::current_exe().ok().and_then(|path| {
-        use std::os::unix::ffi::OsStrExt;
-        CString::new(path.as_os_str().as_bytes()).ok()
-    });
-
-    let pid = unsafe { libc::fork() };
-    if pid != 0 {
-        // Parent (or fork failed): the refresh, if any, is detached;
-        // never wait for it. A zombie lives only until we exit.
-        return;
-    }
-    // Child: async-signal-safe calls only, then exec.
-    unsafe {
-        libc::setsid();
-        let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
-        if null >= 0 {
-            libc::dup2(null, 0);
-            libc::dup2(null, 1);
-            libc::dup2(null, 2);
-            if null > 2 {
-                libc::close(null);
+    #[cfg(unix)]
+    {
+        let fds = lock_fds
+            .iter()
+            .map(|fd| fd.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        // Prepare every CString before the fork; the child must not
+        // allocate.
+        let mut args: Vec<CString> = vec![
+            CString::new("omnifetch").unwrap(),
+            CString::new(REFRESH_FLAG).unwrap(),
+            CString::new("--modules").unwrap(),
+            CString::new(modules).unwrap(),
+            CString::new("--deadline-ms").unwrap(),
+            CString::new(timeout_ms.to_string()).unwrap(),
+            CString::new("--lock-fds").unwrap(),
+            CString::new(fds).unwrap(),
+        ];
+        if let Some(path) = config_path {
+            use std::os::unix::ffi::OsStrExt;
+            if let Ok(path) = CString::new(path.as_os_str().as_bytes()) {
+                args.push(CString::new("--config").unwrap());
+                args.push(path);
             }
         }
-        #[cfg(target_os = "linux")]
-        libc::execve(
-            c"/proc/self/exe".as_ptr(),
-            argv.as_ptr(),
-            environ as *const *const libc::c_char,
-        );
-        if let Some(path) = &fallback {
+        for path in preset_files {
+            use std::os::unix::ffi::OsStrExt;
+            if let Ok(path) = CString::new(path.as_os_str().as_bytes()) {
+                args.push(CString::new("--preset-file").unwrap());
+                args.push(path);
+            }
+        }
+        let mut argv: Vec<*const libc::c_char> = args.iter().map(|arg| arg.as_ptr()).collect();
+        argv.push(std::ptr::null());
+        // Fallback if /proc is unavailable; prepared in the parent.
+        let fallback = std::env::current_exe().ok().and_then(|path| {
+            use std::os::unix::ffi::OsStrExt;
+            CString::new(path.as_os_str().as_bytes()).ok()
+        });
+
+        let pid = unsafe { libc::fork() };
+        if pid != 0 {
+            // Parent (or fork failed): the refresh, if any, is detached;
+            // never wait for it. A zombie lives only until we exit.
+            return;
+        }
+        // Child: async-signal-safe calls only, then exec.
+        unsafe {
+            libc::setsid();
+            let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR);
+            if null >= 0 {
+                libc::dup2(null, 0);
+                libc::dup2(null, 1);
+                libc::dup2(null, 2);
+                if null > 2 {
+                    libc::close(null);
+                }
+            }
+            #[cfg(target_os = "linux")]
             libc::execve(
-                path.as_ptr(),
+                c"/proc/self/exe".as_ptr(),
                 argv.as_ptr(),
                 environ as *const *const libc::c_char,
             );
+            if let Some(path) = &fallback {
+                libc::execve(
+                    path.as_ptr(),
+                    argv.as_ptr(),
+                    environ as *const *const libc::c_char,
+                );
+            }
+            libc::_exit(127);
         }
-        libc::_exit(127);
     }
 }
 
@@ -283,15 +317,40 @@ pub fn run(args: &[String]) -> i32 {
             .stack_size(512 * 1024)
             .spawn(move || {
                 let result = match id.as_str() {
-                    "publicip" => publicip::collect_with_deadline(&primary, &fallback, deadline),
-                    _ => weather::collect_with_deadline(
-                        &weather_ip,
-                        &weather_host,
-                        &weather_location,
-                        &weather_format,
-                        weather_imperial,
-                        deadline,
-                    ),
+                    "publicip" => {
+                        #[cfg(unix)]
+                        {
+                            publicip::collect_with_deadline(&primary, &fallback, deadline)
+                        }
+                        #[cfg(windows)]
+                        {
+                            crate::platform::windows::publicip(&primary, &fallback, deadline)
+                        }
+                    }
+                    _ => {
+                        #[cfg(unix)]
+                        {
+                            weather::collect_with_deadline(
+                                &weather_ip,
+                                &weather_host,
+                                &weather_location,
+                                &weather_format,
+                                weather_imperial,
+                                deadline,
+                            )
+                        }
+                        #[cfg(windows)]
+                        {
+                            crate::platform::windows::weather(
+                                &weather_ip,
+                                &weather_host,
+                                &weather_location,
+                                &weather_format,
+                                weather_imperial,
+                                deadline,
+                            )
+                        }
+                    }
                 };
                 (id, result)
             });

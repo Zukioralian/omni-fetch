@@ -1,0 +1,440 @@
+//! Adapters, IP, DNS, Wi-Fi, netio, public IP, weather.
+//! iphlpapi/ws2_32 are LoadLibrary'd only when these modules run.
+
+#![allow(non_snake_case, clippy::missing_safety_doc, unsafe_op_in_unsafe_fn)]
+
+use super::ffi::*;
+use crate::utils;
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::mem::MaybeUninit;
+use std::ptr;
+use std::sync::OnceLock;
+use std::time::Instant;
+
+type GetAdapters = unsafe extern "system" fn(u32, u32, *mut c_void, *mut u8, *mut u32) -> u32;
+
+fn get_adapters() -> Option<GetAdapters> {
+    static API: OnceLock<Option<GetAdapters>> = OnceLock::new();
+    *API.get_or_init(|| {
+        let h = load_lib("iphlpapi.dll")?;
+        proc_addr(h, b"GetAdaptersAddresses\0")
+    })
+}
+
+fn adapters_blob() -> Option<&'static [u64]> {
+    static CACHE: OnceLock<Option<Vec<u64>>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let get = get_adapters()?;
+            let mut size = 16 * 1024u32;
+            for _ in 0..3 {
+                let words = (size as usize).div_ceil(8);
+                let mut buf = vec![0u64; words];
+                let rc = unsafe {
+                    get(
+                        AF_UNSPEC,
+                        GAA_FLAG_INCLUDE_PREFIX,
+                        ptr::null_mut(),
+                        buf.as_mut_ptr().cast(),
+                        &mut size,
+                    )
+                };
+                if rc == 0 {
+                    buf.truncate((size as usize).div_ceil(8));
+                    return Some(buf);
+                }
+                if rc != ERROR_MORE_DATA {
+                    return None;
+                }
+            }
+            None
+        })
+        .as_deref()
+}
+
+fn foreach_adapter(mut f: impl FnMut(&IpAdapterAddresses)) {
+    let Some(buf) = adapters_blob() else {
+        return;
+    };
+    if std::mem::size_of_val(buf) < size_of::<IpAdapterAddresses>() {
+        return;
+    }
+    let mut cur = buf.as_ptr() as *const IpAdapterAddresses;
+    while !cur.is_null() {
+        let a = unsafe { &*cur };
+        f(a);
+        cur = a.next;
+    }
+}
+
+pub(super) fn netadapter() -> Collected {
+    let mut names = Vec::new();
+    foreach_adapter(|a| {
+        if a.if_type == IF_TYPE_SOFTWARE_LOOPBACK || a.oper_status != IF_OPER_UP {
+            return;
+        }
+        if let Some(n) = utf16_to_string(a.friendly_name)
+            && !names.contains(&n)
+        {
+            names.push(n);
+        }
+    });
+    if names.is_empty() {
+        None
+    } else {
+        let display = names.join(", ");
+        with_vars(display.clone(), &[("adapters", display)])
+    }
+}
+
+fn ip_from_sockaddr(sa: *mut Sockaddr) -> Option<String> {
+    if sa.is_null() {
+        return None;
+    }
+    let family = unsafe { (*sa).family };
+    if family == AF_INET as u16 {
+        let sin = unsafe { &*(sa as *const SockaddrIn) };
+        let b = sin.addr.to_ne_bytes();
+        Some(format!("{}.{}.{}.{}", b[0], b[1], b[2], b[3]))
+    } else if family == 23 {
+        // AF_INET6
+        let bytes = unsafe { std::slice::from_raw_parts((sa as *const u8).add(8), 16) };
+        if bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80 {
+            return None;
+        }
+        let mut parts = [0u16; 8];
+        for i in 0..8 {
+            parts[i] = u16::from_be_bytes([bytes[i * 2], bytes[i * 2 + 1]]);
+        }
+        Some(format!(
+            "{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}",
+            parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], parts[6], parts[7]
+        ))
+    } else {
+        None
+    }
+}
+
+pub(super) fn localip() -> Collected {
+    let mut found: Option<(String, String)> = None;
+    foreach_adapter(|a| {
+        if found.is_some() || a.if_type == IF_TYPE_SOFTWARE_LOOPBACK || a.oper_status != IF_OPER_UP
+        {
+            return;
+        }
+        let name = utf16_to_string(a.friendly_name).unwrap_or_default();
+        let mut uni = a.first_unicast;
+        while !uni.is_null() {
+            let u = unsafe { &*uni };
+            if let Some(ip) = ip_from_sockaddr(u.addr)
+                && !ip.starts_with("127.")
+            {
+                found = Some((ip, name.clone()));
+                break;
+            }
+            uni = u.next;
+        }
+    });
+    let (ip, ifname) = found?;
+    let display = format!("{ip} ({ifname})");
+    with_vars(display.clone(), &[("ip", display), ("ifname", ifname)])
+}
+
+pub(super) fn dns() -> Collected {
+    let mut servers = Vec::new();
+    foreach_adapter(|a| {
+        if a.if_type == IF_TYPE_SOFTWARE_LOOPBACK || a.oper_status != IF_OPER_UP {
+            return;
+        }
+        let mut d = a.first_dns;
+        while !d.is_null() {
+            let rec = unsafe { &*d };
+            if let Some(ip) = ip_from_sockaddr(rec.addr)
+                && !servers.contains(&ip)
+            {
+                servers.push(ip);
+            }
+            d = rec.next;
+        }
+    });
+    if servers.is_empty() {
+        None
+    } else {
+        display_only(servers.join(", "))
+    }
+}
+
+pub(super) fn wifi() -> Collected {
+    let mut ssid = None;
+    foreach_adapter(|a| {
+        if ssid.is_some() {
+            return;
+        }
+        if a.if_type == IF_TYPE_IEEE80211 && a.oper_status == IF_OPER_UP {
+            ssid = utf16_to_string(a.friendly_name);
+        }
+    });
+    ssid.map(|s| {
+        let mut vars = HashMap::new();
+        vars.insert("ssid".into(), s.clone());
+        (s, vars)
+    })
+}
+
+pub(super) fn netio() -> Collected {
+    let mut rx = 0u64;
+    let mut tx = 0u64;
+    foreach_adapter(|a| {
+        if a.if_type == IF_TYPE_SOFTWARE_LOOPBACK {
+            return;
+        }
+        // GetAdaptersAddresses does not include counters; skip zeros.
+        let _ = a.receive_link_speed;
+        let _ = a.transmit_link_speed;
+    });
+    // Best-effort via GetIfEntry2 (lazy).
+    type GetIf = unsafe extern "system" fn(*mut MibIfRow2) -> u32;
+    #[repr(C)]
+    struct MibIfRow2 {
+        luid: u64,
+        index: u32,
+        _pad: [u8; 4 + 16 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 257 * 2 + 257 * 2 + 4 + 4 + 4],
+        in_octets: u64,
+        in_ucast: u64,
+        in_nucast: u64,
+        in_discards: u64,
+        in_errors: u64,
+        in_unknown: u64,
+        in_ucast_pkts: u64,
+        in_mcast: u64,
+        in_bcast: u64,
+        out_octets: u64,
+        _rest: [u8; 64],
+    }
+    static API: OnceLock<Option<GetIf>> = OnceLock::new();
+    let get = API.get_or_init(|| {
+        let h = load_lib("iphlpapi.dll")?;
+        proc_addr(h, b"GetIfEntry2\0")
+    });
+    if let Some(get) = *get {
+        foreach_adapter(|a| {
+            if a.if_type == IF_TYPE_SOFTWARE_LOOPBACK {
+                return;
+            }
+            let mut row: MibIfRow2 = unsafe { std::mem::zeroed() };
+            row.luid = a.luid;
+            row.index = a.if_index;
+            if unsafe { get(&mut row) } == 0 {
+                rx = rx.saturating_add(row.in_octets);
+                tx = tx.saturating_add(row.out_octets);
+            }
+        });
+    }
+    if rx == 0 && tx == 0 {
+        return None;
+    }
+    let rx_fmt = utils::format_bytes(rx);
+    let tx_fmt = utils::format_bytes(tx);
+    let display = format!("RX: {rx_fmt} | TX: {tx_fmt}");
+    with_vars(
+        display,
+        &[
+            ("rx", rx_fmt),
+            ("tx", tx_fmt),
+            ("total", utils::format_bytes(rx + tx)),
+        ],
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Winsock HTTP (publicip / weather), lazy
+// ---------------------------------------------------------------------------
+
+struct WsApi {
+    startup: unsafe extern "system" fn(*mut WsaData, u16) -> i32,
+    socket: unsafe extern "system" fn(i32, i32, i32) -> usize,
+    closesocket: unsafe extern "system" fn(usize) -> i32,
+    connect: unsafe extern "system" fn(usize, *const c_void, i32) -> i32,
+    send: unsafe extern "system" fn(usize, *const u8, i32, i32) -> i32,
+    recv: unsafe extern "system" fn(usize, *mut u8, i32, i32) -> i32,
+    ioctlsocket: unsafe extern "system" fn(usize, i32, *mut u32) -> i32,
+    poll: unsafe extern "system" fn(*mut Pollfd, u32, i32) -> i32,
+    getaddrinfo: unsafe extern "system" fn(
+        *const u16,
+        *const u16,
+        *const AddrinfoW,
+        *mut *mut AddrinfoW,
+    ) -> i32,
+    freeaddrinfo: unsafe extern "system" fn(*mut AddrinfoW),
+}
+
+fn ws_api() -> Option<&'static WsApi> {
+    static API: OnceLock<Option<WsApi>> = OnceLock::new();
+    API.get_or_init(|| {
+        let h = load_lib("ws2_32.dll")?;
+        let api = WsApi {
+            startup: proc_addr(h, b"WSAStartup\0")?,
+            socket: proc_addr(h, b"socket\0")?,
+            closesocket: proc_addr(h, b"closesocket\0")?,
+            connect: proc_addr(h, b"connect\0")?,
+            send: proc_addr(h, b"send\0")?,
+            recv: proc_addr(h, b"recv\0")?,
+            ioctlsocket: proc_addr(h, b"ioctlsocket\0")?,
+            poll: proc_addr(h, b"WSAPoll\0")?,
+            getaddrinfo: proc_addr(h, b"GetAddrInfoW\0")?,
+            freeaddrinfo: proc_addr(h, b"FreeAddrInfoW\0")?,
+        };
+        let mut data = MaybeUninit::<WsaData>::uninit();
+        if unsafe { (api.startup)(data.as_mut_ptr(), 0x0202) } != 0 {
+            return None;
+        }
+        Some(api)
+    })
+    .as_ref()
+}
+
+fn remaining_ms(deadline: Instant) -> i32 {
+    let now = Instant::now();
+    if now >= deadline {
+        0
+    } else {
+        deadline
+            .duration_since(now)
+            .as_millis()
+            .min(i32::MAX as u128) as i32
+    }
+}
+
+fn wait_fd(api: &WsApi, fd: usize, events: i16, deadline: Instant) -> bool {
+    loop {
+        let rem = remaining_ms(deadline);
+        if rem <= 0 {
+            return false;
+        }
+        let mut pfd = Pollfd {
+            fd,
+            events,
+            revents: 0,
+        };
+        let rc = unsafe { (api.poll)(&mut pfd, 1, rem) };
+        if rc > 0 {
+            return pfd.revents != 0;
+        }
+        if rc == 0 {
+            return false;
+        }
+    }
+}
+
+fn http_get(host: &str, path: &str, deadline: Instant) -> Option<String> {
+    let api = ws_api()?;
+    if Instant::now() >= deadline {
+        return None;
+    }
+    let host_w = wide(host);
+    let port_w = wide("80");
+    let mut hint = unsafe { std::mem::zeroed::<AddrinfoW>() };
+    hint.family = AF_INET;
+    hint.socktype = SOCK_STREAM;
+    hint.protocol = IPPROTO_TCP;
+    let mut result: *mut AddrinfoW = ptr::null_mut();
+    if unsafe { (api.getaddrinfo)(host_w.as_ptr(), port_w.as_ptr(), &hint, &mut result) } != 0
+        || result.is_null()
+    {
+        return None;
+    }
+    let addr = unsafe { &*result };
+    let fd = unsafe { (api.socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP) };
+    if fd == WSA_INVALID as usize {
+        unsafe { (api.freeaddrinfo)(result) };
+        return None;
+    }
+    let mut nb = 1u32;
+    unsafe {
+        let _ = (api.ioctlsocket)(fd, FIONBIO, &mut nb);
+    }
+    let _ = unsafe { (api.connect)(fd, addr.addr, addr.addrlen as i32) };
+    if !wait_fd(api, fd, POLLOUT, deadline) {
+        unsafe {
+            let _ = (api.closesocket)(fd);
+            (api.freeaddrinfo)(result);
+        }
+        return None;
+    }
+    unsafe { (api.freeaddrinfo)(result) };
+    let req = format!(
+        "GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: curl/8.0\r\nConnection: close\r\n\r\n"
+    );
+    let mut sent = 0usize;
+    let bytes = req.as_bytes();
+    while sent < bytes.len() {
+        if !wait_fd(api, fd, POLLOUT, deadline) {
+            unsafe {
+                let _ = (api.closesocket)(fd);
+            }
+            return None;
+        }
+        let n = unsafe { (api.send)(fd, bytes[sent..].as_ptr(), (bytes.len() - sent) as i32, 0) };
+        if n <= 0 {
+            unsafe {
+                let _ = (api.closesocket)(fd);
+            }
+            return None;
+        }
+        sent += n as usize;
+    }
+    let mut buf = [0u8; 4096];
+    let mut total = 0usize;
+    while total < buf.len() {
+        if !wait_fd(api, fd, POLLIN, deadline) {
+            break;
+        }
+        let n = unsafe { (api.recv)(fd, buf[total..].as_mut_ptr(), (buf.len() - total) as i32, 0) };
+        if n <= 0 {
+            break;
+        }
+        total += n as usize;
+    }
+    unsafe {
+        let _ = (api.closesocket)(fd);
+    }
+    let resp = std::str::from_utf8(&buf[..total]).ok()?;
+    let (headers, body) = resp.split_once("\r\n\r\n")?;
+    if !headers.lines().next()?.contains(" 200") {
+        return None;
+    }
+    let trimmed = body.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+pub(crate) fn publicip(primary: &str, fallback: &str, deadline: Instant) -> Collected {
+    let host = if primary.contains("opendns") {
+        fallback
+    } else {
+        primary
+    };
+    let ip = http_get(host, "/", deadline).or_else(|| http_get(fallback, "/", deadline))?;
+    let ip = ip.lines().next().unwrap_or(&ip).trim().to_string();
+    with_vars(ip.clone(), &[("ip", ip)])
+}
+
+pub(crate) fn weather(
+    ip: &str,
+    host: &str,
+    location: &str,
+    format: &str,
+    imperial: bool,
+    deadline: Instant,
+) -> Collected {
+    let loc = if location.is_empty() { ip } else { location };
+    let unit = if imperial { "u" } else { "m" };
+    let path = format!("/{loc}?{format}&{unit}");
+    let body = http_get(host, &path, deadline)?;
+    let line = body.lines().next().unwrap_or(&body).trim().to_string();
+    if line.is_empty() {
+        None
+    } else {
+        display_only(line)
+    }
+}

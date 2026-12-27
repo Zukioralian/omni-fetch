@@ -58,6 +58,7 @@
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -65,6 +66,31 @@ use std::path::Path;
 const CACHE_DIR: &str = "/dev/shm/omnifetch";
 #[cfg(target_os = "macos")]
 const CACHE_DIR: &str = "/tmp/omnifetch";
+#[cfg(windows)]
+fn cache_dir() -> &'static str {
+    static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let temp = std::env::var("TEMP")
+            .or_else(|_| std::env::var("TMP"))
+            .unwrap_or_else(|_| r"C:\Windows\Temp".into());
+        format!("{temp}\\omnifetch")
+    })
+}
+#[cfg(unix)]
+fn cache_dir() -> &'static str {
+    CACHE_DIR
+}
+
+fn current_uid() -> u32 {
+    #[cfg(unix)]
+    unsafe {
+        libc::getuid()
+    }
+    #[cfg(windows)]
+    {
+        0
+    }
+}
 const MAGIC: &[u8; 4] = b"OMNC";
 const VERSION: u32 = 3;
 const HEADER_SIZE: usize = 64;
@@ -78,6 +104,7 @@ const MAX_BUFFERED_CACHE: usize = 256 * 1024;
 /// second is generous; a larger move means reboot or a clock step.
 const BOOT_EPOCH_EPSILON_NS: i64 = 1_000_000_000;
 
+#[cfg(unix)]
 const AT_FDCWD: i32 = libc::AT_FDCWD;
 #[cfg(target_os = "linux")]
 const AT_STATX_DONT_SYNC: i32 = 0x4000;
@@ -120,6 +147,7 @@ fn mix(mut h: u64, word: u64) -> u64 {
     h
 }
 
+#[cfg(unix)]
 fn clock_ns(clock: libc::clockid_t) -> Option<i128> {
     let mut ts = libc::timespec {
         tv_sec: 0,
@@ -132,6 +160,7 @@ fn clock_ns(clock: libc::clockid_t) -> Option<i128> {
 }
 
 fn now_ns() -> u64 {
+    #[cfg(unix)]
     if let Some(ns) = clock_ns(libc::CLOCK_REALTIME)
         && ns >= 0
     {
@@ -197,6 +226,11 @@ fn statx_no_sync(path: &std::ffi::CStr) -> Option<StatxInfo> {
             size: stx.stx_size,
         })
     }
+    #[cfg(windows)]
+    {
+        let _ = path;
+        None
+    }
     #[cfg(target_os = "macos")]
     {
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
@@ -220,19 +254,39 @@ fn statx_no_sync(path: &std::ffi::CStr) -> Option<StatxInfo> {
 }
 
 fn statx_path(path: &Path) -> Option<StatxInfo> {
-    use std::os::unix::ffi::OsStrExt;
-    // Config paths are short; avoid a CString allocation in the common
-    // case. A NUL in the path makes statx fail, which the caller
-    // treats as "unknown" (no invalidation), as the old code did.
-    let bytes = path.as_os_str().as_bytes();
-    if bytes.len() < 256 && !bytes.contains(&0) {
-        let mut buf = [0u8; 256];
-        buf[..bytes.len()].copy_from_slice(bytes);
-        let c = unsafe { std::ffi::CStr::from_bytes_with_nul_unchecked(&buf[..bytes.len() + 1]) };
-        statx_no_sync(c)
-    } else {
-        let c = std::ffi::CString::new(bytes).ok()?;
-        statx_no_sync(&c)
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        // Config paths are short; avoid a CString allocation in the common
+        // case. A NUL in the path makes statx fail, which the caller
+        // treats as "unknown" (no invalidation), as the old code did.
+        let bytes = path.as_os_str().as_bytes();
+        if bytes.len() < 256 && !bytes.contains(&0) {
+            let mut buf = [0u8; 256];
+            buf[..bytes.len()].copy_from_slice(bytes);
+            let c =
+                unsafe { std::ffi::CStr::from_bytes_with_nul_unchecked(&buf[..bytes.len() + 1]) };
+            statx_no_sync(c)
+        } else {
+            let c = std::ffi::CString::new(bytes).ok()?;
+            statx_no_sync(&c)
+        }
+    }
+    #[cfg(windows)]
+    {
+        let meta = fs::metadata(path).ok()?;
+        let mtime = meta
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        Some(StatxInfo {
+            mtime_ns: mtime.as_nanos() as u64,
+            ino: 0,
+            dev_major: 0,
+            dev_minor: 0,
+            size: meta.len(),
+        })
     }
 }
 
@@ -553,9 +607,9 @@ impl CacheManager {
             };
         }
 
-        let uid = unsafe { libc::getuid() };
-        let mut cache_file = String::with_capacity(CACHE_DIR.len() + 24);
-        cache_file.push_str(CACHE_DIR);
+        let uid = current_uid();
+        let mut cache_file = String::with_capacity(cache_dir().len() + 24);
+        cache_file.push_str(cache_dir());
         cache_file.push_str("/cache_");
         push_u64(&mut cache_file, uid as u64);
         cache_file.push_str(".bin");
@@ -1083,23 +1137,24 @@ impl CacheManager {
         let mut tmp_path = String::with_capacity(self.cache_file.len() + 16);
         tmp_path.push_str(&self.cache_file);
         tmp_path.push_str(".tmp.");
-        push_u64(&mut tmp_path, unsafe { libc::getpid() } as u64);
+        push_u64(&mut tmp_path, std::process::id() as u64);
 
         let mut attempt = 0;
         let file = loop {
             attempt += 1;
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&tmp_path)
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
             {
+                opts.mode(0o600);
+            }
+            match opts.open(&tmp_path) {
                 Ok(file) => break Some(file),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < 3 => {
                     let _ = fs::remove_file(&tmp_path);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound && attempt < 3 => {
-                    let _ = fs::create_dir_all(CACHE_DIR);
+                    let _ = fs::create_dir_all(cache_dir());
                 }
                 Err(_) => break None,
             }
@@ -1132,41 +1187,49 @@ impl CacheManager {
         );
         path.push_str(".lock");
         for attempt in 0..50 {
-            match OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW)
-                .open(&path)
+            let mut opts = OpenOptions::new();
+            opts.read(true).write(true).create(true);
+            #[cfg(unix)]
             {
+                opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+            }
+            match opts.open(&path) {
                 Ok(file) => {
-                    use std::os::unix::io::AsRawFd;
-                    let rc =
-                        unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-                    if rc == 0 {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::io::AsRawFd;
+                        let rc =
+                            unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+                        if rc == 0 {
+                            return Some(file);
+                        }
+                        if !retry {
+                            return None;
+                        }
+                    }
+                    #[cfg(windows)]
+                    {
+                        let _ = retry;
                         return Some(file);
                     }
-                    if !retry {
-                        return None;
-                    }
+                    #[cfg(unix)]
+                    std::thread::sleep(std::time::Duration::from_millis(2));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound && attempt == 0 => {
-                    let _ = fs::create_dir_all(CACHE_DIR);
+                    let _ = fs::create_dir_all(cache_dir());
                     continue;
                 }
                 Err(_) => return None,
             }
-            std::thread::sleep(std::time::Duration::from_millis(2));
         }
         None
     }
 
     #[allow(dead_code)] // Reserved for a future cache-clear CLI option.
     pub fn clear() -> bool {
-        let uid = unsafe { libc::getuid() };
-        let path = format!("{CACHE_DIR}/cache_{uid}.bin");
-        let txt_path = format!("{CACHE_DIR}/cache_{uid}.txt");
+        let uid = current_uid();
+        let path = format!("{}/cache_{uid}.bin", cache_dir());
+        let txt_path = format!("{}/cache_{uid}.txt", cache_dir());
         let _ = fs::remove_file(txt_path);
         match fs::remove_file(path) {
             Ok(_) => true,
@@ -1187,13 +1250,13 @@ impl CacheManager {
             return;
         }
         // "/dev/shm/omnifetch/warn_<uid>_<boot_epoch_secs>.txt"
-        let mut path = [0u8; 96];
+        let mut path = [0u8; 512];
         let mut len = 0usize;
         let mut push = |bytes: &[u8]| {
             path[len..len + bytes.len()].copy_from_slice(bytes);
             len += bytes.len();
         };
-        push(CACHE_DIR.as_bytes());
+        push(cache_dir().as_bytes());
         push(b"/warn_");
         let mut num = [0u8; 24];
         push(u64_to_ascii(self.uid as u64, &mut num).as_bytes());
@@ -1218,29 +1281,40 @@ impl CacheManager {
             return;
         }
 
-        let open_append = |c_path: &std::ffi::CStr| {
-            let fd = unsafe {
-                libc::open(
-                    c_path.as_ptr(),
-                    libc::O_WRONLY
-                        | libc::O_CREAT
-                        | libc::O_APPEND
-                        | libc::O_CLOEXEC
-                        | libc::O_NOFOLLOW,
-                    0o600,
-                )
-            };
-            if fd >= 0 {
-                Some(unsafe { File::from_raw_fd(fd) })
-            } else {
-                None
+        let open_append = |c_path: &std::ffi::CStr| -> Option<File> {
+            #[cfg(unix)]
+            {
+                use std::os::unix::io::FromRawFd;
+                let fd = unsafe {
+                    libc::open(
+                        c_path.as_ptr(),
+                        libc::O_WRONLY
+                            | libc::O_CREAT
+                            | libc::O_APPEND
+                            | libc::O_CLOEXEC
+                            | libc::O_NOFOLLOW,
+                        0o600,
+                    )
+                };
+                if fd >= 0 {
+                    Some(unsafe { File::from_raw_fd(fd) })
+                } else {
+                    None
+                }
+            }
+            #[cfg(windows)]
+            {
+                OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(c_path.to_str().ok()?)
+                    .ok()
             }
         };
-        use std::os::unix::io::FromRawFd;
         let mut file = match open_append(c_path) {
             Some(file) => file,
             None if std::io::Error::last_os_error().kind() == std::io::ErrorKind::NotFound => {
-                let _ = fs::create_dir_all(CACHE_DIR);
+                let _ = fs::create_dir_all(cache_dir());
                 match open_append(c_path) {
                     Some(file) => file,
                     None => return,
@@ -1273,53 +1347,71 @@ impl CacheManager {
 /// the caller then simply skips spawning. The kernel releases the
 /// lock on any process exit, so stale locks do not exist.
 pub fn claim_refresh_lock(module_id: &str) -> Option<i32> {
-    let uid = unsafe { libc::getuid() };
-    let mut path = String::with_capacity(CACHE_DIR.len() + 32);
-    path.push_str(CACHE_DIR);
-    path.push_str("/refresh_");
-    push_u64(&mut path, uid as u64);
-    path.push('_');
-    path.push_str(module_id);
-    path.push_str(".lock\0");
-    for attempt in 0..2 {
-        let fd = unsafe {
-            libc::open(
-                path.as_ptr() as *const libc::c_char,
-                libc::O_RDWR | libc::O_CREAT | libc::O_NOFOLLOW,
-                0o600,
-            )
-        };
-        if fd < 0 {
-            if attempt == 0
-                && std::io::Error::last_os_error().kind() == std::io::ErrorKind::NotFound
-            {
-                let _ = fs::create_dir_all(CACHE_DIR);
-                continue;
+    #[cfg(unix)]
+    {
+        let uid = current_uid();
+        let mut path = String::with_capacity(cache_dir().len() + 32);
+        path.push_str(cache_dir());
+        path.push_str("/refresh_");
+        push_u64(&mut path, uid as u64);
+        path.push('_');
+        path.push_str(module_id);
+        path.push_str(".lock\0");
+        for attempt in 0..2 {
+            let fd = unsafe {
+                libc::open(
+                    path.as_ptr() as *const libc::c_char,
+                    libc::O_RDWR | libc::O_CREAT | libc::O_NOFOLLOW,
+                    0o600,
+                )
+            };
+            if fd < 0 {
+                if attempt == 0
+                    && std::io::Error::last_os_error().kind() == std::io::ErrorKind::NotFound
+                {
+                    let _ = fs::create_dir_all(cache_dir());
+                    continue;
+                }
+                return None;
             }
-            return None;
+            if unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+                unsafe {
+                    libc::close(fd);
+                }
+                return None;
+            }
+            return Some(fd);
         }
-        if unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            unsafe { libc::close(fd) };
-            return None;
-        }
-        return Some(fd);
+        None
     }
-    None
+    #[cfg(windows)]
+    {
+        let _ = module_id;
+        Some(0)
+    }
 }
 
 fn read_retained(path: &str) -> Option<Vec<u8>> {
-    // O_NOFOLLOW: a planted symlink is not our cache. O_NONBLOCK: a
-    // planted FIFO must not block the run (regular files ignore it).
-    let c_path = std::ffi::CString::new(path).ok()?;
-    let flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK;
-    let fd = crate::utils::openat_fd(AT_FDCWD, c_path.as_ptr() as *const u8, flags);
-    if fd < 0 {
-        return None;
+    #[cfg(unix)]
+    {
+        // O_NOFOLLOW: a planted symlink is not our cache. O_NONBLOCK: a
+        // planted FIFO must not block the run (regular files ignore it).
+        let c_path = std::ffi::CString::new(path).ok()?;
+        let flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK;
+        let fd = crate::utils::openat_fd(AT_FDCWD, c_path.as_ptr() as *const u8, flags);
+        if fd < 0 {
+            return None;
+        }
+        let hint = crate::utils::fstat_size(fd).unwrap_or(8192);
+        let buf = crate::utils::read_fd_to_vec(fd, hint, MAX_BUFFERED_CACHE);
+        crate::utils::close_fd(fd);
+        buf
     }
-    let hint = crate::utils::fstat_size(fd).unwrap_or(8192);
-    let buf = crate::utils::read_fd_to_vec(fd, hint, MAX_BUFFERED_CACHE);
-    crate::utils::close_fd(fd);
-    buf
+    #[cfg(windows)]
+    {
+        let data = fs::read(path).ok()?;
+        (data.len() <= MAX_BUFFERED_CACHE).then_some(data)
+    }
 }
 
 fn push_u64(out: &mut String, mut value: u64) {

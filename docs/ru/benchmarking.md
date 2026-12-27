@@ -41,7 +41,7 @@ bench/harness --warmup 50 --runs 200 -- \
     ./target/x86_64-unknown-linux-musl/release/omnifetch --logo none --no-cache
 ```
 
-По умолчанию стоят `--warmup 40`, `--runs 150` и `--cpu 0`. `--cpu N` сажает харнесс на этот процессор на Linux. `--cpu -1` affinity не трогает. На Darwin `sched_setaffinity` нет, флаг игнорируется.
+По умолчанию стоят `--warmup 40`, `--runs 150` и `--cpu 0`. `--cpu N` сажает харнесс на этот процессор на Linux. `--cpu -1` affinity не трогает. На Darwin и Windows в этом харнессе нет `sched_setaffinity`, флаг игнорируется. Сам харнесс POSIX-ный; Windows-сборку замеряй через `--timing` или другие часы.
 
 Для каждой команды харнесс печатает wall-время (`CLOCK_MONOTONIC_RAW` от `posix_spawn` до `wait4`) и cpu-время (пользовательское плюс системное время потомка из `rusage`). В строке есть min, медиана и p90. Смотри на медиану. min это самый спокойный прогон, p90 показывает, насколько шумела машина.
 

@@ -2,7 +2,7 @@
 
 [English](../en/building.md) | [README](../../README.ru.md)
 
-omnifetch собирается через Cargo. Цели: Linux и macOS (`cfg(target_os = "linux")` / `cfg(target_os = "macos")`). Внешняя зависимость одна, крейт `libc`; остальное берётся из стандартной библиотеки Rust. На macOS коллекторы ходят в sysctl, IOKit и POSIX API, а не в procfs и sysfs.
+omnifetch собирается через Cargo. Цели: Linux, macOS и Windows (`cfg(target_os = "linux")` / `cfg(target_os = "macos")` / `cfg(target_os = "windows")`). Внешняя зависимость одна, крейт `libc`; остальное берётся из стандартной библиотеки Rust. На macOS коллекторы ходят в sysctl, IOKit и POSIX API, а не в procfs и sysfs. На Windows — в Win32: RtlGetVersion, реестр, SMBIOS, GlobalMemoryStatusEx, Toolhelp32, буквы дисков. DXGI, SetupAPI и похожие библиотеки подгружаются только если выбран соответствующий модуль.
 
 ## Требования
 
@@ -53,7 +53,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-Тесты покрывают библиотеку и исполняемый файл. Формат и предупреждения не заменяют живой вывод, диагностику конфига, JSON, маскировку приватности и работу кэша. Linux-джобы остаются на Ubuntu. Джоба `macos-latest` собирает Darwin-коллекторы с `target_os` и гоняет короткий дымовой запуск.
+Тесты покрывают библиотеку и исполняемый файл. Формат и предупреждения не заменяют живой вывод, диагностику конфига, JSON, маскировку приватности и работу кэша. Linux-джобы остаются на Ubuntu. Джоба `macos-latest` собирает Darwin-коллекторы с `target_os` и гоняет короткий дымовой запуск. Джоба `windows-latest` делает то же для Windows.
 
 Быстрая локальная проверка:
 
@@ -77,4 +77,4 @@ bench/harness --warmup 50 --runs 200 -- \
     ./target/x86_64-unknown-linux-musl/release/omnifetch --logo none
 ```
 
-На macOS этот musl-таргет не собирается: там обычный `cargo build --release` и тот же харнесс, только без `--cpu`.
+На macOS этот musl-таргет не собирается: там обычный `cargo build --release` и тот же харнесс, только без `--cpu`. На Windows то же самое: `cargo build --release` пишет `target/release/omnifetch.exe`. C-харнесс POSIX-ный, поэтому на Windows смотри `--timing` или внешние часы.

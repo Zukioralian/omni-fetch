@@ -4,7 +4,7 @@
 
 [Русский](README.ru.md)
 
-The module registry has 86 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows. omnifetch reads that data on Linux and macOS, then prints a compact table in the terminal. JSON, SVG, and HTML are extra output modes. The code is Rust. The crate graph is one dependency, `libc`.
+The module registry has 86 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows. omnifetch reads that data on Linux, macOS, and Windows, then prints a compact table in the terminal. JSON, SVG, and HTML are extra output modes. The code is Rust. The crate graph is one dependency, `libc`.
 
 ## Features
 
@@ -15,11 +15,11 @@ The module registry has 86 entries: OS and boot, desktop and terminal, hardware,
 - ASCII distro logos, plus image logos in terminals that speak Kitty graphics or iTerm2 images; other terminals get the text logo.
 - Built-in presets including `minimal`, `hardware`, `detailed`, and `fastfetch`. User presets live in the config directory.
 - A TOML-subset config: format templates, progress bars, conditional blocks, unit settings.
-- Session cache in `/dev/shm` on Linux and `/tmp` on macOS. Network modules stay behind `--network`. `--privacy` masks fields for screenshots.
+- Session cache in `/dev/shm` on Linux, `/tmp` on macOS, and `%TEMP%\omnifetch` on Windows. Network modules stay behind `--network`. `--privacy` masks fields for screenshots.
 
 Modules read local kernel interfaces and system files. Only `publicip` and `weather` talk to the network. Without `--network` they send nothing, though a still-fresh cache entry can print. Cache and privacy limits are in [Configuration](docs/en/configuration.md).
 
-`btrfs`, `zpool`, and `lm` read Linux procfs/sysfs. On macOS they are skipped: no table row and no JSON field. `--list-modules` marks them `[Linux only]`. `--all` drops them instead of printing empty rows.
+`btrfs`, `zpool`, and `lm` read Linux procfs/sysfs. On macOS and Windows they are skipped: no table row and no JSON field. `--list-modules` marks them `[Linux only]`. `--all` drops them instead of printing empty rows. `loadavg` is Unix-only, so Windows lists it as `[Unix only]` and skips it the same way.
 
 ## Build and run
 
@@ -47,7 +47,7 @@ omnifetch --config ~/.config/omnifetch/config.toml --check-config
 
 ## Configuration
 
-The config file is optional. The usual path is `~/.config/omnifetch/config.toml`. You can also pick a file with `$OMNIFETCH_CONFIG`, `$XDG_CONFIG_HOME`, or `--config`. A small example:
+The config file is optional. The usual path is `~/.config/omnifetch/config.toml` on Unix and `%APPDATA%\omnifetch\config.toml` on Windows. You can also pick a file with `$OMNIFETCH_CONFIG`, `$XDG_CONFIG_HOME`, or `--config`. A small example:
 
 ```toml
 modules = [title, separator, os, kernel, memory, disk, colors]

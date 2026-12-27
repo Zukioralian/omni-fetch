@@ -70,6 +70,36 @@ jobs:
           test "$("$bin" --list-modules | wc -l)" -eq 86
           "$bin" --json | python3 -m json.tool > /dev/null
 
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+
+      - name: Clippy
+        run: cargo +stable clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        shell: pwsh
+        run: |
+          if (Test-Path Env:NO_COLOR) { Remove-Item Env:NO_COLOR }
+          cargo +stable test --locked
+
+      - name: Release smoke
+        shell: pwsh
+        run: |
+          if (Test-Path Env:NO_COLOR) { Remove-Item Env:NO_COLOR }
+          cargo +stable build --locked --release
+          $bin = "target/release/omnifetch.exe"
+          & $bin --version
+          $count = (& $bin --list-modules | Measure-Object -Line).Lines
+          if ($count -ne 86) { throw "expected 86 list-modules lines, got $count" }
+          $json = & $bin --json
+          $json | python -m json.tool | Out-Null
+
   build:
     name: ${{ matrix.name }}
     needs: checks

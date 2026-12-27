@@ -2,17 +2,23 @@
 
 pub mod collectors;
 pub mod content;
+#[cfg(unix)]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod detail;
+#[cfg(unix)]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod hardware;
 pub mod key_labels;
+#[cfg(unix)]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod network;
+#[cfg(unix)]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod peripherals;
+#[cfg(unix)]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod system;
+#[cfg(unix)]
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod visual;
 pub use collectors::*;
@@ -938,25 +944,26 @@ pub const ALL_MODULES: &[ModuleInfo] = &[
 ];
 
 /// Collectors that only have a Linux data source: `/sys/fs/btrfs`,
-/// `/proc/spl/kstat/zfs`, `/sys/class/hwmon`. Darwin drops them from
-/// the run list instead of emitting an empty row.
+/// `/proc/spl/kstat/zfs`, `/sys/class/hwmon`. Non-Linux hosts drop
+/// them from the run list instead of emitting an empty row.
 pub fn linux_only(id: &str) -> bool {
     matches!(id, "btrfs" | "zpool" | "lm")
 }
 
-/// Whether this host will collect `id`. Linux-only modules stay in
-/// the registry (and in `--list-modules`) but are not available here.
+/// Collectors with a Unix source (Linux and Darwin) and no honest
+/// Windows equivalent. Windows drops them from the run list instead
+/// of emitting an empty row. Do not put Darwin-working modules
+/// (`initsystem`, `security`, `codec`, …) here.
+pub fn unix_only(id: &str) -> bool {
+    matches!(id, "loadavg")
+}
+
+/// Whether this host will collect `id`. Linux-only and Unix-only
+/// modules stay in the registry (and in `--list-modules`) but are
+/// not available here.
 #[inline]
 pub fn available_on_host(id: &str) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        !linux_only(id)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = id;
-        true
-    }
+    (!linux_only(id) || cfg!(target_os = "linux")) && (!unix_only(id) || cfg!(unix))
 }
 
 pub fn find_module(id: &str) -> Option<&'static ModuleInfo> {
@@ -1101,6 +1108,13 @@ mod tests {
         assert!(!linux_only("os"));
         assert!(!linux_only("disk"));
         assert!(!linux_only("codec"));
+        assert!(unix_only("loadavg"));
+        assert!(!unix_only("os"));
+        assert!(!unix_only("initsystem"));
+        assert!(!unix_only("codec"));
+        assert_eq!(available_on_host("btrfs"), cfg!(target_os = "linux"));
+        assert_eq!(available_on_host("loadavg"), cfg!(unix));
+        assert!(available_on_host("os"));
         let readme_en = include_str!("../../README.md");
         assert!(
             readme_en.contains("86 entries"),

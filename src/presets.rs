@@ -469,6 +469,15 @@ pub fn user_preset_dirs() -> Vec<PathBuf> {
             dirs.push(dir);
         }
     }
+    #[cfg(windows)]
+    if let Ok(appdata) = std::env::var("APPDATA")
+        && !appdata.is_empty()
+    {
+        let dir = PathBuf::from(appdata).join("omnifetch\\presets");
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
     dirs
 }
 

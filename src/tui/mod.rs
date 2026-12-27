@@ -16,10 +16,8 @@
 //! any data (and never touching the network).
 
 use std::collections::HashMap;
-use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -315,7 +313,11 @@ fn detect_distro_id() -> String {
     {
         "macos".to_string()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        "windows".to_string()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         if let Ok(content) = fs::read_to_string("/etc/os-release") {
             for line in content.lines() {
@@ -893,7 +895,10 @@ fn render_frame(wizard: &Wizard, distro_id: &str, width: usize, height: usize) -
 // Terminal layer: raw mode with guaranteed restore
 // ---------------------------------------------------------------------
 
+#[cfg(unix)]
 static ORIGINAL_TERMIOS: OnceLock<libc::termios> = OnceLock::new();
+#[cfg(windows)]
+static ORIGINAL_MODE: OnceLock<(u32, u32)> = OnceLock::new();
 static TERMINAL_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Restore cooked mode + main screen. Safe to call repeatedly and from
@@ -901,32 +906,71 @@ static TERMINAL_ACTIVE: AtomicBool = AtomicBool::new(false);
 fn restore_terminal() {
     if TERMINAL_ACTIVE.swap(false, Ordering::SeqCst) {
         const SEQ: &[u8] = b"\x1b[?25h\x1b[?1049l";
+        #[cfg(unix)]
         unsafe {
             libc::write(libc::STDOUT_FILENO, SEQ.as_ptr().cast(), SEQ.len());
             if let Some(original) = ORIGINAL_TERMIOS.get() {
                 libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, original);
             }
         }
+        #[cfg(windows)]
+        unsafe {
+            let _ = std::io::stdout().lock().write_all(SEQ);
+            if let Some(&(in_mode, out_mode)) = ORIGINAL_MODE.get() {
+                let _ = SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), in_mode);
+                let _ = SetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), out_mode);
+            }
+        }
     }
 }
 
+#[cfg(unix)]
 extern "C" fn on_signal(sig: libc::c_int) {
     restore_terminal();
     unsafe { libc::_exit(128 + sig) }
 }
 
+#[cfg(windows)]
+unsafe extern "system" {
+    fn GetStdHandle(n: u32) -> *mut core::ffi::c_void;
+    fn GetConsoleMode(h: *mut core::ffi::c_void, m: *mut u32) -> i32;
+    fn SetConsoleMode(h: *mut core::ffi::c_void, m: u32) -> i32;
+    fn WaitForSingleObject(h: *mut core::ffi::c_void, ms: u32) -> u32;
+    fn ReadFile(
+        h: *mut core::ffi::c_void,
+        buf: *mut u8,
+        n: u32,
+        read: *mut u32,
+        overlapped: *mut core::ffi::c_void,
+    ) -> i32;
+}
+
+#[cfg(windows)]
+const STD_INPUT_HANDLE: u32 = 0xFFFF_FFF6;
+#[cfg(windows)]
+const STD_OUTPUT_HANDLE: u32 = 0xFFFF_FFF5;
+#[cfg(windows)]
+const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+#[cfg(windows)]
+const ENABLE_VIRTUAL_TERMINAL_INPUT: u32 = 0x0200;
+#[cfg(windows)]
+const ENABLE_ECHO_INPUT: u32 = 0x0004;
+#[cfg(windows)]
+const ENABLE_LINE_INPUT: u32 = 0x0002;
+#[cfg(windows)]
+const ENABLE_PROCESSED_INPUT: u32 = 0x0001;
+
 struct TerminalGuard;
 
 impl TerminalGuard {
     fn enter() -> Option<Self> {
+        #[cfg(unix)]
         unsafe {
             let mut original: libc::termios = std::mem::zeroed();
             if libc::tcgetattr(libc::STDIN_FILENO, &mut original) != 0 {
                 return None;
             }
             let _ = ORIGINAL_TERMIOS.set(original);
-            // Panic hook: release builds use panic=abort, so Drop may
-            // never run; restore before the original hook prints.
             static HOOK: OnceLock<()> = OnceLock::new();
             HOOK.get_or_init(|| {
                 let previous = std::panic::take_hook();
@@ -955,6 +999,34 @@ impl TerminalGuard {
             const SEQ: &[u8] = b"\x1b[?1049h\x1b[?25l\x1b[2J";
             libc::write(libc::STDOUT_FILENO, SEQ.as_ptr().cast(), SEQ.len());
         }
+        #[cfg(windows)]
+        unsafe {
+            let hin = GetStdHandle(STD_INPUT_HANDLE);
+            let hout = GetStdHandle(STD_OUTPUT_HANDLE);
+            let mut in_mode = 0u32;
+            let mut out_mode = 0u32;
+            if GetConsoleMode(hin, &mut in_mode) == 0 || GetConsoleMode(hout, &mut out_mode) == 0 {
+                return None;
+            }
+            let _ = ORIGINAL_MODE.set((in_mode, out_mode));
+            static HOOK: OnceLock<()> = OnceLock::new();
+            HOOK.get_or_init(|| {
+                let previous = std::panic::take_hook();
+                std::panic::set_hook(Box::new(move |info| {
+                    restore_terminal();
+                    previous(info);
+                }));
+            });
+            let new_in = (in_mode | ENABLE_VIRTUAL_TERMINAL_INPUT)
+                & !(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT);
+            let new_out = out_mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+            if SetConsoleMode(hin, new_in) == 0 || SetConsoleMode(hout, new_out) == 0 {
+                return None;
+            }
+            TERMINAL_ACTIVE.store(true, Ordering::SeqCst);
+            const SEQ: &[u8] = b"\x1b[?1049h\x1b[?25l\x1b[2J";
+            let _ = std::io::stdout().lock().write_all(SEQ);
+        }
         Some(Self)
     }
 }
@@ -966,6 +1038,7 @@ impl Drop for TerminalGuard {
 }
 
 fn terminal_size() -> (usize, usize) {
+    #[cfg(unix)]
     unsafe {
         let mut ws: libc::winsize = std::mem::zeroed();
         if libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) == 0
@@ -975,10 +1048,17 @@ fn terminal_size() -> (usize, usize) {
             return (ws.ws_col as usize, ws.ws_row as usize);
         }
     }
+    #[cfg(windows)]
+    {
+        if let Some(size) = crate::platform::windows::console_window_size() {
+            return size;
+        }
+    }
     (80, 24)
 }
 
 fn read_byte(timeout_ms: i32) -> Option<u8> {
+    #[cfg(unix)]
     unsafe {
         let mut pfd = libc::pollfd {
             fd: libc::STDIN_FILENO,
@@ -990,6 +1070,25 @@ fn read_byte(timeout_ms: i32) -> Option<u8> {
         }
         let mut buf = [0u8; 1];
         if libc::read(libc::STDIN_FILENO, buf.as_mut_ptr().cast(), 1) == 1 {
+            Some(buf[0])
+        } else {
+            None
+        }
+    }
+    #[cfg(windows)]
+    unsafe {
+        let hin = GetStdHandle(STD_INPUT_HANDLE);
+        let wait = if timeout_ms < 0 {
+            u32::MAX
+        } else {
+            timeout_ms as u32
+        };
+        if WaitForSingleObject(hin, wait) != 0 {
+            return None;
+        }
+        let mut buf = [0u8; 1];
+        let mut n = 0u32;
+        if ReadFile(hin, buf.as_mut_ptr(), 1, &mut n, std::ptr::null_mut()) != 0 && n == 1 {
             Some(buf[0])
         } else {
             None
@@ -1091,16 +1190,17 @@ fn run_wizard(path: &Path) -> Option<Choices> {
 // ---------------------------------------------------------------------
 
 fn resolve_target(target_path: &Path) -> Option<PathBuf> {
-    let target_bytes = target_path.as_os_str().as_bytes();
-    if target_bytes == b"-" {
+    if target_path == Path::new("-") {
         None
-    } else if target_bytes.starts_with(b"~/") {
-        match std::env::var_os("HOME") {
+    } else if let Some(rest) = target_path.to_str().and_then(|s| s.strip_prefix("~/")) {
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+        match home {
             Some(home) => {
-                let mut path = home.into_vec();
-                path.push(b'/');
-                path.extend_from_slice(&target_bytes[2..]);
-                Some(PathBuf::from(OsString::from_vec(path)))
+                let mut path = PathBuf::from(home);
+                if !rest.is_empty() {
+                    path.push(rest);
+                }
+                Some(path)
             }
             None => Some(target_path.to_path_buf()),
         }
@@ -1143,8 +1243,18 @@ fn run_template(path: Option<&Path>, force: bool) {
 fn interactive_possible() -> bool {
     // Both ends must be terminals (piped stdin/stdout keeps the old
     // scriptable behaviour), and dumb terminals get the template.
-    (unsafe { libc::isatty(libc::STDIN_FILENO) == 1 && libc::isatty(libc::STDOUT_FILENO) == 1 })
-        && std::env::var_os("TERM").is_some_and(|term| term != "dumb")
+    #[cfg(unix)]
+    {
+        (unsafe { libc::isatty(libc::STDIN_FILENO) == 1 && libc::isatty(libc::STDOUT_FILENO) == 1 })
+            && std::env::var_os("TERM").is_some_and(|term| term != "dumb")
+    }
+    #[cfg(windows)]
+    unsafe {
+        let mut in_mode = 0u32;
+        let mut out_mode = 0u32;
+        GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mut in_mode) != 0
+            && GetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), &mut out_mode) != 0
+    }
 }
 
 pub fn run_generator(target_path: &Path, force: bool) {

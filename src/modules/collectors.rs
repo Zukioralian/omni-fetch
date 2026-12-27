@@ -1,16 +1,16 @@
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use super::content;
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use super::detail;
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use super::hardware;
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use super::network;
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use super::peripherals;
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use super::system;
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 use super::visual;
 
 use std::cell::Cell;
@@ -31,6 +31,7 @@ pub fn collect_needs_vars() -> bool {
     COLLECT_NEEDS_VARS.with(|flag| flag.get())
 }
 
+#[allow(dead_code)] // Linux-only fields stay in the shared context on every OS.
 pub struct CollectContext<'a> {
     pub is_network_enabled: bool,
     pub values_override: &'a crate::utils::FastMap<String, String>,
@@ -88,7 +89,12 @@ pub fn collect_module_data(
         crate::platform::macos::collect(id, ctx)
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::platform::windows::collect(id, ctx)
+    }
+
+    #[cfg(target_os = "linux")]
     match id {
         // System
         "os" => system::os::collect(),

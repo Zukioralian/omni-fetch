@@ -160,20 +160,18 @@ fn resolve(choice: ProtocolChoice, get: impl Fn(&str) -> Option<String>) -> Opti
 
 /// `~/...` expansion, matching `--gen-config` and friends.
 fn expand_home(path: &Path) -> PathBuf {
-    let bytes = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str());
-    if (bytes == b"~" || bytes.starts_with(b"~/"))
-        && let Some(home) = std::env::var_os("HOME")
+    let text = path.to_string_lossy();
+    if (text == "~" || text.starts_with("~/") || text.starts_with("~\\"))
+        && let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
     {
         let mut expanded = PathBuf::from(home);
-        if bytes.len() > 2 {
-            expanded.push(std::ffi::OsStr::from_bytes(&bytes[2..]));
+        if text.len() > 2 {
+            expanded.push(&text[2..]);
         }
         return expanded;
     }
     path.to_path_buf()
 }
-
-use std::os::unix::ffi::OsStrExt as _;
 
 /// PNG pixel size from the IHDR chunk (no decoding: width/height are
 /// big-endian u32s at fixed offsets). Used only to derive a missing
