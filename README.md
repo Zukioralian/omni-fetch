@@ -4,20 +4,20 @@
 
 [Русский](README.ru.md)
 
-omnifetch is a Linux and macOS system information fetcher written in Rust. It reads system data, prints a compact terminal table, and can emit JSON, SVG, or HTML. The module registry has 86 entries covering the OS and boot setup, desktop and terminal details, hardware, peripherals, network, storage, and custom content. The build has one crate dependency, `libc`.
+The module registry has 86 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows. omnifetch reads that data on Linux and macOS, then prints a compact table in the terminal. JSON, SVG, and HTML are extra output modes. The code is Rust. The crate graph is one dependency, `libc`.
 
 ## Features
 
 ![omnifetch features](docs/images/banner-feature-grid.svg)
 
-- Terminal table with themes, gradients, borders, optional Nerd Font icons, and Russian or English row labels.
-- JSON output for scripts and SVG or HTML export for sharing.
-- ASCII distro logos, image logos in terminals that support Kitty graphics or iTerm2 images, and a plain fallback.
-- Built-in presets such as `minimal`, `hardware`, `detailed`, and `fastfetch`, plus user presets in the config directory.
-- A TOML-subset config with format templates, progress bars, conditional blocks, and unit settings.
-- A session cache (`/dev/shm` on Linux, `/tmp` on macOS), network modules gated behind `--network`, and `--privacy` masking for screenshots.
+- A terminal table with themes, gradients, a border, optional Nerd Font icons, and row labels in Russian or English.
+- JSON for scripts, and SVG or HTML when you want a snapshot you can share.
+- ASCII distro logos, plus image logos in terminals that speak Kitty graphics or iTerm2 images; other terminals get the text logo.
+- Built-in presets including `minimal`, `hardware`, `detailed`, and `fastfetch`. User presets live in the config directory.
+- A TOML-subset config: format templates, progress bars, conditional blocks, unit settings.
+- Session cache in `/dev/shm` on Linux and `/tmp` on macOS. Network modules stay behind `--network`. `--privacy` masks fields for screenshots.
 
-The modules read local kernel interfaces and other system files. Modules that need the network are `publicip` and `weather`; they don't send requests without `--network`, though a fresh cached value can still be printed. See [Configuration](docs/en/configuration.md) for the cache and privacy limits.
+Modules read local kernel interfaces and system files. Only `publicip` and `weather` talk to the network. Without `--network` they send nothing, though a still-fresh cache entry can print. Cache and privacy limits are in [Configuration](docs/en/configuration.md).
 
 ## Build and run
 
@@ -26,7 +26,7 @@ cargo build --release
 ./target/release/omnifetch
 ```
 
-The static musl build and the host-specific flags are described in [Building](docs/en/building.md). Full-process timings use the C harness in [Benchmarking](docs/en/benchmarking.md).
+The static musl build and the flags tied to the host CPU are in [Building](docs/en/building.md). Full process timings use the C harness in [Benchmarking](docs/en/benchmarking.md).
 
 ## Usage examples
 
@@ -41,11 +41,11 @@ omnifetch --privacy
 omnifetch --config ~/.config/omnifetch/config.toml --check-config
 ```
 
-Run `omnifetch --help` for every flag. `omnifetch --list-modules`, `--list-presets`, and `--list-themes` print the available IDs, presets, and palettes.
+`omnifetch --help` prints every flag. `omnifetch --list-modules`, `--list-presets`, and `--list-themes` print the IDs, presets, and palettes the binary knows.
 
 ## Configuration
 
-The optional config file is `~/.config/omnifetch/config.toml` (or a path chosen through `$OMNIFETCH_CONFIG`, `$XDG_CONFIG_HOME`, or `--config`). A minimal example:
+The config file is optional. The usual path is `~/.config/omnifetch/config.toml`. You can also pick a file with `$OMNIFETCH_CONFIG`, `$XDG_CONFIG_HOME`, or `--config`. A small example:
 
 ```toml
 modules = [title, separator, os, kernel, memory, disk, colors]
@@ -57,7 +57,7 @@ theme = nord
 memory = "{used} / {total} {bar} {pct}%"
 ```
 
-Invalid values produce a warning and fall back to defaults. Use `--check-config` to validate a file, and `--gen-config -` to print the example template.
+A bad value prints a warning and the default wins. `--check-config` validates a file without collecting data. `--gen-config -` prints the example template.
 
 ## Documentation
 
@@ -69,4 +69,4 @@ Invalid values produce a warning and fall back to defaults. Use `--check-config`
 | [Building](docs/en/building.md) | Release, static musl, checks, and benchmark commands |
 | [Benchmarking](docs/en/benchmarking.md) | C spawn harness, stdout checks, and `--timing` |
 
-The Russian documentation is in [docs/ru/](docs/ru/configuration.md).
+Russian pages live under [docs/ru/](docs/ru/configuration.md).

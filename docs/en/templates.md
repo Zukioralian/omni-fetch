@@ -2,7 +2,7 @@
 
 [Русский](../ru/templates.md) | [README](../../README.md)
 
-Templates in `[format]` replace a module's displayed value. They don't change the measurements collected by the module. Variable names belong to the current module: `{name}` in `cpu` and `{name}` in `os` refer to different values.
+Templates in `[format]` replace a module's displayed value. They don't change the measurements the module collected. Variable names belong to the current module: `{name}` in `cpu` and `{name}` in `os` are different values.
 
 ## A complete example
 
@@ -52,7 +52,7 @@ There is no general `{{...}}` brace escape. A brace needed as text can be a quot
 
 ## Filters and call forms
 
-Each filter also has a call form. For example, `{used:gib}` equals `{gib(used)}`, and `{name:replace('old','new')}` equals `{replace(name,'old','new')}`.
+Each filter also has a call form. `{used:gib}` equals `{gib(used)}`, and `{name:replace('old','new')}` equals `{replace(name,'old','new')}`.
 
 | Filter | Effect |
 | --- | --- |
