@@ -54,6 +54,42 @@ const TOOLCHAINS: &[Toolchain] = &[
     },
 ];
 
+#[cfg(windows)]
+pub fn collect() -> Option<(String, HashMap<String, String>)> {
+    let path = std::env::var_os("PATH")?;
+    let mut found: Vec<Option<String>> = vec![None; TOOLCHAINS.len()];
+    let mut seen = std::collections::HashSet::new();
+    for dir in std::env::split_paths(&path) {
+        if !seen.insert(dir.clone()) {
+            continue;
+        }
+        for (index, tool) in TOOLCHAINS.iter().enumerate() {
+            if found[index].is_some() {
+                continue;
+            }
+            let mut candidate = dir.join(tool.binary);
+            if candidate.is_file() {
+                found[index] = Some(candidate.to_string_lossy().into_owned());
+                continue;
+            }
+            candidate.set_extension("exe");
+            if candidate.is_file() {
+                found[index] = Some(candidate.to_string_lossy().into_owned());
+            } else if tool.binary == "python3" {
+                let python = dir.join("python.exe");
+                if python.is_file() {
+                    found[index] = Some(python.to_string_lossy().into_owned());
+                }
+            }
+        }
+        if found.iter().all(Option::is_some) {
+            break;
+        }
+    }
+    finish(found)
+}
+
+#[cfg(unix)]
 pub fn collect() -> Option<(String, HashMap<String, String>)> {
     let path = crate::utils::env_bytes(c"PATH")?;
     let mut found: Vec<Option<String>> = vec![None; TOOLCHAINS.len()];
@@ -115,6 +151,10 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         }
     }
 
+    finish(found)
+}
+
+fn finish(found: Vec<Option<String>>) -> Option<(String, HashMap<String, String>)> {
     let mut vars = HashMap::with_capacity(TOOLCHAINS.len() + 1);
     let mut names: Vec<&str> = Vec::new();
     for (tool, found) in TOOLCHAINS.iter().zip(found) {

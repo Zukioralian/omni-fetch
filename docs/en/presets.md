@@ -33,7 +33,7 @@ Names are case-insensitive. An optional `.toml` or `.TOML` suffix is accepted. `
 | `detailed` | Broad system, desktop, hardware, and local-network selection without the monitoring-focused modules |
 | `all` | All local module IDs, including layout, detail, custom, and command modules |
 
-These names describe module selections, not compatibility modes or byte-for-byte copies of other tools. A selected module may have nothing to report on the current machine. On macOS, `--all` also drops `btrfs`, `zpool`, and `lm`, which have no Darwin collector.
+These names describe module selections, not compatibility modes or byte-for-byte copies of other tools. A selected module may have nothing to report on the current machine. On macOS, `--all` also drops `btrfs`, `zpool`, and `lm`, which have no Darwin collector. Windows drops those three plus `loadavg`.
 
 `--all` always selects the built-in `all`; `--fast` always selects the built-in `minimal`. Neither resolves user files. `all` doesn't include `publicip` or `weather`. `--network` enables network requests and adds those two modules when the selection doesn't come from `-m`:
 
@@ -122,6 +122,7 @@ Resolution searches these directories in order, skipping duplicates:
 
 1. `$XDG_CONFIG_HOME/omnifetch/presets`, when the environment variable is nonempty
 2. `$HOME/.config/omnifetch/presets`, when `HOME` is nonempty
+3. `%APPDATA%\omnifetch\presets` on Windows, when `APPDATA` is nonempty
 
 Within a directory, an exact `<name>.toml` match is tried first, then case-insensitive stem and extension matches. A user file wins over a built-in of the same name. Names contain only ASCII letters, digits, `-`, `_`, or `.`, can't begin with `.`, and can't contain `..`. Paths such as `-p ./desk.toml` aren't accepted. For a file outside the preset directories, use `--config /path/to/desk.toml` instead, which loads it as the main config.
 

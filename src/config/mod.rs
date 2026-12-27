@@ -316,6 +316,14 @@ impl Config {
             }
         }
 
+        #[cfg(windows)]
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            let p = PathBuf::from(appdata).join("omnifetch\\config.toml");
+            if p.exists() {
+                return Some(p);
+            }
+        }
+
         None
     }
 
@@ -350,6 +358,12 @@ impl Config {
             && let Ok(home) = std::str::from_utf8(home)
         {
             candidates.push(PathBuf::from(home).join(".config/omnifetch/config.toml"));
+        }
+        #[cfg(windows)]
+        if let Some(appdata) = crate::utils::env_bytes(c"APPDATA")
+            && let Ok(appdata) = std::str::from_utf8(appdata)
+        {
+            candidates.push(PathBuf::from(appdata).join("omnifetch\\config.toml"));
         }
         // XDG_CONFIG_HOME and HOME often resolve to the same file; do not
         // pay a failed open for each duplicate candidate.

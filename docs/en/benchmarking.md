@@ -41,7 +41,7 @@ bench/harness --warmup 50 --runs 200 -- \
     ./target/x86_64-unknown-linux-musl/release/omnifetch --logo none --no-cache
 ```
 
-Defaults are `--warmup 40`, `--runs 150`, and `--cpu 0`. `--cpu N` pins the harness to that CPU on Linux. Pass `--cpu -1` to leave affinity alone. Darwin has no `sched_setaffinity`, so the flag is ignored there.
+Defaults are `--warmup 40`, `--runs 150`, and `--cpu 0`. `--cpu N` pins the harness to that CPU on Linux. Pass `--cpu -1` to leave affinity alone. Darwin and Windows have no `sched_setaffinity` in this harness, so the flag is ignored there. The harness itself is POSIX; time a Windows build with `--timing` or another stopwatch.
 
 For each command the harness prints wall time (`CLOCK_MONOTONIC_RAW` from `posix_spawn` to `wait4`) and cpu time (child user plus system from `rusage`). Each line shows min, median, and p90. Trust the median. The min is the quietest sample; p90 shows how noisy the machine was.
 

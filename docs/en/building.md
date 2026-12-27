@@ -2,7 +2,7 @@
 
 [Русский](../ru/building.md) | [README](../../README.md)
 
-Cargo builds omnifetch. The targets are Linux and macOS (`cfg(target_os = "linux")` / `cfg(target_os = "macos")`). The crate graph is `libc` plus the Rust standard library. On macOS the collectors talk to sysctl, IOKit, and POSIX APIs instead of procfs and sysfs.
+Cargo builds omnifetch. The targets are Linux, macOS, and Windows (`cfg(target_os = "linux")` / `cfg(target_os = "macos")` / `cfg(target_os = "windows")`). The crate graph is `libc` plus the Rust standard library. On macOS the collectors talk to sysctl, IOKit, and POSIX APIs instead of procfs and sysfs. On Windows they talk to Win32 — RtlGetVersion, the registry, SMBIOS, GlobalMemoryStatusEx, Toolhelp32, drive letters — not procfs. DXGI, SetupAPI, and similar libraries are loaded only when those modules are selected.
 
 ## Prerequisites
 
@@ -53,7 +53,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-The suite covers the library and the binary. Format and lint checks don't replace looking at real output, config diagnostics, JSON, privacy masking, and cache behavior. Linux CI stays on Ubuntu. A `macos-latest` job compiles the Darwin `target_os` collectors and runs a short smoke test.
+The suite covers the library and the binary. Format and lint checks don't replace looking at real output, config diagnostics, JSON, privacy masking, and cache behavior. Linux CI stays on Ubuntu. A `macos-latest` job compiles the Darwin `target_os` collectors and runs a short smoke test. A `windows-latest` job does the same for the Windows backend, then packs `omnifetch-windows-x86_64-msvc.zip` with `target-cpu=x86-64-v2`. A tagged `v*` GitHub release attaches the Linux matrix tarballs and that Windows zip. macOS is not packaged in CI yet.
 
 A quick local smoke test:
 
@@ -76,3 +76,5 @@ clang -O2 -Wall -Wextra -o bench/harness bench/harness.c
 bench/harness --warmup 50 --runs 200 -- \
     ./target/x86_64-unknown-linux-musl/release/omnifetch --logo none
 ```
+
+On macOS this musl target does not apply: there you use ordinary `cargo build --release` and the same harness, without `--cpu`. Windows is the same idea: `cargo build --release` writes `target/release/omnifetch.exe`. The C spawn harness is POSIX, so Windows timings use `--timing` or an external stopwatch.

@@ -1,8 +1,13 @@
 //! Fast sysfs, procfs, file and system helpers using direct libc and stack buffers without heap allocations.
 
-use std::ffi::{CStr, CString};
+#![cfg_attr(windows, allow(dead_code))]
+
+use std::ffi::CStr;
+#[cfg(unix)]
+use std::ffi::CString;
 use std::fs::File;
 use std::io::Read;
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
@@ -307,6 +312,7 @@ pub fn skip_ansi(bytes: &[u8], mut i: usize) -> usize {
 /// libc PLT/GOT path used by microfetch-style collectors. Other arches keep
 /// the same signatures and fall back to libc, converting `-1`/`errno` into
 /// the kernel's negative-errno return so callers can share one check.
+#[cfg(unix)]
 pub mod raw_sys {
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
@@ -320,6 +326,7 @@ pub mod raw_sys {
     /// `buf` must point to `len` readable bytes.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_write(fd: i32, buf: *const u8, len: usize) -> isize {
         let ret: isize;
         unsafe {
@@ -342,6 +349,7 @@ pub mod raw_sys {
     /// `buf` must point to `len` readable bytes.
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_write(fd: i32, buf: *const u8, len: usize) -> isize {
         let n = unsafe { libc::write(fd, buf as *const libc::c_void, len) };
         if n < 0 { libc_neg_errno() as isize } else { n }
@@ -351,6 +359,7 @@ pub mod raw_sys {
     /// `path` must point to a NUL-terminated byte string.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_openat(dfd: i32, path: *const u8, flags: i32, mode: i32) -> i64 {
         unsafe {
             let ret: i64;
@@ -374,6 +383,7 @@ pub mod raw_sys {
     /// `path` must point to a NUL-terminated byte string.
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_openat(dfd: i32, path: *const u8, flags: i32, mode: i32) -> i64 {
         let fd = unsafe { libc::openat(dfd, path as *const libc::c_char, flags, mode) };
         if fd < 0 { libc_neg_errno() } else { fd as i64 }
@@ -383,6 +393,7 @@ pub mod raw_sys {
     /// `buf` must point to `count` writable bytes.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_read(fd: i64, buf: *mut u8, count: usize) -> isize {
         unsafe {
             let ret: isize;
@@ -405,6 +416,7 @@ pub mod raw_sys {
     /// `buf` must point to `count` writable bytes.
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_read(fd: i64, buf: *mut u8, count: usize) -> isize {
         let n = unsafe { libc::read(fd as i32, buf as *mut libc::c_void, count) };
         if n < 0 { libc_neg_errno() as isize } else { n }
@@ -414,6 +426,7 @@ pub mod raw_sys {
     /// `fd` must be a file descriptor owned by the caller or otherwise valid to close.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_close(fd: i64) -> i32 {
         unsafe {
             let ret: i32;
@@ -434,6 +447,7 @@ pub mod raw_sys {
     /// `fd` must be a file descriptor owned by the caller or otherwise valid to close.
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_close(fd: i64) -> i32 {
         let rc = unsafe { libc::close(fd as i32) };
         if rc < 0 { libc_neg_errno() as i32 } else { rc }
@@ -443,6 +457,7 @@ pub mod raw_sys {
     /// `buf` must point to `count` writable bytes.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_getdents64(fd: i32, buf: *mut u8, count: usize) -> isize {
         unsafe {
             let ret: isize;
@@ -463,6 +478,7 @@ pub mod raw_sys {
 
     #[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_getdents64(fd: i32, buf: *mut u8, count: usize) -> isize {
         let n = unsafe { libc::syscall(libc::SYS_getdents64, fd, buf as *mut libc::c_void, count) };
         if n < 0 {
@@ -476,6 +492,7 @@ pub mod raw_sys {
     /// `path` must be NUL-terminated; `buf` must hold `bufsiz` writable bytes.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_readlinkat(dfd: i32, path: *const u8, buf: *mut u8, bufsiz: usize) -> isize {
         unsafe {
             let ret: isize;
@@ -499,6 +516,7 @@ pub mod raw_sys {
     /// `path` must be NUL-terminated; `buf` must hold `bufsiz` writable bytes.
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_readlinkat(dfd: i32, path: *const u8, buf: *mut u8, bufsiz: usize) -> isize {
         let n = unsafe {
             libc::readlinkat(
@@ -515,6 +533,7 @@ pub mod raw_sys {
     /// `buf` must point to a writable `utsname`.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_uname(buf: *mut libc::utsname) -> i32 {
         unsafe {
             let ret: i32;
@@ -535,6 +554,7 @@ pub mod raw_sys {
     /// `buf` must point to a writable `utsname`.
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_uname(buf: *mut libc::utsname) -> i32 {
         unsafe { libc::uname(buf) }
     }
@@ -569,6 +589,7 @@ pub mod raw_sys {
     /// `path` must be NUL-terminated; `buf` must point to a writable `statfs`.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_statfs(path: *const u8, buf: *mut libc::statfs) -> i32 {
         unsafe {
             let ret: i32;
@@ -590,6 +611,7 @@ pub mod raw_sys {
     /// `path` must be NUL-terminated; `buf` must point to a writable `statfs`.
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_statfs(path: *const u8, buf: *mut libc::statfs) -> i32 {
         unsafe { libc::statfs(path as *const libc::c_char, buf) }
     }
@@ -656,6 +678,7 @@ pub mod raw_sys {
     /// `path` must be NUL-terminated; `buf` must point to a writable `stat`.
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_newfstatat(
         dfd: i32,
         path: *const u8,
@@ -669,6 +692,7 @@ pub mod raw_sys {
     /// `buf` must point to a writable `stat`.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_fstat(fd: i32, buf: *mut libc::stat) -> i32 {
         unsafe {
             let ret: i32;
@@ -690,6 +714,7 @@ pub mod raw_sys {
     /// `buf` must point to a writable `stat`.
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
+    #[cfg(unix)]
     pub unsafe fn sys_fstat(fd: i32, buf: *mut libc::stat) -> i32 {
         unsafe { libc::fstat(fd, buf) }
     }
@@ -728,11 +753,15 @@ pub mod raw_sys {
     }
 }
 
+#[cfg(unix)]
 const AT_FDCWD: i32 = libc::AT_FDCWD;
+#[cfg(unix)]
 const O_RDONLY_CLOEXEC: i32 = libc::O_RDONLY | libc::O_CLOEXEC;
+#[cfg(unix)]
 const O_DIR_CLOEXEC: i32 = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
 
 #[inline(always)]
+#[cfg(unix)]
 pub fn close_fd(fd: i32) {
     unsafe {
         raw_sys::sys_close(fd as i64);
@@ -740,11 +769,13 @@ pub fn close_fd(fd: i32) {
 }
 
 #[inline(always)]
+#[cfg(unix)]
 pub(crate) fn openat_fd(dirfd: i32, path: *const u8, flags: i32) -> i32 {
     unsafe { raw_sys::sys_openat(dirfd, path, flags, 0) as i32 }
 }
 
 #[inline(always)]
+#[cfg(unix)]
 pub(crate) fn read_fd(fd: i32, buf: *mut u8, count: usize) -> isize {
     loop {
         let n = unsafe { raw_sys::sys_read(fd as i64, buf, count) };
@@ -755,6 +786,7 @@ pub(crate) fn read_fd(fd: i32, buf: *mut u8, count: usize) -> isize {
 }
 
 /// File size from `fstat`, or `None` when the fd is unusable.
+#[cfg(unix)]
 pub fn fstat_size(fd: i32) -> Option<usize> {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     if unsafe { raw_sys::sys_fstat(fd, &mut st) } != 0 || st.st_size < 0 {
@@ -765,6 +797,7 @@ pub fn fstat_size(fd: i32) -> Option<usize> {
 
 /// Read an open fd until EOF, capped at `max` bytes. A short read is
 /// not treated as EOF: some filesystems return partial buffers.
+#[cfg(unix)]
 pub fn read_fd_to_vec(fd: i32, hint: usize, max: usize) -> Option<Vec<u8>> {
     let mut buf = Vec::with_capacity(hint.min(max).max(1));
     loop {
@@ -794,12 +827,14 @@ pub fn read_fd_to_vec(fd: i32, hint: usize, max: usize) -> Option<Vec<u8>> {
     }
 }
 
+#[cfg(unix)]
 unsafe extern "C" {
     static mut environ: *mut *mut libc::c_char;
 }
 
 /// Walk `environ` without libc `getenv`. The returned pointer is valid for
 /// the rest of the process unless the environment is mutated.
+#[cfg(unix)]
 fn getenv_ptr(name: &CStr) -> *const libc::c_char {
     let name_bytes = name.to_bytes();
     unsafe {
@@ -833,6 +868,7 @@ fn getenv_ptr(name: &CStr) -> *const libc::c_char {
 
 /// Zero-overhead stack-buffered file reader using direct Linux syscalls.
 #[inline(always)]
+#[cfg(unix)]
 pub fn read_small_file<'a>(path: &CStr, buf: &'a mut [u8]) -> Option<&'a [u8]> {
     if buf.is_empty() {
         return None;
@@ -853,6 +889,7 @@ pub fn read_small_file<'a>(path: &CStr, buf: &'a mut [u8]) -> Option<&'a [u8]> {
 /// Same as [`read_small_file`], but without zero-initializing the stack buffer first.
 /// The returned slice only covers the bytes written by the kernel.
 #[inline(always)]
+#[cfg(unix)]
 pub fn read_small_file_uninit<'a, const N: usize>(
     path: &CStr,
     buf: &'a mut std::mem::MaybeUninit<[u8; N]>,
@@ -883,6 +920,7 @@ pub fn read_to_string<P: AsRef<Path>>(path: P) -> Option<String> {
 /// Reads the first line of a file using direct syscalls and an SSE2 newline scan,
 /// without reading the whole file into a heap string.
 #[inline]
+#[cfg(unix)]
 pub fn read_first_line<P: AsRef<Path>>(path: P) -> Option<String> {
     let raw = path.as_ref().as_os_str().as_bytes();
     let mut buf = std::mem::MaybeUninit::<[u8; 4096]>::uninit();
@@ -898,6 +936,25 @@ pub fn read_first_line<P: AsRef<Path>>(path: P) -> Option<String> {
     let end = find_byte(bytes, b'\n').unwrap_or(bytes.len());
     let line = std::str::from_utf8(&bytes[..end]).ok()?.trim();
     Some(line.to_string())
+}
+
+#[cfg(windows)]
+pub fn read_first_line<P: AsRef<Path>>(path: P) -> Option<String> {
+    let s = read_to_string(path)?;
+    Some(s.lines().next()?.trim().to_string())
+}
+
+#[cfg(windows)]
+pub fn read_small_file_uninit<'a, const N: usize>(
+    path: &CStr,
+    buf: &'a mut std::mem::MaybeUninit<[u8; N]>,
+) -> Option<&'a [u8]> {
+    let path = path.to_str().ok()?;
+    let mut file = File::open(path).ok()?;
+    let ptr = buf.as_mut_ptr() as *mut u8;
+    let dest = unsafe { std::slice::from_raw_parts_mut(ptr, N) };
+    let n = file.read(dest).ok()?;
+    (n > 0).then_some(&dest[..n])
 }
 
 /// How byte sizes are rendered (`[units]` in the config).
@@ -1043,6 +1100,7 @@ struct UnameFields {
     nodename: Option<String>,
 }
 
+#[cfg(unix)]
 fn uname_fields() -> &'static UnameFields {
     static CACHE: std::sync::OnceLock<UnameFields> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| unsafe {
@@ -1066,17 +1124,50 @@ fn uname_fields() -> &'static UnameFields {
 
 /// Kernel release from a single process-wide `uname(2)` snapshot.
 pub fn uname_release() -> Option<&'static str> {
-    uname_fields().release.as_deref()
+    #[cfg(unix)]
+    {
+        uname_fields().release.as_deref()
+    }
+    #[cfg(windows)]
+    {
+        None
+    }
 }
 
 /// Machine architecture from a single process-wide `uname(2)` snapshot.
 pub fn uname_machine() -> Option<&'static str> {
-    uname_fields().machine.as_deref()
+    #[cfg(unix)]
+    {
+        uname_fields().machine.as_deref()
+    }
+    #[cfg(windows)]
+    {
+        None
+    }
 }
 
 /// Hostname (nodename) from a single process-wide `uname(2)` snapshot.
 pub fn uname_nodename() -> Option<&'static str> {
-    uname_fields().nodename.as_deref()
+    #[cfg(unix)]
+    {
+        uname_fields().nodename.as_deref()
+    }
+    #[cfg(windows)]
+    {
+        windows_computer_name()
+    }
+}
+
+#[cfg(windows)]
+fn windows_computer_name() -> Option<&'static str> {
+    static NAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    NAME.get_or_init(|| std::env::var("COMPUTERNAME").ok().filter(|s| !s.is_empty()))
+        .as_deref()
+}
+
+#[cfg(windows)]
+unsafe extern "system" {
+    fn GetTickCount64() -> u64;
 }
 
 /// Unix time at which this boot started, in nanoseconds. 0 when unknown.
@@ -1125,6 +1216,15 @@ pub fn boot_epoch_ns() -> i64 {
         }
         tv.tv_sec * 1_000_000_000 + i64::from(tv.tv_usec) * 1000
     }
+    #[cfg(windows)]
+    {
+        let uptime_ms = unsafe { GetTickCount64() } as i128;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as i128)
+            .unwrap_or(0);
+        (now - uptime_ms * 1_000_000).clamp(0, i64::MAX as i128) as i64
+    }
 }
 
 /// Get system uptime in seconds.
@@ -1162,6 +1262,10 @@ pub fn get_uptime() -> Option<u64> {
         let now = ts.tv_sec as i128 * 1_000_000_000 + ts.tv_nsec as i128;
         Some(((now - boot as i128) / 1_000_000_000).max(0) as u64)
     }
+    #[cfg(windows)]
+    {
+        Some(unsafe { GetTickCount64() } / 1000)
+    }
 }
 
 /// Iterate a directory with one `getdents64` buffer on the stack, handing
@@ -1170,6 +1274,7 @@ pub fn get_uptime() -> Option<u64> {
 /// `DirEntry`/`PathBuf` allocations and repeated absolute-path walks
 /// through sysfs. Entries arrive in kernel order, same as `read_dir`.
 /// Returns false when the directory cannot be opened.
+#[cfg(unix)]
 pub fn scan_dir(path: &CStr, mut f: impl FnMut(&[u8], i32)) -> bool {
     scan_dir_while(path, |name, dirfd| {
         f(name, dirfd);
@@ -1178,6 +1283,7 @@ pub fn scan_dir(path: &CStr, mut f: impl FnMut(&[u8], i32)) -> bool {
 }
 
 /// Like [`scan_dir`], but the callback returns false to stop early.
+#[cfg(unix)]
 pub fn scan_dir_while(path: &CStr, mut f: impl FnMut(&[u8], i32) -> bool) -> bool {
     let fd = openat_fd(AT_FDCWD, path.as_ptr() as *const u8, O_DIR_CLOEXEC);
     if fd < 0 {
@@ -1190,6 +1296,7 @@ pub fn scan_dir_while(path: &CStr, mut f: impl FnMut(&[u8], i32) -> bool) -> boo
 
 /// Read the first line of `<dirfd>/<name><suffix>` into a stack buffer.
 /// Returns the trimmed line bytes copied into `out` and their length.
+#[cfg(unix)]
 pub fn read_line_at(dirfd: i32, name: &[u8], suffix: &[u8], out: &mut [u8]) -> Option<usize> {
     let mut path = [0u8; 256];
     if name.len() + suffix.len() >= path.len() {
@@ -1229,6 +1336,7 @@ pub fn read_line_at(dirfd: i32, name: &[u8], suffix: &[u8], out: &mut [u8]) -> O
 
 /// `readlinkat` for `<dirfd>/<name><suffix>`, returning the final path
 /// component (driver symlink targets are like `../../../bus/pci/drivers/x`).
+#[cfg(unix)]
 pub fn readlink_name_at(dirfd: i32, name: &[u8], suffix: &[u8]) -> Option<String> {
     let mut path = [0u8; 256];
     if name.len() + suffix.len() >= path.len() {
@@ -1260,7 +1368,7 @@ pub fn env_trimmed(name: &CStr) -> Option<String> {
 }
 
 pub fn env_present(name: &CStr) -> bool {
-    !getenv_ptr(name).is_null()
+    env_bytes(name).is_some()
 }
 
 /// FxHash-style hasher for internal maps keyed by short module/config
@@ -1309,12 +1417,7 @@ pub type FastMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherD
 
 /// Untrimmed `getenv` value as an owned String (None when unset/non-UTF-8).
 pub fn env_string(name: &CStr) -> Option<String> {
-    let ptr = getenv_ptr(name);
-    if ptr.is_null() {
-        return None;
-    }
-    unsafe { CStr::from_ptr(ptr) }
-        .to_str()
+    std::str::from_utf8(env_bytes(name)?)
         .ok()
         .map(str::to_owned)
 }
@@ -1394,11 +1497,20 @@ pub fn has_extension(name: &[u8], ext: &[u8]) -> bool {
 /// collect run, hence the `'static` slice; callers must not mutate the
 /// environment concurrently (collectors never do).
 pub fn env_bytes(name: &CStr) -> Option<&'static [u8]> {
-    let ptr = getenv_ptr(name);
-    if ptr.is_null() {
-        None
-    } else {
-        Some(unsafe { CStr::from_ptr(ptr) }.to_bytes())
+    #[cfg(unix)]
+    {
+        let ptr = getenv_ptr(name);
+        if ptr.is_null() {
+            None
+        } else {
+            Some(unsafe { CStr::from_ptr(ptr) }.to_bytes())
+        }
+    }
+    #[cfg(windows)]
+    {
+        let key = name.to_str().ok()?;
+        let val = std::env::var(key).ok()?;
+        Some(Box::leak(val.into_bytes().into_boxed_slice()))
     }
 }
 
@@ -1409,11 +1521,13 @@ pub fn env_trimmed_str(name: &CStr) -> Option<&'static str> {
     if value.is_empty() { None } else { Some(value) }
 }
 
+#[cfg(unix)]
 fn open_dir_cstr(path: &CStr) -> i32 {
     openat_fd(AT_FDCWD, path.as_ptr() as *const u8, O_DIR_CLOEXEC)
 }
 
 /// Open `<dirfd>/<name>` as a directory (name may contain `/`).
+#[cfg(unix)]
 pub fn open_dir_at(dirfd: i32, name: &[u8]) -> Option<i32> {
     let mut path = [0u8; 512];
     if name.len() >= path.len() {
@@ -1427,11 +1541,13 @@ pub fn open_dir_at(dirfd: i32, name: &[u8]) -> Option<i32> {
 }
 
 /// Open a directory by byte path (stack C string when it fits).
+#[cfg(unix)]
 pub fn open_dir_bytes(path: &[u8]) -> Option<i32> {
     open_dir_at(libc::AT_FDCWD, path)
 }
 
 /// `Path::exists` equivalent for `<dirfd>/<name><suffix>` (follows links).
+#[cfg(unix)]
 pub fn exists_at(dirfd: i32, name: &[u8], suffix: &[u8]) -> bool {
     let mut path = [0u8; 512];
     let total = name.len() + suffix.len();
@@ -1448,11 +1564,13 @@ pub fn exists_at(dirfd: i32, name: &[u8], suffix: &[u8]) -> bool {
 }
 
 /// `Path::exists` equivalent for a byte path (follows links).
+#[cfg(unix)]
 pub fn exists_bytes(path: &[u8]) -> bool {
     exists_at(libc::AT_FDCWD, path, b"")
 }
 
 /// `Path::is_dir` equivalent for a byte path (follows links).
+#[cfg(unix)]
 pub fn is_dir_bytes(path: &[u8]) -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     let rc = if path.len() < 512 {
@@ -1469,6 +1587,7 @@ pub fn is_dir_bytes(path: &[u8]) -> bool {
 }
 
 /// `Path::is_file` equivalent for a byte path (follows links).
+#[cfg(unix)]
 pub fn is_file_bytes(path: &[u8]) -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     let rc = if path.len() < 512 {
@@ -1488,6 +1607,7 @@ pub fn is_file_bytes(path: &[u8]) -> bool {
 /// getdents64 and falling back to `fstatat(AT_SYMLINK_NOFOLLOW)` for
 /// DT_UNKNOWN. Matches `DirEntry::file_type().is_dir()` (no link follow).
 #[inline]
+#[cfg(unix)]
 pub fn entry_is_dir(dirfd: i32, name: &[u8], d_type: u8) -> bool {
     match d_type {
         libc::DT_DIR => true,
@@ -1523,6 +1643,7 @@ pub fn entry_is_dir(dirfd: i32, name: &[u8], d_type: u8) -> bool {
 /// Scan an already-open directory fd, handing the callback each entry
 /// name, its `d_type` and the fd. The fd is NOT closed. Callback
 /// returns false to stop early.
+#[cfg(unix)]
 pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> bool) {
     #[cfg(target_os = "linux")]
     {
@@ -1584,12 +1705,14 @@ pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> boo
 }
 
 /// Scan an already-open directory fd (fd is NOT closed).
+#[cfg(unix)]
 pub fn scan_dir_fd_while(fd: i32, mut f: impl FnMut(&[u8], i32) -> bool) {
     scan_dir_fd_typed_while(fd, |name, dirfd, _| f(name, dirfd));
 }
 
 /// Like [`scan_dir_while`], but the callback also gets each entry's
 /// `d_type`. Returns false when the directory cannot be opened.
+#[cfg(unix)]
 pub fn scan_dir_typed_while(path: &CStr, f: impl FnMut(&[u8], i32, u8) -> bool) -> bool {
     let fd = open_dir_cstr(path);
     if fd < 0 {
@@ -1601,6 +1724,7 @@ pub fn scan_dir_typed_while(path: &CStr, f: impl FnMut(&[u8], i32, u8) -> bool) 
 }
 
 /// Like [`scan_dir`], but the callback also gets each entry's `d_type`.
+#[cfg(unix)]
 pub fn scan_dir_typed(path: &CStr, mut f: impl FnMut(&[u8], i32, u8)) -> bool {
     scan_dir_typed_while(path, |name, dirfd, d_type| {
         f(name, dirfd, d_type);
@@ -1610,6 +1734,7 @@ pub fn scan_dir_typed(path: &CStr, mut f: impl FnMut(&[u8], i32, u8)) -> bool {
 
 /// Scan the subdirectory `<dirfd>/<name>` (nested scan without building
 /// absolute paths). Returns false when it cannot be opened.
+#[cfg(unix)]
 pub fn scan_dir_at_while(dirfd: i32, name: &[u8], f: impl FnMut(&[u8], i32) -> bool) -> bool {
     let Some(fd) = open_dir_at(dirfd, name) else {
         return false;
@@ -1620,6 +1745,7 @@ pub fn scan_dir_at_while(dirfd: i32, name: &[u8], f: impl FnMut(&[u8], i32) -> b
 }
 
 /// Nested scan of `<dirfd>/<name>`; see [`scan_dir_at_while`].
+#[cfg(unix)]
 pub fn scan_dir_at(dirfd: i32, name: &[u8], mut f: impl FnMut(&[u8], i32)) -> bool {
     scan_dir_at_while(dirfd, name, |entry, fd| {
         f(entry, fd);
@@ -1628,6 +1754,7 @@ pub fn scan_dir_at(dirfd: i32, name: &[u8], mut f: impl FnMut(&[u8], i32)) -> bo
 }
 
 /// Typed nested scan of `<dirfd>/<name>`.
+#[cfg(unix)]
 pub fn scan_dir_at_typed_while(
     dirfd: i32,
     name: &[u8],
@@ -1642,6 +1769,7 @@ pub fn scan_dir_at_typed_while(
 }
 
 /// Typed nested scan of `<dirfd>/<name>` (all entries).
+#[cfg(unix)]
 pub fn scan_dir_at_typed(dirfd: i32, name: &[u8], mut f: impl FnMut(&[u8], i32, u8)) -> bool {
     scan_dir_at_typed_while(dirfd, name, |entry, fd, d_type| {
         f(entry, fd, d_type);
@@ -1651,6 +1779,7 @@ pub fn scan_dir_at_typed(dirfd: i32, name: &[u8], mut f: impl FnMut(&[u8], i32, 
 
 /// Scan a directory given as a byte path. Returns false when it cannot
 /// be opened.
+#[cfg(unix)]
 pub fn scan_dir_bytes_while(path: &[u8], f: impl FnMut(&[u8], i32) -> bool) -> bool {
     let Some(fd) = open_dir_bytes(path) else {
         return false;
@@ -1661,6 +1790,7 @@ pub fn scan_dir_bytes_while(path: &[u8], f: impl FnMut(&[u8], i32) -> bool) -> b
 }
 
 /// Typed scan of a directory given as a byte path.
+#[cfg(unix)]
 pub fn scan_dir_bytes_typed_while(path: &[u8], f: impl FnMut(&[u8], i32, u8) -> bool) -> bool {
     let Some(fd) = open_dir_bytes(path) else {
         return false;
@@ -1674,6 +1804,7 @@ pub fn scan_dir_bytes_typed_while(path: &[u8], f: impl FnMut(&[u8], i32, u8) -> 
 /// Returns the byte count; a count equal to `buf.len()` may mean the
 /// file is longer (callers that care fall back to a heap read). Returns
 /// None when the file cannot be opened or is empty.
+#[cfg(unix)]
 pub fn read_file_at(dirfd: i32, name: &[u8], suffix: &[u8], buf: &mut [u8]) -> Option<usize> {
     let mut path = [0u8; 512];
     let total = name.len() + suffix.len();
@@ -1704,6 +1835,7 @@ pub fn read_file_at(dirfd: i32, name: &[u8], suffix: &[u8], buf: &mut [u8]) -> O
 }
 
 /// Read up to `buf.len()` bytes of a file given as a byte path.
+#[cfg(unix)]
 pub fn read_file_bytes(path: &[u8], buf: &mut [u8]) -> Option<usize> {
     read_file_at(libc::AT_FDCWD, path, b"", buf)
 }
@@ -1743,6 +1875,7 @@ struct PciSnapshot {
     devices: Vec<PciDevice>,
 }
 
+#[cfg(unix)]
 fn pci_snapshot() -> &'static PciSnapshot {
     static CACHE: std::sync::OnceLock<PciSnapshot> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
@@ -1773,11 +1906,13 @@ fn pci_snapshot() -> &'static PciSnapshot {
 
 /// Shared PCI scan in kernel order; entries whose `class` cannot be read
 /// are omitted (both gpu and gpudriver skipped those).
+#[cfg(unix)]
 pub fn pci_devices() -> &'static [PciDevice] {
     &pci_snapshot().devices
 }
 
 /// Dirfd of `/sys/bus/pci/devices` for relative lookups (-1 if absent).
+#[cfg(unix)]
 pub fn pci_dirfd() -> i32 {
     pci_snapshot().dirfd
 }
@@ -1798,6 +1933,7 @@ pub struct DrmEntry {
 
 impl DrmEntry {
     /// Driver of a `card<N>` entry (`device/driver` symlink target name).
+    #[cfg(unix)]
     pub fn driver(&self) -> Option<&str> {
         self.driver
             .get_or_init(|| readlink_name_at(self.dirfd, self.name.as_bytes(), b"/device/driver"))
@@ -1805,6 +1941,7 @@ impl DrmEntry {
     }
 
     /// Monitor name from the EDID descriptor block, if present.
+    #[cfg(unix)]
     pub fn edid_name(&self) -> Option<&str> {
         self.edid_name
             .get_or_init(|| {
@@ -1833,6 +1970,7 @@ impl DrmEntry {
 }
 
 /// Shared DRM scan in kernel order (connectors and plain cards only).
+#[cfg(unix)]
 pub fn drm_entries() -> &'static [DrmEntry] {
     static CACHE: std::sync::OnceLock<Vec<DrmEntry>> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
@@ -1892,6 +2030,7 @@ struct PowerSupplySnapshot {
     entries: Vec<PowerSupply>,
 }
 
+#[cfg(unix)]
 fn power_supply_snapshot() -> &'static PowerSupplySnapshot {
     static CACHE: std::sync::OnceLock<PowerSupplySnapshot> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
@@ -1914,10 +2053,12 @@ fn power_supply_snapshot() -> &'static PowerSupplySnapshot {
     })
 }
 
+#[cfg(unix)]
 pub fn power_supplies() -> &'static [PowerSupply] {
     &power_supply_snapshot().entries
 }
 
+#[cfg(unix)]
 pub fn power_supply_dirfd() -> i32 {
     power_supply_snapshot().dirfd
 }
@@ -1984,6 +2125,7 @@ pub fn input_devices() -> Option<&'static [InputDevice]> {
 
 /// Entry names of `/sys/class/bluetooth` in kernel order (bluetooth +
 /// bluetoothradio share the scan). Empty when the directory is absent.
+#[cfg(unix)]
 pub fn bluetooth_names() -> &'static [String] {
     static CACHE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
@@ -2000,6 +2142,7 @@ struct InputClassSnapshot {
     names: Vec<String>,
 }
 
+#[cfg(unix)]
 fn input_class_snapshot() -> &'static InputClassSnapshot {
     static CACHE: std::sync::OnceLock<InputClassSnapshot> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
@@ -2021,10 +2164,12 @@ fn input_class_snapshot() -> &'static InputClassSnapshot {
 
 /// Entry names of `/sys/class/input` in kernel order (mouse + gamepad
 /// share the scan; each filters and sorts its own prefix).
+#[cfg(unix)]
 pub fn input_class_names() -> &'static [String] {
     &input_class_snapshot().names
 }
 
+#[cfg(unix)]
 pub fn input_class_dirfd() -> i32 {
     input_class_snapshot().dirfd
 }
@@ -2038,6 +2183,7 @@ pub struct NetIface {
 }
 
 impl NetIface {
+    #[cfg(unix)]
     pub fn operstate(&self) -> Option<&str> {
         self.state
             .get_or_init(|| {
@@ -2050,6 +2196,7 @@ impl NetIface {
 }
 
 /// Shared `/sys/class/net` scan in kernel order.
+#[cfg(unix)]
 pub fn net_ifaces() -> &'static [NetIface] {
     static CACHE: std::sync::OnceLock<Vec<NetIface>> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
@@ -2093,6 +2240,7 @@ struct GtkCandidate {
 /// (icon, font, theme) parsed from one settings.ini/gtkrc.
 type GtkFileValues = (Option<String>, Option<String>, Option<String>);
 
+#[cfg(unix)]
 impl GtkSettings {
     pub fn icon(&self) -> Option<&str> {
         self.icon
@@ -2134,6 +2282,7 @@ impl GtkSettings {
     }
 }
 
+#[cfg(unix)]
 impl GtkCandidate {
     fn parsed(&self) -> Option<&GtkFileValues> {
         self.parsed
@@ -2144,6 +2293,7 @@ impl GtkCandidate {
 
 /// Parse one settings.ini/gtkrc candidate into (icon, font, theme),
 /// first non-empty value per key. None when unreadable or not UTF-8.
+#[cfg(unix)]
 fn parse_gtk_file(path: &[u8]) -> Option<GtkFileValues> {
     let mut buf = [0u8; 8192];
     let heap;
@@ -2197,6 +2347,7 @@ fn parse_gtk_content(content: &str) -> GtkFileValues {
     (file_icon, file_font, file_theme)
 }
 
+#[cfg(unix)]
 pub fn gtk_settings() -> &'static GtkSettings {
     static CACHE: std::sync::OnceLock<GtkSettings> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
@@ -2408,6 +2559,7 @@ enum QtSource {
     Kvantum,
 }
 
+#[cfg(unix)]
 pub fn qt_settings() -> &'static QtSettings {
     static CACHE: std::sync::OnceLock<QtSettings> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
@@ -2515,6 +2667,7 @@ pub fn qt_settings() -> &'static QtSettings {
     })
 }
 
+#[cfg(unix)]
 fn parse_qt_file(path: &[u8], source: QtSource) -> Option<QtSettings> {
     let mut buf = [0u8; 8192];
     let heap;
@@ -2672,6 +2825,10 @@ pub fn mounts_bytes() -> Option<&'static [u8]> {
                     _ => read_to_string("/proc/mounts").map(|s| s.into_bytes().into_boxed_slice()),
                 }
             }
+            #[cfg(windows)]
+            {
+                None
+            }
         })
         .as_deref()
 }
@@ -2726,6 +2883,7 @@ pub struct Hwmon {
 }
 
 impl Hwmon {
+    #[cfg(unix)]
     pub fn sensor_name(&self) -> Option<&str> {
         self.sensor_name
             .get_or_init(|| {
@@ -2743,6 +2901,7 @@ struct HwmonSnapshot {
     present: bool,
 }
 
+#[cfg(unix)]
 fn hwmon_snapshot() -> &'static HwmonSnapshot {
     static CACHE: std::sync::OnceLock<HwmonSnapshot> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
@@ -2767,6 +2926,7 @@ fn hwmon_snapshot() -> &'static HwmonSnapshot {
 }
 
 /// Shared `/sys/class/hwmon` scan in kernel order.
+#[cfg(unix)]
 pub fn hwmons() -> &'static [Hwmon] {
     &hwmon_snapshot().entries
 }
@@ -2774,10 +2934,12 @@ pub fn hwmons() -> &'static [Hwmon] {
 /// Whether `/sys/class/hwmon` could be opened (lm returns None when
 /// the directory is missing, even though an empty one also yields
 /// None via the no-sensors path).
+#[cfg(unix)]
 pub fn hwmon_dir_present() -> bool {
     hwmon_snapshot().present
 }
 
+#[cfg(unix)]
 pub fn hwmon_dirfd() -> i32 {
     hwmon_snapshot().dirfd
 }
@@ -2840,6 +3002,10 @@ pub fn meminfo() -> Option<&'static MemInfo> {
                     }
                 }
                 Some(info)
+            }
+            #[cfg(windows)]
+            {
+                None
             }
         })
         .as_ref()
@@ -2954,6 +3120,10 @@ pub fn loadavg_bytes() -> Option<&'static [u8]> {
                 let mut buf = [0u8; 128];
                 read_small_file(c"/proc/loadavg", &mut buf).map(Box::from)
             }
+            #[cfg(windows)]
+            {
+                None
+            }
         })
         .as_deref()
 }
@@ -2961,6 +3131,7 @@ pub fn loadavg_bytes() -> Option<&'static [u8]> {
 /// Shared `/sys/devices/system/cpu/online` bytes (cpuusage + cpucache).
 /// Only a complete read (trailing newline within the buffer) is
 /// cached as Some, matching cpuusage's previous completeness check.
+#[cfg(unix)]
 pub fn cpu_online_bytes() -> Option<&'static [u8]> {
     static CACHE: std::sync::OnceLock<Option<Box<[u8]>>> = std::sync::OnceLock::new();
     CACHE
@@ -2989,6 +3160,7 @@ struct BlockSnapshot {
     physical: Vec<String>,
 }
 
+#[cfg(unix)]
 fn block_snapshot() -> &'static BlockSnapshot {
     static CACHE: std::sync::OnceLock<BlockSnapshot> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
@@ -3017,10 +3189,12 @@ fn block_snapshot() -> &'static BlockSnapshot {
 
 /// Physical whole disks under `/sys/block` (physicaldisk + diskio),
 /// in kernel order.
+#[cfg(unix)]
 pub fn physical_block_names() -> &'static [String] {
     &block_snapshot().physical
 }
 
+#[cfg(unix)]
 pub fn block_dirfd() -> i32 {
     block_snapshot().dirfd
 }
@@ -3038,6 +3212,17 @@ pub struct PasswdEntry {
     pub gecos: Option<String>,
 }
 
+#[cfg(windows)]
+pub fn passwd_entry() -> &'static PasswdEntry {
+    static CACHE: std::sync::OnceLock<PasswdEntry> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| PasswdEntry {
+        name: std::env::var("USERNAME").ok().filter(|s| !s.is_empty()),
+        shell: None,
+        gecos: None,
+    })
+}
+
+#[cfg(unix)]
 pub fn passwd_entry() -> &'static PasswdEntry {
     static CACHE: std::sync::OnceLock<PasswdEntry> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| unsafe {
@@ -3065,6 +3250,12 @@ pub fn passwd_entry() -> &'static PasswdEntry {
 }
 
 /// Whether `/sys/firmware/efi` exists (bios + bootmgr share one stat).
+#[cfg(windows)]
+pub fn efi_present() -> bool {
+    false
+}
+
+#[cfg(unix)]
 pub fn efi_present() -> bool {
     static CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *CACHE.get_or_init(|| exists_bytes(b"/sys/firmware/efi"))
@@ -3072,6 +3263,12 @@ pub fn efi_present() -> bool {
 
 /// Container marker files (containers + bootmgr share the stats):
 /// `/.dockerenv` => Docker, `/run/.containerenv` => Podman.
+#[cfg(windows)]
+pub fn container_marker() -> Option<&'static str> {
+    None
+}
+
+#[cfg(unix)]
 pub fn container_marker() -> Option<&'static str> {
     static CACHE: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
     *CACHE.get_or_init(|| {
@@ -3105,6 +3302,7 @@ impl std::ops::Deref for FileContent<'_> {
 /// Read `<dirfd>/<name><suffix>` into `buf`; heap-read the whole file
 /// only when it fills the buffer. None when it cannot be opened/read
 /// or is empty.
+#[cfg(unix)]
 pub fn read_file_at_cow<'a>(
     dirfd: i32,
     name: &[u8],
@@ -3187,8 +3385,23 @@ pub fn affinity_cores() -> usize {
                 }
             }
         }
-        let online = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
-        if online > 0 { online as usize } else { 1 }
+        #[cfg(unix)]
+        {
+            let online = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
+            if online > 0 {
+                return online as usize;
+            }
+        }
+        #[cfg(windows)]
+        {
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1)
+        }
+        #[cfg(not(windows))]
+        {
+            1
+        }
     })
 }
 

@@ -121,9 +121,16 @@ pub fn narrow_logo_choice(
 /// (one `TIOCGWINSZ` ioctl; it doubles as the tty check, so no
 /// separate `isatty` call is needed).
 pub fn terminal_width() -> Option<usize> {
-    let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
-    let ok = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) } == 0;
-    (ok && ws.ws_col > 0).then_some(ws.ws_col as usize)
+    #[cfg(unix)]
+    {
+        let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
+        let ok = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) } == 0;
+        (ok && ws.ws_col > 0).then_some(ws.ws_col as usize)
+    }
+    #[cfg(windows)]
+    {
+        crate::platform::windows::console_window_size().map(|(cols, _)| cols)
+    }
 }
 
 #[inline(always)]
@@ -807,21 +814,33 @@ impl<'a> Renderer<'a> {
     }
 
     fn write_stdout(raw: &[u8]) {
-        let mut written = 0;
-        while written < raw.len() {
-            let n = unsafe {
-                crate::utils::raw_sys::sys_write(1, raw.as_ptr().add(written), raw.len() - written)
-            };
-            if n < 0 {
-                if n == -(libc::EINTR as isize) {
-                    continue;
+        #[cfg(unix)]
+        {
+            let mut written = 0;
+            while written < raw.len() {
+                let n = unsafe {
+                    crate::utils::raw_sys::sys_write(
+                        1,
+                        raw.as_ptr().add(written),
+                        raw.len() - written,
+                    )
+                };
+                if n < 0 {
+                    if n == -(libc::EINTR as isize) {
+                        continue;
+                    }
+                    break;
                 }
-                break;
+                if n == 0 {
+                    break;
+                }
+                written += n as usize;
             }
-            if n == 0 {
-                break;
-            }
-            written += n as usize;
+        }
+        #[cfg(windows)]
+        {
+            use std::io::Write;
+            let _ = std::io::stdout().lock().write_all(raw);
         }
     }
 

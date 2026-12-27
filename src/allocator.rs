@@ -2,6 +2,22 @@ use std::alloc::{GlobalAlloc, Layout};
 use std::ptr::{self, NonNull};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[cfg(windows)]
+unsafe extern "C" {
+    fn _aligned_malloc(size: usize, alignment: usize) -> *mut core::ffi::c_void;
+    fn _aligned_free(ptr: *mut core::ffi::c_void);
+}
+
+#[cfg(windows)]
+unsafe fn win_aligned_malloc(size: usize, align: usize) -> *mut u8 {
+    unsafe { _aligned_malloc(size, align) as *mut u8 }
+}
+
+#[cfg(windows)]
+unsafe fn win_aligned_free(ptr: *mut u8) {
+    unsafe { _aligned_free(ptr as *mut core::ffi::c_void) }
+}
+
 const ARENA_SIZE: usize = 2 * 1024 * 1024; // 2 MiB in .bss (demand-paged by kernel)
 
 /// Compile-time opt-in allocation statistics:
@@ -72,11 +88,18 @@ unsafe fn fallback_alloc(layout: Layout) -> *mut u8 {
     if align <= 16 {
         unsafe { libc::malloc(size) as *mut u8 }
     } else {
-        let mut ptr: *mut libc::c_void = ptr::null_mut();
-        if unsafe { libc::posix_memalign(&mut ptr, align, size) } == 0 {
-            ptr as *mut u8
-        } else {
-            ptr::null_mut()
+        #[cfg(unix)]
+        {
+            let mut ptr: *mut libc::c_void = ptr::null_mut();
+            if unsafe { libc::posix_memalign(&mut ptr, align, size) } == 0 {
+                ptr as *mut u8
+            } else {
+                ptr::null_mut()
+            }
+        }
+        #[cfg(windows)]
+        {
+            unsafe { win_aligned_malloc(size, align) }
         }
     }
 }
@@ -142,7 +165,18 @@ unsafe impl GlobalAlloc for BumpAllocator {
         if layout.size() == 0 || Self::in_arena(ptr) {
             return;
         }
-        unsafe { libc::free(ptr as *mut libc::c_void) };
+        #[cfg(unix)]
+        unsafe {
+            libc::free(ptr as *mut libc::c_void)
+        };
+        #[cfg(windows)]
+        unsafe {
+            if layout.align() > 16 {
+                win_aligned_free(ptr);
+            } else {
+                libc::free(ptr as *mut libc::c_void);
+            }
+        }
     }
 
     #[inline]

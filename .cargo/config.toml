@@ -26,6 +26,16 @@ rustflags = [
     "-C", "target-cpu=native",
 ]
 
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    "-C", "target-cpu=native",
+]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = [
+    "-C", "target-cpu=native",
+]
+
 # The musl artifact is meant to be copied between machines. x86-64-v2
 # still guarantees SSE2/SSE4.2/POPCNT used by the inline-asm fast paths, but
 # avoids baking AVX-512 (target-cpu=native) from the build host into it.

@@ -1110,6 +1110,7 @@ impl<'e> TemplateEngine<'e> {
     }
 
     fn format_date(fmt: &str) -> String {
+        #[cfg(unix)]
         unsafe {
             let t = libc::time(std::ptr::null_mut());
             let mut tm: libc::tm = std::mem::zeroed();
@@ -1129,6 +1130,15 @@ impl<'e> TemplateEngine<'e> {
             } else {
                 String::new()
             }
+        }
+        #[cfg(windows)]
+        {
+            let _ = fmt;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            now.to_string()
         }
     }
 }

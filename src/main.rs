@@ -20,7 +20,7 @@ use cache::CacheManager;
 use config::Config;
 use modules::{
     ALL_MODULES, CollectContext, ModuleInfo, ModuleOutput, available_on_host, find_module,
-    linux_only,
+    linux_only, unix_only,
 };
 use presets::PRESETS;
 use template::TemplateEngine;
@@ -228,7 +228,20 @@ fn empty_module_reason(
     // Hints for the common environment-shaped absences; everything
     // else is a device/source the collector could not find or read.
     Cow::Borrowed(match mod_id {
-        id if !available_on_host(id) => "not available on macOS (Linux only)",
+        id if linux_only(id) && !cfg!(target_os = "linux") => match () {
+            #[cfg(target_os = "macos")]
+            () => "not available on macOS (Linux only)",
+            #[cfg(target_os = "windows")]
+            () => "not available on Windows (Linux only)",
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            () => "not available on this OS (Linux only)",
+        },
+        id if unix_only(id) && !cfg!(unix) => match () {
+            #[cfg(target_os = "windows")]
+            () => "not available on Windows (Unix only)",
+            #[cfg(not(target_os = "windows"))]
+            () => "not available on this OS (Unix only)",
+        },
         "editor" => "no value: neither $VISUAL nor $EDITOR is set",
         "locale" => "no value: no locale in $LC_ALL/$LC_MESSAGES/$LANG",
         "git" => "no value: not inside a git repository (or git is unavailable)",
@@ -462,7 +475,11 @@ fn prefetch(
                 {
                     platform::macos::packages
                 }
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(target_os = "windows")]
+                {
+                    platform::windows::packages
+                }
+                #[cfg(target_os = "linux")]
                 {
                     modules::system::packages::collect
                 }
@@ -472,30 +489,42 @@ fn prefetch(
                 {
                     platform::macos::top(top_internal_workers)
                 }
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(target_os = "windows")]
+                {
+                    let _ = top_internal_workers;
+                    platform::windows::top()
+                }
+                #[cfg(target_os = "linux")]
                 {
                     modules::detail::top::collect_with_budget(top_internal_workers)
                 }
             }),
             "lm" => {
-                #[cfg(target_os = "macos")]
-                {
-                    None
-                }
-                #[cfg(not(target_os = "macos"))]
+                #[cfg(target_os = "linux")]
                 {
                     Prefetched::spawn(timing, modules::detail::lm::collect)
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    None
                 }
             }
             "publicip" => {
                 let primary = cfg.publicip_host.clone();
                 let fallback = cfg.publicip_fallback.clone();
                 Prefetched::spawn(timing, move || {
-                    modules::network::publicip::collect_with_deadline(
-                        &primary,
-                        &fallback,
-                        net_deadline,
-                    )
+                    #[cfg(unix)]
+                    {
+                        modules::network::publicip::collect_with_deadline(
+                            &primary,
+                            &fallback,
+                            net_deadline,
+                        )
+                    }
+                    #[cfg(windows)]
+                    {
+                        platform::windows::publicip(&primary, &fallback, net_deadline)
+                    }
                 })
             }
             "weather" => {
@@ -505,14 +534,28 @@ fn prefetch(
                 let format = cfg.weather_format.clone();
                 let imperial = cfg.weather_imperial;
                 Prefetched::spawn(timing, move || {
-                    modules::network::weather::collect_with_deadline(
-                        &ip,
-                        &host,
-                        &location,
-                        &format,
-                        imperial,
-                        net_deadline,
-                    )
+                    #[cfg(unix)]
+                    {
+                        modules::network::weather::collect_with_deadline(
+                            &ip,
+                            &host,
+                            &location,
+                            &format,
+                            imperial,
+                            net_deadline,
+                        )
+                    }
+                    #[cfg(windows)]
+                    {
+                        platform::windows::weather(
+                            &ip,
+                            &host,
+                            &location,
+                            &format,
+                            imperial,
+                            net_deadline,
+                        )
+                    }
                 })
             }
             _ => None,
@@ -1011,7 +1054,6 @@ fn main() {
     // args_os + byte comparison: `env::args()` panics on non-UTF-8
     // arguments. Flag names match on bytes; values convert lossily
     // where a String is required and stay OsString for paths.
-    use std::os::unix::ffi::OsStrExt;
     let mut args = env::args_os();
     let _ = args.next(); // program name
     let first_arg = args.next();
@@ -1020,7 +1062,7 @@ fn main() {
     // another refresh.
     if first_arg
         .as_ref()
-        .is_some_and(|arg| arg.as_bytes() == refresh::REFRESH_FLAG.as_bytes())
+        .is_some_and(|arg| arg == std::ffi::OsStr::new(refresh::REFRESH_FLAG))
     {
         let rest: Vec<String> = args.map(|arg| arg.to_string_lossy().into_owned()).collect();
         std::process::exit(refresh::run(&rest));
@@ -1060,7 +1102,8 @@ fn main() {
     let mut gen_config_force = false;
     let mut privacy_arg: Option<bool> = None;
 
-    while let Some(arg) = args.next() {
+    while let Some(arg_os) = args.next() {
+        let arg = arg_os.to_string_lossy();
         match arg.as_bytes() {
             b"-h" | b"--help" => {
                 print_help();
@@ -1074,10 +1117,18 @@ fn main() {
                 use std::fmt::Write as _;
                 let mut out = String::with_capacity(ALL_MODULES.len() * 64);
                 for m in ALL_MODULES {
-                    if cfg!(target_os = "macos") && linux_only(m.id) {
+                    if linux_only(m.id) && !cfg!(target_os = "linux") {
                         let _ = writeln!(
                             out,
                             "{:<16} [{}] - {} [Linux only]",
+                            m.id,
+                            m.category.name(),
+                            m.description
+                        );
+                    } else if unix_only(m.id) && !cfg!(unix) {
+                        let _ = writeln!(
+                            out,
+                            "{:<16} [{}] - {} [Unix only]",
                             m.id,
                             m.category.name(),
                             m.description
@@ -1177,8 +1228,8 @@ fn main() {
                     .map(PathBuf::from)
                     .unwrap_or_else(|| PathBuf::from("~/.config/omnifetch/config.toml"));
                 let force = gen_config_force
-                    || target.as_os_str().as_bytes() == b"--gen-config-force"
-                    || args.any(|a| a.as_bytes() == b"--gen-config-force");
+                    || target.as_os_str() == std::ffi::OsStr::new("--gen-config-force")
+                    || args.any(|a| a == "--gen-config-force");
                 tui::run_generator(&target, force);
                 return;
             }
@@ -1190,7 +1241,10 @@ fn main() {
             b"--logo-mini" => logo_mini = true,
             b"--logo-top" => logo_top = true,
             b"-i" | b"--image" => {
-                let Some(val) = args.next().filter(|arg| !arg.as_bytes().starts_with(b"-")) else {
+                let Some(val) = args
+                    .next()
+                    .filter(|a| !a.to_string_lossy().starts_with('-'))
+                else {
                     eprintln!("omnifetch: --image requires a path");
                     std::process::exit(2);
                 };
@@ -1281,6 +1335,7 @@ fn main() {
             }
             b"-m" | b"--modules" => {
                 if let Some(val) = args.next() {
+                    let val = val.to_string_lossy();
                     modules_arg = Some(
                         module_ids(val.as_bytes())
                             .map(|id| String::from_utf8_lossy(id).to_ascii_lowercase())
@@ -1289,10 +1344,14 @@ fn main() {
                 }
             }
             b"--exclude" => {
-                let Some(list) = args.next().filter(|arg| !arg.as_bytes().starts_with(b"-")) else {
+                let Some(list) = args
+                    .next()
+                    .filter(|a| !a.to_string_lossy().starts_with('-'))
+                else {
                     eprintln!("omnifetch: --exclude requires a list of module IDs");
                     std::process::exit(2);
                 };
+                let list = list.to_string_lossy();
                 let mut ids = module_ids(list.as_bytes()).peekable();
                 if ids.peek().is_none() {
                     eprintln!("omnifetch: --exclude requires a list of module IDs");
@@ -1316,7 +1375,10 @@ fn main() {
                 }
             }
             b"-c" | b"--config" => {
-                let Some(val) = args.next().filter(|arg| !arg.as_bytes().starts_with(b"-")) else {
+                let Some(val) = args
+                    .next()
+                    .filter(|a| !a.to_string_lossy().starts_with('-'))
+                else {
                     eprintln!("omnifetch: --config requires a path");
                     std::process::exit(2);
                 };
@@ -1509,19 +1571,22 @@ fn main() {
     if !excluded.is_empty() {
         modules_to_run.retain(|id| !excluded.iter().any(|skip| id.eq_ignore_ascii_case(skip)));
     }
-    // Linux-only collectors have no Darwin source. Drop them before
-    // prefetch/cache so `--all` does not print an empty row, a JSON
-    // field, or a generic "device not present" error.
-    let dropped_linux_only: Vec<String> = modules_to_run
+    // Linux-only / Unix-only collectors have no source on this OS.
+    // Drop them before prefetch/cache so `--all` does not print an
+    // empty row, a JSON field, or a generic "device not present" error.
+    let dropped_unavailable: Vec<String> = modules_to_run
         .iter()
         .filter(|id| !available_on_host(id) && !cfg.values.contains_key(id.as_str()))
         .cloned()
         .collect();
-    if !dropped_linux_only.is_empty() {
+    if !dropped_unavailable.is_empty() {
         modules_to_run.retain(|id| available_on_host(id) || cfg.values.contains_key(id.as_str()));
         if cfg.show_errors && !use_config_or_preset {
-            for id in &dropped_linux_only {
-                eprintln!("omnifetch: module '{id}': not available on macOS (Linux only)");
+            for id in &dropped_unavailable {
+                eprintln!(
+                    "omnifetch: module '{id}': {}",
+                    empty_module_reason(id, find_module(id), network_enabled)
+                );
             }
         }
     }
@@ -1725,7 +1790,9 @@ fn main() {
             );
             continue;
         } else if mod_id == "title" {
-            let user = utils::env_string(c"USER").unwrap_or_else(|| "user".to_string());
+            let user = utils::env_string(c"USER")
+                .or_else(|| utils::env_string(c"USERNAME"))
+                .unwrap_or_else(|| "user".to_string());
             let host = utils::uname_nodename()
                 .map(str::to_owned)
                 .or_else(|| utils::read_first_line("/etc/hostname"))
@@ -1750,7 +1817,17 @@ fn main() {
             vars.insert("short_host".to_string(), short_host(&host).to_string());
             vars.insert("fqdn".to_string(), fqdn.clone());
             if fmt.is_some() {
-                vars.insert("user_id".to_string(), unsafe { libc::getuid() }.to_string());
+                vars.insert(
+                    "user_id".to_string(),
+                    #[cfg(unix)]
+                    {
+                        unsafe { libc::getuid() }.to_string()
+                    },
+                    #[cfg(windows)]
+                    {
+                        "0".to_string()
+                    },
+                );
                 if fmt.is_some_and(|fmt| fmt.contains("full_user_name")) {
                     vars.insert(
                         "full_user_name".to_string(),
@@ -2152,7 +2229,8 @@ fn main() {
         renderer.disable_color();
         let mut rendered = String::with_capacity(output_items.len() * 96 + 2048);
         renderer.write_table(&mut rendered, &distro_id, &output_items);
-        let target_bytes = target.as_os_str().as_bytes();
+        let target_name = target.to_string_lossy();
+        let target_bytes = target_name.as_bytes();
         let content = if target_bytes.ends_with(b".html") || target_bytes == b"html" {
             export::export_html(&rendered)
         } else {
@@ -2512,14 +2590,20 @@ mod tests {
         assert!(
             empty_module_reason("battery", find_module("battery"), false).contains("not present")
         );
-        #[cfg(target_os = "macos")]
+        #[cfg(not(target_os = "linux"))]
         assert!(
             empty_module_reason("btrfs", find_module("btrfs"), false).contains("Linux only"),
             "{}",
             empty_module_reason("btrfs", find_module("btrfs"), false)
         );
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(target_os = "linux")]
         assert!(empty_module_reason("btrfs", find_module("btrfs"), false).contains("not present"));
+        #[cfg(target_os = "windows")]
+        assert!(
+            empty_module_reason("loadavg", find_module("loadavg"), false).contains("Unix only"),
+            "{}",
+            empty_module_reason("loadavg", find_module("loadavg"), false)
+        );
         // No doubled spaces from string continuations.
         for id in ["gpu", "disk", "battery"] {
             assert!(!empty_module_reason(id, find_module(id), false).contains("  "));
