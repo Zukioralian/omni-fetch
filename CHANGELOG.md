@@ -8,6 +8,7 @@
 - Ported to Windows.
 - Added a `windows-latest` CI job (clippy, tests, release smoke).
 - Added `omnifetch-windows-x86_64-msvc.zip` to the GitHub release, next to the Linux tarballs.
+- Added `omnifetch-macos-aarch64.tar.gz` to the GitHub release. The `macos-latest` job now packs that tarball for tagged `v*` releases.
 - On Windows, `packages` now counts winget, Chocolatey, Scoop, MSYS2, and Microsoft Store.
 - On Windows, config is `%APPDATA%\omnifetch\config.toml` and the session cache is `%TEMP%\omnifetch`.
 - On Windows, `btrfs`, `zpool`, and `lm` are `[Linux only]` and drop out of the table, JSON, and `--all`. `loadavg` is `[Unix only]`.
@@ -18,6 +19,7 @@
 - Портирован на Windows.
 - Добавлена CI-джоба `windows-latest` (clippy, тесты, дымовой release).
 - В GitHub Release добавлен `omnifetch-windows-x86_64-msvc.zip` рядом с Linux-тарболами.
+- В GitHub Release добавлен `omnifetch-macos-aarch64.tar.gz`. Джоба `macos-latest` теперь пакует этот тарболл на тегах `v*`.
 - На Windows `packages` считает winget, Chocolatey, Scoop, MSYS2 и Microsoft Store.
 - На Windows конфиг: `%APPDATA%\omnifetch\config.toml`, кэш сессии: `%TEMP%\omnifetch`.
 - На Windows `btrfs`, `zpool` и `lm` помечены `[Linux only]` и не попадают в таблицу, JSON и `--all`. `loadavg` — `[Unix only]`.
