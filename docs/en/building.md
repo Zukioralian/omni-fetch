@@ -53,7 +53,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-The suite covers the library and the binary. Format and lint checks don't replace looking at real output, config diagnostics, JSON, privacy masking, and cache behavior. Linux CI stays on Ubuntu. A `macos-latest` job compiles the Darwin `target_os` collectors and runs a short smoke test. A `windows-latest` job does the same for the Windows backend.
+The suite covers the library and the binary. Format and lint checks don't replace looking at real output, config diagnostics, JSON, privacy masking, and cache behavior. Linux CI stays on Ubuntu. A `macos-latest` job compiles the Darwin `target_os` collectors and runs a short smoke test. A `windows-latest` job does the same for the Windows backend, then packs `omnifetch-windows-x86_64-msvc.zip` with `target-cpu=x86-64-v2`. A tagged `v*` GitHub release attaches the Linux matrix tarballs and that Windows zip. macOS is not packaged in CI yet.
 
 A quick local smoke test:
 

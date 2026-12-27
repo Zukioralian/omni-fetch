@@ -92,13 +92,35 @@ jobs:
         shell: pwsh
         run: |
           if (Test-Path Env:NO_COLOR) { Remove-Item Env:NO_COLOR }
-          cargo +stable build --locked --release
+          cargo +stable build --locked --release --config 'target.x86_64-pc-windows-msvc.rustflags=["-C","target-cpu=x86-64-v2"]'
           $bin = "target/release/omnifetch.exe"
           & $bin --version
           $count = (& $bin --list-modules | Measure-Object -Line).Lines
           if ($count -ne 86) { throw "expected 86 list-modules lines, got $count" }
           $json = & $bin --json
           $json | python -m json.tool | Out-Null
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $artifact = "omnifetch-windows-x86_64-msvc.zip"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/omnifetch.exe dist/omnifetch.exe
+          if (Test-Path $artifact) { Remove-Item $artifact }
+          Compress-Archive -Path dist/omnifetch.exe -DestinationPath $artifact -Force
+          $hash = (Get-FileHash -Algorithm SHA256 $artifact).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD\$artifact.sha256", "$hash  $artifact`n")
+          Remove-Item dist/omnifetch.exe
+          Get-Item $artifact, "$artifact.sha256" | Format-Table Name, Length
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64-msvc
+          path: |
+            omnifetch-windows-x86_64-msvc.zip
+            omnifetch-windows-x86_64-msvc.zip.sha256
+          if-no-files-found: error
 
   build:
     name: ${{ matrix.name }}
@@ -194,7 +216,7 @@ jobs:
   release:
     name: Publish GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
