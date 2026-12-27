@@ -22,10 +22,14 @@
  *     orig/omnifetch --logo none
  */
 
+#if defined(__linux__)
 #define _GNU_SOURCE
+#endif
 #include <errno.h>
 #include <fcntl.h>
+#if defined(__linux__)
 #include <sched.h>
+#endif
 #include <spawn.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -93,6 +97,7 @@ static uint64_t percentile(uint64_t *sorted, int n, int pct) {
 }
 
 static void pin_cpu(int cpu) {
+#if defined(__linux__)
     cpu_set_t set;
     if (cpu < 0) {
         return;
@@ -102,6 +107,9 @@ static void pin_cpu(int cpu) {
     if (sched_setaffinity(0, sizeof(set), &set) != 0) {
         fprintf(stderr, "harness: sched_setaffinity(%d): %s\n", cpu, strerror(errno));
     }
+#else
+    (void)cpu;
+#endif
 }
 
 static int spawn_wait(char *const argv[], int nullfd, Sample *out, int capture, char *buf, size_t cap,

@@ -41,7 +41,7 @@ bench/harness --warmup 50 --runs 200 -- \
     ./target/x86_64-unknown-linux-musl/release/omnifetch --logo none --no-cache
 ```
 
-Defaults are `--warmup 40`, `--runs 150`, and `--cpu 0`. `--cpu N` pins the harness to that CPU. Pass `--cpu -1` to leave affinity unchanged.
+Defaults are `--warmup 40`, `--runs 150`, and `--cpu 0`. `--cpu N` pins the harness to that CPU on Linux. Pass `--cpu -1` to leave affinity unchanged. Darwin has no `sched_setaffinity`; the flag is ignored there.
 
 For each command the harness prints:
 

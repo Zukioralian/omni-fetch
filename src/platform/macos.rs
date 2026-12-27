@@ -1,11 +1,15 @@
 //! macOS collectors: sysctl, IOKit, CoreFoundation, POSIX. No extra crates.
 
+#![allow(non_snake_case, clippy::missing_safety_doc, unsafe_op_in_unsafe_fn)]
+
 use crate::modules::CollectContext;
 use crate::utils;
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::mem::MaybeUninit;
 use std::ptr;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 type Collected = Option<(String, HashMap<String, String>)>;
 
@@ -61,65 +65,9 @@ struct XswUsage {
     xsu_encrypted: i32,
 }
 
-#[allow(clippy::duplicated_attributes)]
-#[link(name = "CoreFoundation", kind = "framework")]
-#[link(name = "IOKit", kind = "framework")]
-#[link(name = "CoreGraphics", kind = "framework")]
+// libproc is in libSystem. Frameworks are dlopen'd on first use so the
+// default table (sysctl/POSIX only) does not pay for IOKit/CF/CG.
 unsafe extern "C" {
-    static kCFAllocatorDefault: CfAllocatorRef;
-
-    fn IOServiceMatching(name: *const libc::c_char) -> CfMutDictRef;
-    fn IOServiceGetMatchingServices(
-        main_port: MachPort,
-        matching: CfDictRef,
-        existing: *mut IoIterator,
-    ) -> KernReturn;
-    fn IOIteratorNext(iterator: IoIterator) -> IoObject;
-    fn IOObjectRelease(object: IoObject) -> KernReturn;
-    fn IOObjectGetClass(object: IoObject, class_name: *mut libc::c_char) -> KernReturn;
-    fn IORegistryEntryCreateCFProperty(
-        entry: IoObject,
-        key: CfStringRef,
-        allocator: CfAllocatorRef,
-        options: u32,
-    ) -> CfTypeRef;
-    fn CFRelease(cf: CfTypeRef);
-    fn CFStringCreateWithCString(
-        alloc: CfAllocatorRef,
-        c_str: *const libc::c_char,
-        encoding: u32,
-    ) -> CfStringRef;
-    fn CFStringGetCString(
-        the_string: CfStringRef,
-        buffer: *mut libc::c_char,
-        buffer_size: isize,
-        encoding: u32,
-    ) -> u8;
-    fn CFGetTypeID(cf: CfTypeRef) -> usize;
-    fn CFStringGetTypeID() -> usize;
-    fn CFDataGetTypeID() -> usize;
-    fn CFDataGetBytePtr(the_data: CfTypeRef) -> *const u8;
-    fn CFDataGetLength(the_data: CfTypeRef) -> isize;
-    fn CFNumberGetTypeID() -> usize;
-    fn CFNumberGetValue(number: CfTypeRef, the_type: i32, value_ptr: *mut libc::c_void) -> u8;
-    fn CFBooleanGetTypeID() -> usize;
-    fn CFBooleanGetValue(boolean: CfTypeRef) -> u8;
-    fn IOPSCopyPowerSourcesInfo() -> CfTypeRef;
-    fn IOPSCopyPowerSourcesList(blob: CfTypeRef) -> CfTypeRef;
-    fn IOPSGetPowerSourceDescription(blob: CfTypeRef, ps: CfTypeRef) -> CfDictRef;
-    fn CFArrayGetCount(the_array: CfTypeRef) -> isize;
-    fn CFArrayGetValueAtIndex(the_array: CfTypeRef, idx: isize) -> CfTypeRef;
-    fn CFDictionaryGetValue(the_dict: CfDictRef, key: CfTypeRef) -> CfTypeRef;
-    fn CGGetActiveDisplayList(
-        max_displays: u32,
-        active_displays: *mut u32,
-        display_count: *mut u32,
-    ) -> i32;
-    fn CGDisplayPixelsWide(display: u32) -> usize;
-    fn CGDisplayPixelsHigh(display: u32) -> usize;
-    fn CGDisplayCopyDisplayMode(display: u32) -> *mut libc::c_void;
-    fn CGDisplayModeGetRefreshRate(mode: *mut libc::c_void) -> f64;
-    fn CGDisplayModeRelease(mode: *mut libc::c_void);
     fn proc_listpids(kind: u32, typeinfo: u32, buffer: *mut libc::c_void, buffersize: i32) -> i32;
     fn proc_pidinfo(
         pid: i32,
@@ -129,8 +77,289 @@ unsafe extern "C" {
         buffersize: i32,
     ) -> i32;
     fn proc_pidpath(pid: i32, buffer: *mut libc::c_void, buffersize: u32) -> i32;
-    fn CFPreferencesCopyAppValue(key: CfStringRef, application_id: CfStringRef) -> CfTypeRef;
-    static kCFPreferencesAnyApplication: CfStringRef;
+}
+
+struct CfApi {
+    allocator: CfAllocatorRef,
+    boolean_true: CfTypeRef,
+    prefs_any: CfStringRef,
+    release: unsafe extern "C" fn(CfTypeRef),
+    str_create: unsafe extern "C" fn(CfAllocatorRef, *const libc::c_char, u32) -> CfStringRef,
+    str_get: unsafe extern "C" fn(CfStringRef, *mut libc::c_char, isize, u32) -> u8,
+    get_type_id: unsafe extern "C" fn(CfTypeRef) -> usize,
+    str_type_id: unsafe extern "C" fn() -> usize,
+    data_type_id: unsafe extern "C" fn() -> usize,
+    data_bytes: unsafe extern "C" fn(CfTypeRef) -> *const u8,
+    data_len: unsafe extern "C" fn(CfTypeRef) -> isize,
+    num_type_id: unsafe extern "C" fn() -> usize,
+    num_value: unsafe extern "C" fn(CfTypeRef, i32, *mut libc::c_void) -> u8,
+    bool_type_id: unsafe extern "C" fn() -> usize,
+    bool_value: unsafe extern "C" fn(CfTypeRef) -> u8,
+    array_count: unsafe extern "C" fn(CfTypeRef) -> isize,
+    array_at: unsafe extern "C" fn(CfTypeRef, isize) -> CfTypeRef,
+    dict_get: unsafe extern "C" fn(CfDictRef, CfTypeRef) -> CfTypeRef,
+    dict_set: unsafe extern "C" fn(CfMutDictRef, CfTypeRef, CfTypeRef),
+    prefs_copy: unsafe extern "C" fn(CfStringRef, CfStringRef) -> CfTypeRef,
+}
+unsafe impl Send for CfApi {}
+unsafe impl Sync for CfApi {}
+
+struct IokitApi {
+    matching: unsafe extern "C" fn(*const libc::c_char) -> CfMutDictRef,
+    get_matching: unsafe extern "C" fn(MachPort, CfDictRef, *mut IoIterator) -> KernReturn,
+    iter_next: unsafe extern "C" fn(IoIterator) -> IoObject,
+    obj_release: unsafe extern "C" fn(IoObject) -> KernReturn,
+    obj_class: unsafe extern "C" fn(IoObject, *mut libc::c_char) -> KernReturn,
+    entry_prop: unsafe extern "C" fn(IoObject, CfStringRef, CfAllocatorRef, u32) -> CfTypeRef,
+    ps_info: Option<unsafe extern "C" fn() -> CfTypeRef>,
+    ps_list: Option<unsafe extern "C" fn(CfTypeRef) -> CfTypeRef>,
+    ps_desc: Option<unsafe extern "C" fn(CfTypeRef, CfTypeRef) -> CfDictRef>,
+}
+
+struct CgApi {
+    active: unsafe extern "C" fn(u32, *mut u32, *mut u32) -> i32,
+    wide: unsafe extern "C" fn(u32) -> usize,
+    high: unsafe extern "C" fn(u32) -> usize,
+    copy_mode: unsafe extern "C" fn(u32) -> *mut libc::c_void,
+    mode_hz: unsafe extern "C" fn(*mut libc::c_void) -> f64,
+    mode_release: unsafe extern "C" fn(*mut libc::c_void),
+}
+
+unsafe fn dlopen_fw(path: &CStr) -> *mut libc::c_void {
+    libc::dlopen(path.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL)
+}
+
+unsafe fn dlsym_ptr(h: *mut libc::c_void, name: &CStr) -> *mut libc::c_void {
+    libc::dlsym(h, name.as_ptr())
+}
+
+unsafe fn dlsym_fn<T: Copy>(h: *mut libc::c_void, name: &CStr) -> Option<T> {
+    let p = dlsym_ptr(h, name);
+    if p.is_null() {
+        None
+    } else {
+        Some(std::mem::transmute_copy(&p))
+    }
+}
+
+unsafe fn dlsym_data<T: Copy>(h: *mut libc::c_void, name: &CStr) -> Option<T> {
+    let p = dlsym_ptr(h, name);
+    if p.is_null() {
+        None
+    } else {
+        Some(ptr::read(p as *const T))
+    }
+}
+
+fn cf_api() -> Option<&'static CfApi> {
+    static API: OnceLock<Option<CfApi>> = OnceLock::new();
+    API.get_or_init(|| unsafe {
+        let h = dlopen_fw(c"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation");
+        if h.is_null() {
+            return None;
+        }
+        Some(CfApi {
+            allocator: dlsym_data(h, c"kCFAllocatorDefault")?,
+            boolean_true: dlsym_data(h, c"kCFBooleanTrue")?,
+            prefs_any: dlsym_data(h, c"kCFPreferencesAnyApplication")?,
+            release: dlsym_fn(h, c"CFRelease")?,
+            str_create: dlsym_fn(h, c"CFStringCreateWithCString")?,
+            str_get: dlsym_fn(h, c"CFStringGetCString")?,
+            get_type_id: dlsym_fn(h, c"CFGetTypeID")?,
+            str_type_id: dlsym_fn(h, c"CFStringGetTypeID")?,
+            data_type_id: dlsym_fn(h, c"CFDataGetTypeID")?,
+            data_bytes: dlsym_fn(h, c"CFDataGetBytePtr")?,
+            data_len: dlsym_fn(h, c"CFDataGetLength")?,
+            num_type_id: dlsym_fn(h, c"CFNumberGetTypeID")?,
+            num_value: dlsym_fn(h, c"CFNumberGetValue")?,
+            bool_type_id: dlsym_fn(h, c"CFBooleanGetTypeID")?,
+            bool_value: dlsym_fn(h, c"CFBooleanGetValue")?,
+            array_count: dlsym_fn(h, c"CFArrayGetCount")?,
+            array_at: dlsym_fn(h, c"CFArrayGetValueAtIndex")?,
+            dict_get: dlsym_fn(h, c"CFDictionaryGetValue")?,
+            dict_set: dlsym_fn(h, c"CFDictionarySetValue")?,
+            prefs_copy: dlsym_fn(h, c"CFPreferencesCopyAppValue")?,
+        })
+    })
+    .as_ref()
+}
+
+static IOKIT_READY: AtomicBool = AtomicBool::new(false);
+
+fn iokit_api() -> Option<&'static IokitApi> {
+    static API: OnceLock<Option<IokitApi>> = OnceLock::new();
+    API.get_or_init(|| unsafe {
+        let _ = cf_api()?;
+        let h = dlopen_fw(c"/System/Library/Frameworks/IOKit.framework/IOKit");
+        if h.is_null() {
+            return None;
+        }
+        let api = IokitApi {
+            matching: dlsym_fn(h, c"IOServiceMatching")?,
+            get_matching: dlsym_fn(h, c"IOServiceGetMatchingServices")?,
+            iter_next: dlsym_fn(h, c"IOIteratorNext")?,
+            obj_release: dlsym_fn(h, c"IOObjectRelease")?,
+            obj_class: dlsym_fn(h, c"IOObjectGetClass")?,
+            entry_prop: dlsym_fn(h, c"IORegistryEntryCreateCFProperty")?,
+            ps_info: dlsym_fn(h, c"IOPSCopyPowerSourcesInfo"),
+            ps_list: dlsym_fn(h, c"IOPSCopyPowerSourcesList"),
+            ps_desc: dlsym_fn(h, c"IOPSGetPowerSourceDescription"),
+        };
+        IOKIT_READY.store(true, Ordering::Relaxed);
+        Some(api)
+    })
+    .as_ref()
+}
+
+fn cg_api() -> Option<&'static CgApi> {
+    static API: OnceLock<Option<CgApi>> = OnceLock::new();
+    API.get_or_init(|| unsafe {
+        let h = dlopen_fw(c"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics");
+        if h.is_null() {
+            return None;
+        }
+        Some(CgApi {
+            active: dlsym_fn(h, c"CGGetActiveDisplayList")?,
+            wide: dlsym_fn(h, c"CGDisplayPixelsWide")?,
+            high: dlsym_fn(h, c"CGDisplayPixelsHigh")?,
+            copy_mode: dlsym_fn(h, c"CGDisplayCopyDisplayMode")?,
+            mode_hz: dlsym_fn(h, c"CGDisplayModeGetRefreshRate")?,
+            mode_release: dlsym_fn(h, c"CGDisplayModeRelease")?,
+        })
+    })
+    .as_ref()
+}
+
+#[inline]
+fn kcf_allocator() -> CfAllocatorRef {
+    cf_api().map(|a| a.allocator).unwrap_or(ptr::null())
+}
+
+unsafe fn CFRelease(cf: CfTypeRef) {
+    if let Some(api) = cf_api() {
+        (api.release)(cf);
+    }
+}
+unsafe fn CFStringCreateWithCString(
+    alloc: CfAllocatorRef,
+    c_str: *const libc::c_char,
+    encoding: u32,
+) -> CfStringRef {
+    cf_api()
+        .map(|a| (a.str_create)(alloc, c_str, encoding))
+        .unwrap_or(ptr::null())
+}
+unsafe fn CFStringGetCString(
+    the_string: CfStringRef,
+    buffer: *mut libc::c_char,
+    buffer_size: isize,
+    encoding: u32,
+) -> u8 {
+    cf_api()
+        .map(|a| (a.str_get)(the_string, buffer, buffer_size, encoding))
+        .unwrap_or(0)
+}
+unsafe fn CFGetTypeID(cf: CfTypeRef) -> usize {
+    cf_api().map(|a| (a.get_type_id)(cf)).unwrap_or(0)
+}
+unsafe fn CFStringGetTypeID() -> usize {
+    cf_api().map(|a| (a.str_type_id)()).unwrap_or(0)
+}
+unsafe fn CFDataGetTypeID() -> usize {
+    cf_api().map(|a| (a.data_type_id)()).unwrap_or(0)
+}
+unsafe fn CFDataGetBytePtr(the_data: CfTypeRef) -> *const u8 {
+    cf_api()
+        .map(|a| (a.data_bytes)(the_data))
+        .unwrap_or(ptr::null())
+}
+unsafe fn CFDataGetLength(the_data: CfTypeRef) -> isize {
+    cf_api().map(|a| (a.data_len)(the_data)).unwrap_or(0)
+}
+unsafe fn CFNumberGetTypeID() -> usize {
+    cf_api().map(|a| (a.num_type_id)()).unwrap_or(0)
+}
+unsafe fn CFNumberGetValue(number: CfTypeRef, the_type: i32, value_ptr: *mut libc::c_void) -> u8 {
+    cf_api()
+        .map(|a| (a.num_value)(number, the_type, value_ptr))
+        .unwrap_or(0)
+}
+unsafe fn CFBooleanGetTypeID() -> usize {
+    cf_api().map(|a| (a.bool_type_id)()).unwrap_or(0)
+}
+unsafe fn CFBooleanGetValue(boolean: CfTypeRef) -> u8 {
+    cf_api().map(|a| (a.bool_value)(boolean)).unwrap_or(0)
+}
+unsafe fn CFArrayGetCount(the_array: CfTypeRef) -> isize {
+    cf_api().map(|a| (a.array_count)(the_array)).unwrap_or(0)
+}
+unsafe fn CFArrayGetValueAtIndex(the_array: CfTypeRef, idx: isize) -> CfTypeRef {
+    cf_api()
+        .map(|a| (a.array_at)(the_array, idx))
+        .unwrap_or(ptr::null())
+}
+unsafe fn CFDictionaryGetValue(the_dict: CfDictRef, key: CfTypeRef) -> CfTypeRef {
+    cf_api()
+        .map(|a| (a.dict_get)(the_dict, key))
+        .unwrap_or(ptr::null())
+}
+unsafe fn CFPreferencesCopyAppValue(key: CfStringRef, application_id: CfStringRef) -> CfTypeRef {
+    cf_api()
+        .map(|a| (a.prefs_copy)(key, application_id))
+        .unwrap_or(ptr::null())
+}
+unsafe fn IOServiceMatching(name: *const libc::c_char) -> CfMutDictRef {
+    iokit_api()
+        .map(|a| (a.matching)(name))
+        .unwrap_or(ptr::null_mut())
+}
+unsafe fn IOServiceGetMatchingServices(
+    main_port: MachPort,
+    matching: CfDictRef,
+    existing: *mut IoIterator,
+) -> KernReturn {
+    iokit_api()
+        .map(|a| (a.get_matching)(main_port, matching, existing))
+        .unwrap_or(-1)
+}
+unsafe fn IOIteratorNext(iterator: IoIterator) -> IoObject {
+    iokit_api().map(|a| (a.iter_next)(iterator)).unwrap_or(0)
+}
+unsafe fn IOObjectRelease(object: IoObject) -> KernReturn {
+    iokit_api().map(|a| (a.obj_release)(object)).unwrap_or(-1)
+}
+unsafe fn IOObjectGetClass(object: IoObject, class_name: *mut libc::c_char) -> KernReturn {
+    iokit_api()
+        .map(|a| (a.obj_class)(object, class_name))
+        .unwrap_or(-1)
+}
+unsafe fn IORegistryEntryCreateCFProperty(
+    entry: IoObject,
+    key: CfStringRef,
+    allocator: CfAllocatorRef,
+    options: u32,
+) -> CfTypeRef {
+    iokit_api()
+        .map(|a| (a.entry_prop)(entry, key, allocator, options))
+        .unwrap_or(ptr::null())
+}
+unsafe fn IOPSCopyPowerSourcesInfo() -> CfTypeRef {
+    iokit_api()
+        .and_then(|a| a.ps_info)
+        .map(|f| f())
+        .unwrap_or(ptr::null())
+}
+unsafe fn IOPSCopyPowerSourcesList(blob: CfTypeRef) -> CfTypeRef {
+    iokit_api()
+        .and_then(|a| a.ps_list)
+        .map(|f| f(blob))
+        .unwrap_or(ptr::null())
+}
+unsafe fn IOPSGetPowerSourceDescription(blob: CfTypeRef, ps: CfTypeRef) -> CfDictRef {
+    iokit_api()
+        .and_then(|a| a.ps_desc)
+        .map(|f| f(blob, ps))
+        .unwrap_or(ptr::null())
 }
 
 // ---------------------------------------------------------------------------
@@ -190,8 +419,16 @@ pub fn sysctl_i32(name: &CStr) -> Option<i32> {
     (rc == 0 && len > 0).then_some(v)
 }
 
-fn hw_model() -> Option<String> {
-    sysctl_str(c"hw.model")
+fn hw_model() -> Option<&'static str> {
+    static CACHE: OnceLock<Option<String>> = OnceLock::new();
+    CACHE.get_or_init(|| sysctl_str(c"hw.model")).as_deref()
+}
+
+fn cpu_brand() -> Option<&'static str> {
+    static CACHE: OnceLock<Option<String>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| sysctl_str(c"machdep.cpu.brand_string"))
+        .as_deref()
 }
 
 fn is_apple_silicon() -> bool {
@@ -213,7 +450,7 @@ impl Drop for CfRet {
 
 fn cfstr(s: &CStr) -> Option<CfStringRef> {
     let p = unsafe {
-        CFStringCreateWithCString(kCFAllocatorDefault, s.as_ptr(), K_CF_STRING_ENCODING_UTF8)
+        CFStringCreateWithCString(kcf_allocator(), s.as_ptr(), K_CF_STRING_ENCODING_UTF8)
     };
     (!p.is_null()).then_some(p)
 }
@@ -328,9 +565,25 @@ fn dict_f64(dict: CfDictRef, key: &CStr) -> Option<f64> {
 }
 
 fn iokit_props(class: &CStr, keys: &[&CStr]) -> Vec<HashMap<String, String>> {
+    iokit_scan(class, keys, false, false)
+}
+
+fn iokit_scan(
+    class: &CStr,
+    keys: &[&CStr],
+    whole_only: bool,
+    first_only: bool,
+) -> Vec<HashMap<String, String>> {
+    let Some(cf) = cf_api() else {
+        return Vec::new();
+    };
     let matching = unsafe { IOServiceMatching(class.as_ptr()) };
     if matching.is_null() {
         return Vec::new();
+    }
+    if whole_only && let Some(k) = cfstr(c"Whole") {
+        unsafe { (cf.dict_set)(matching, k, cf.boolean_true) };
+        unsafe { CFRelease(k) };
     }
     let mut it: IoIterator = 0;
     let rc = unsafe { IOServiceGetMatchingServices(0, matching, &mut it) };
@@ -338,6 +591,12 @@ fn iokit_props(class: &CStr, keys: &[&CStr]) -> Vec<HashMap<String, String>> {
     if rc != KERN_SUCCESS {
         return Vec::new();
     }
+    let alloc = kcf_allocator();
+    let cfkeys: Vec<(&CStr, CfStringRef)> = keys
+        .iter()
+        .copied()
+        .filter_map(|k| cfstr(k).map(|cfk| (k, cfk)))
+        .collect();
     let mut out = Vec::new();
     loop {
         let obj = unsafe { IOIteratorNext(it) };
@@ -353,14 +612,8 @@ fn iokit_props(class: &CStr, keys: &[&CStr]) -> Vec<HashMap<String, String>> {
         {
             row.insert("Class".into(), class.to_string());
         }
-        for key in keys {
-            let cfkey = match cfstr(key) {
-                Some(k) => k,
-                None => continue,
-            };
-            let prop =
-                unsafe { IORegistryEntryCreateCFProperty(obj, cfkey, kCFAllocatorDefault, 0) };
-            unsafe { CFRelease(cfkey) };
+        for (key, cfkey) in &cfkeys {
+            let prop = unsafe { IORegistryEntryCreateCFProperty(obj, *cfkey, alloc, 0) };
             if !prop.is_null() {
                 if let Some(s) = cf_to_string(prop)
                     && let Ok(name) = key.to_str()
@@ -370,17 +623,23 @@ fn iokit_props(class: &CStr, keys: &[&CStr]) -> Vec<HashMap<String, String>> {
                 unsafe { CFRelease(prop) };
             }
         }
+        unsafe { IOObjectRelease(obj) };
         if !row.is_empty() {
             out.push(row);
+            if first_only {
+                break;
+            }
         }
-        unsafe { IOObjectRelease(obj) };
+    }
+    for (_, k) in cfkeys {
+        unsafe { CFRelease(k) };
     }
     unsafe { IOObjectRelease(it) };
     out
 }
 
 fn iokit_first(class: &CStr, key: &CStr) -> Option<String> {
-    iokit_props(class, &[key])
+    iokit_scan(class, &[key], false, true)
         .into_iter()
         .find_map(|mut row| row.remove(key.to_str().ok()?))
 }
@@ -649,16 +908,26 @@ fn os() -> Collected {
 
 fn host() -> Collected {
     let model = hw_model()?;
-    let pretty = marketing_name(&model)
+    let pretty = marketing_name(model)
         .map(|n| n.to_string())
-        .unwrap_or_else(|| model.clone());
-    let serial = iokit_first(c"IOPlatformExpertDevice", c"IOPlatformSerialNumber");
+        .unwrap_or_else(|| model.to_string());
+    // Serial needs IOKit. The default table only prints the marketing
+    // name; skip the framework bring-up unless a template asked for vars
+    // *and* we already paid for IOKit (another module loaded it).
+    let serial = if needs_vars() && IOKIT_READY.load(Ordering::Relaxed) {
+        iokit_first(c"IOPlatformExpertDevice", c"IOPlatformSerialNumber")
+    } else {
+        None
+    };
+    if !needs_vars() {
+        return display_only(pretty);
+    }
     let mut pairs = vec![
         ("name", pretty.clone()),
-        ("version", model.clone()),
+        ("version", model.to_string()),
         ("vendor", "Apple".into()),
         ("family", pretty.clone()),
-        ("sku", model.clone()),
+        ("sku", model.to_string()),
     ];
     if let Some(s) = serial {
         pairs.push(("serial", s));
@@ -669,13 +938,13 @@ fn host() -> Collected {
 fn board() -> Collected {
     let model = hw_model()?;
     let board =
-        iokit_first(c"IOPlatformExpertDevice", c"board-id").unwrap_or_else(|| model.clone());
+        iokit_first(c"IOPlatformExpertDevice", c"board-id").unwrap_or_else(|| model.to_string());
     with_vars(
         board.clone(),
         &[
             ("name", board),
             ("vendor", "Apple".into()),
-            ("version", model),
+            ("version", model.to_string()),
         ],
     )
 }
@@ -701,13 +970,13 @@ fn bios() -> Collected {
 
 fn chassis() -> Collected {
     let model = hw_model().unwrap_or_default();
-    let name = chassis_from_model(&model);
+    let name = chassis_from_model(model);
     with_vars(
         name.into(),
         &[
             ("type", name.into()),
             ("vendor", "Apple".into()),
-            ("version", model),
+            ("version", model.into()),
         ],
     )
 }
@@ -723,27 +992,12 @@ fn tpm() -> Collected {
 }
 
 fn processes() -> Collected {
-    let bytes = unsafe { proc_listpids(PROC_ALL_PIDS, 0, ptr::null_mut(), 0) };
-    if bytes <= 0 {
+    let mut buf = Vec::new();
+    let n = list_pids(&mut buf);
+    if n == 0 {
         return None;
     }
-    let count = (bytes as usize / size_of::<i32>()).saturating_sub(0);
-    let mut buf = vec![0i32; count.max(1)];
-    let n = unsafe {
-        proc_listpids(
-            PROC_ALL_PIDS,
-            0,
-            buf.as_mut_ptr().cast(),
-            (buf.len() * size_of::<i32>()) as i32,
-        )
-    };
-    if n <= 0 {
-        return None;
-    }
-    let procs = buf[..(n as usize / size_of::<i32>())]
-        .iter()
-        .filter(|&&p| p > 0)
-        .count();
+    let procs = buf[..n].iter().filter(|&&p| p > 0).count();
     let s = procs.to_string();
     with_vars(s.clone(), &[("count", s.clone()), ("threads", s)])
 }
@@ -818,21 +1072,26 @@ fn security() -> Collected {
 // ---------------------------------------------------------------------------
 
 fn appearance() -> &'static str {
-    let key = match cfstr(c"AppleInterfaceStyle") {
-        Some(k) => k,
-        None => return "Light",
-    };
-    let val = unsafe { CFPreferencesCopyAppValue(key, kCFPreferencesAnyApplication) };
-    unsafe { CFRelease(key) };
-    if val.is_null() {
-        return "Light";
-    }
-    let s = cf_to_string(val);
-    unsafe { CFRelease(val) };
-    match s.as_deref() {
-        Some("Dark") => "Dark",
-        _ => "Light",
-    }
+    static CACHE: OnceLock<&'static str> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        let key = match cfstr(c"AppleInterfaceStyle") {
+            Some(k) => k,
+            None => return "Light",
+        };
+        let val = unsafe {
+            CFPreferencesCopyAppValue(key, cf_api().map(|a| a.prefs_any).unwrap_or(ptr::null()))
+        };
+        unsafe { CFRelease(key) };
+        if val.is_null() {
+            return "Light";
+        }
+        let s = cf_to_string(val);
+        unsafe { CFRelease(val) };
+        match s.as_deref() {
+            Some("Dark") => "Dark",
+            _ => "Light",
+        }
+    })
 }
 
 fn de() -> Collected {
@@ -890,7 +1149,8 @@ fn wallpaper() -> Collected {
 // ---------------------------------------------------------------------------
 
 fn cpu() -> Collected {
-    let model = sysctl_str(c"machdep.cpu.brand_string")
+    let model = cpu_brand()
+        .map(|s| s.to_string())
         .or_else(|| sysctl_str(c"hw.machine"))
         .unwrap_or_else(|| "Apple CPU".into());
     let threads = sysctl_i32(c"hw.logicalcpu")
@@ -978,12 +1238,21 @@ fn gpu(hide_igpu: bool, hide_dgpu: bool) -> Collected {
         // Apple GPUs are integrated; honour hide-integrated.
         return None;
     }
-    let mut names = iokit_names(c"IOAccelerator");
-    if names.is_empty() {
-        names = iokit_names(c"AGXAccelerator");
-    }
+    // Apple Silicon: the GPU name is the SoC brand. Skip IOKit on the
+    // default path so dyld never maps the framework.
+    let mut names = if is_apple_silicon() {
+        cpu_brand()
+            .map(|brand| vec![format!("{brand} GPU")])
+            .unwrap_or_default()
+    } else {
+        let mut names = iokit_names(c"IOAccelerator");
+        if names.is_empty() {
+            names = iokit_names(c"AGXAccelerator");
+        }
+        names
+    };
     if names.is_empty()
-        && let Some(brand) = sysctl_str(c"machdep.cpu.brand_string")
+        && let Some(brand) = cpu_brand()
     {
         names.push(format!("{brand} GPU"));
     }
@@ -1040,7 +1309,7 @@ fn disk(ctx: &CollectContext<'_>) -> Collected {
 }
 
 fn physicaldisk() -> Collected {
-    let rows = iokit_props(
+    let rows = iokit_scan(
         c"IOMedia",
         &[
             c"BSD Name",
@@ -1050,6 +1319,8 @@ fn physicaldisk() -> Collected {
             c"Model",
             c"Removable",
         ],
+        true,
+        false,
     );
     let mut parts = Vec::new();
     for row in rows {
@@ -1223,40 +1494,46 @@ fn powerprofile() -> Collected {
     }
 }
 
+fn display_lines() -> Option<&'static str> {
+    static CACHE: OnceLock<Option<String>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            let api = cg_api()?;
+            let mut ids = [0u32; 16];
+            let mut n = 0u32;
+            let rc = unsafe { (api.active)(16, ids.as_mut_ptr(), &mut n) };
+            if rc != 0 || n == 0 {
+                return None;
+            }
+            let mut parts = Vec::new();
+            for id in ids.iter().copied().take(n as usize) {
+                let w = unsafe { (api.wide)(id) };
+                let h = unsafe { (api.high)(id) };
+                if w == 0 || h == 0 {
+                    continue;
+                }
+                let mode = unsafe { (api.copy_mode)(id) };
+                let hz = if mode.is_null() {
+                    0.0
+                } else {
+                    let r = unsafe { (api.mode_hz)(mode) };
+                    unsafe { (api.mode_release)(mode) };
+                    r
+                };
+                if hz > 0.0 {
+                    parts.push(format!("{w}x{h} @ {hz:.0} Hz"));
+                } else {
+                    parts.push(format!("{w}x{h}"));
+                }
+            }
+            (!parts.is_empty()).then(|| parts.join(", "))
+        })
+        .as_deref()
+}
+
 fn display() -> Collected {
-    let mut ids = [0u32; 16];
-    let mut n = 0u32;
-    let rc = unsafe { CGGetActiveDisplayList(16, ids.as_mut_ptr(), &mut n) };
-    if rc != 0 || n == 0 {
-        return None;
-    }
-    let mut parts = Vec::new();
-    for id in ids.iter().copied().take(n as usize) {
-        let w = unsafe { CGDisplayPixelsWide(id) };
-        let h = unsafe { CGDisplayPixelsHigh(id) };
-        if w == 0 || h == 0 {
-            continue;
-        }
-        let mode = unsafe { CGDisplayCopyDisplayMode(id) };
-        let hz = if mode.is_null() {
-            0.0
-        } else {
-            let r = unsafe { CGDisplayModeGetRefreshRate(mode) };
-            unsafe { CGDisplayModeRelease(mode) };
-            r
-        };
-        if hz > 0.0 {
-            parts.push(format!("{w}x{h} @ {hz:.0} Hz"));
-        } else {
-            parts.push(format!("{w}x{h}"));
-        }
-    }
-    if parts.is_empty() {
-        None
-    } else {
-        let display = parts.join(", ");
-        with_vars(display.clone(), &[("resolution", display)])
-    }
+    let display = display_lines()?.to_string();
+    with_vars(display.clone(), &[("resolution", display)])
 }
 
 fn displayserver() -> Collected {
@@ -1275,14 +1552,8 @@ fn monitor() -> Collected {
 // Peripherals
 // ---------------------------------------------------------------------------
 
-fn hid(kind: &str, class: &CStr) -> Collected {
+fn hid(_kind: &str, class: &CStr) -> Collected {
     let mut names = iokit_names(class);
-    if names.is_empty() {
-        names = iokit_names(c"IOHIDDevice")
-            .into_iter()
-            .filter(|n| n.to_ascii_lowercase().contains(kind))
-            .collect();
-    }
     names.sort();
     names.dedup();
     if names.is_empty() {
@@ -1303,15 +1574,6 @@ fn touchpad() -> Collected {
 
 fn camera() -> Collected {
     let mut names = iokit_names(c"AppleCameraInterface");
-    if names.is_empty() {
-        names = iokit_names(c"IOUSBHostDevice")
-            .into_iter()
-            .filter(|n| {
-                let l = n.to_ascii_lowercase();
-                l.contains("camera") || l.contains("facetime")
-            })
-            .collect();
-    }
     names.sort();
     names.dedup();
     if names.is_empty() {
@@ -1508,25 +1770,36 @@ fn containers() -> Collected {
     crate::modules::detail::containers::collect()
 }
 
+fn list_pids(buf: &mut Vec<i32>) -> usize {
+    if buf.len() < 512 {
+        buf.resize(512, 0);
+    }
+    loop {
+        let n = unsafe {
+            proc_listpids(
+                PROC_ALL_PIDS,
+                0,
+                buf.as_mut_ptr().cast(),
+                (buf.len() * size_of::<i32>()) as i32,
+            )
+        };
+        if n <= 0 {
+            return 0;
+        }
+        let need = n as usize / size_of::<i32>();
+        if need <= buf.len() {
+            return need;
+        }
+        buf.resize(need + 64, 0);
+    }
+}
+
 pub(crate) fn top(_budget: usize) -> Collected {
-    let bytes = unsafe { proc_listpids(PROC_ALL_PIDS, 0, ptr::null_mut(), 0) };
-    if bytes <= 0 {
+    let mut pids = Vec::new();
+    let count = list_pids(&mut pids);
+    if count == 0 {
         return None;
     }
-    let cap = (bytes as usize / size_of::<i32>()).max(1);
-    let mut pids = vec![0i32; cap];
-    let n = unsafe {
-        proc_listpids(
-            PROC_ALL_PIDS,
-            0,
-            pids.as_mut_ptr().cast(),
-            (pids.len() * size_of::<i32>()) as i32,
-        )
-    };
-    if n <= 0 {
-        return None;
-    }
-    let count = n as usize / size_of::<i32>();
     let mut best_pid = 0i32;
     let mut best_rss = 0u64;
     let mut info = MaybeUninit::<ProcTaskInfo>::uninit();

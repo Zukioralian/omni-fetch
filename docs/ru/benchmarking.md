@@ -41,7 +41,7 @@ bench/harness --warmup 50 --runs 200 -- \
     ./target/x86_64-unknown-linux-musl/release/omnifetch --logo none --no-cache
 ```
 
-По умолчанию стоят `--warmup 40`, `--runs 150` и `--cpu 0`. `--cpu N` закрепляет харнесс за этим процессором. `--cpu -1` не трогает affinity.
+По умолчанию стоят `--warmup 40`, `--runs 150` и `--cpu 0`. `--cpu N` закрепляет харнесс за этим процессором на Linux. `--cpu -1` не трогает affinity. На Darwin `sched_setaffinity` нет, флаг игнорируется.
 
 Для каждой команды харнесс печатает:
 
