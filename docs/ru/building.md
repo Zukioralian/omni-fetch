@@ -2,7 +2,9 @@
 
 [English](../en/building.md) | [README](../../README.ru.md)
 
-omnifetch собирается через Cargo. Цели: Linux, macOS и Windows (`cfg(target_os = "linux")` / `cfg(target_os = "macos")` / `cfg(target_os = "windows")`). Внешняя зависимость одна, крейт `libc`; остальное берётся из стандартной библиотеки Rust. На macOS коллекторы ходят в sysctl, IOKit и POSIX API, а не в procfs и sysfs. На Windows — в Win32: RtlGetVersion, реестр, SMBIOS, GlobalMemoryStatusEx, Toolhelp32, буквы дисков. DXGI, SetupAPI и похожие библиотеки подгружаются только если выбран соответствующий модуль.
+omnifetch собирается через Cargo. Цели: Linux, macOS и Windows (`cfg(target_os = "linux")` / `cfg(target_os = "macos")` / `cfg(target_os = "windows")`). Внешняя зависимость одна, крейт `libc`; остальное берётся из стандартной библиотеки Rust. На macOS коллекторы ходят в sysctl, IOKit и POSIX API, а не в procfs и sysfs. На Windows коллекторы ходят в Win32: RtlGetVersion, реестр, SMBIOS, GlobalMemoryStatusEx, Toolhelp32, буквы дисков. DXGI, SetupAPI и похожие библиотеки подгружаются только если выбран соответствующий модуль.
+
+Если собирать не хочется, в [v0.1.1](https://github.com/Zukioralian/omnifetch/releases/tag/v0.1.1) уже лежат Linux-тарболы, `omnifetch-macos-aarch64.tar.gz` для Apple Silicon и `omnifetch-windows-x86_64-msvc.zip`. Intel Mac собирается локально: `cargo build --release`. Следующие теги `v*` CI кладёт под теми же именами.
 
 ## Требования
 

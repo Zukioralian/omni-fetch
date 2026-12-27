@@ -4,7 +4,9 @@
 
 [Русский](README.ru.md)
 
-The module registry has 86 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows. omnifetch reads that data on Linux, macOS, and Windows, then prints a compact table in the terminal. JSON, SVG, and HTML are extra output modes. The code is Rust. The crate graph is one dependency, `libc`.
+The module registry has 86 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows. Linux, macOS, and Windows are first-class targets (`cfg(target_os)`), not a Linux build with extra ifdefs. omnifetch prints a compact table in the terminal. JSON, SVG, and HTML are extra output modes. The code is Rust. The crate graph is one dependency, `libc`.
+
+[v0.1.1](https://github.com/Zukioralian/omnifetch/releases/tag/v0.1.1) ships Linux tarballs, `omnifetch-macos-aarch64.tar.gz` (Apple Silicon), and `omnifetch-windows-x86_64-msvc.zip`. Intel Macs are not in that drop; build those from source.
 
 ## Features
 
@@ -21,6 +23,18 @@ Modules read local kernel interfaces and system files. Only `publicip` and `weat
 
 `btrfs`, `zpool`, and `lm` read Linux procfs/sysfs. On macOS and Windows they are skipped: no table row and no JSON field. `--list-modules` marks them `[Linux only]`. `--all` drops them instead of printing empty rows. `loadavg` is Unix-only, so Windows lists it as `[Unix only]` and skips it the same way.
 
+## Install
+
+Unpack a release archive and put `omnifetch` (or `omnifetch.exe`) on `PATH`:
+
+| Archive | Runs on |
+| --- | --- |
+| [omnifetch-linux-x86_64-musl-stable.tar.gz](https://github.com/Zukioralian/omnifetch/releases/download/v0.1.1/omnifetch-linux-x86_64-musl-stable.tar.gz) | Linux x86-64, static musl |
+| [omnifetch-macos-aarch64.tar.gz](https://github.com/Zukioralian/omnifetch/releases/download/v0.1.1/omnifetch-macos-aarch64.tar.gz) | macOS arm64 |
+| [omnifetch-windows-x86_64-msvc.zip](https://github.com/Zukioralian/omnifetch/releases/download/v0.1.1/omnifetch-windows-x86_64-msvc.zip) | Windows x86-64 |
+
+GNU and musl Linux builds, plus checksums, sit on the same [release page](https://github.com/Zukioralian/omnifetch/releases/tag/v0.1.1).
+
 ## Build and run
 
 ```sh
@@ -28,7 +42,7 @@ cargo build --release
 ./target/release/omnifetch
 ```
 
-The static musl build and the flags tied to the host CPU are in [Building](docs/en/building.md). Full process timings use the C harness in [Benchmarking](docs/en/benchmarking.md).
+On Windows the binary is `target/release/omnifetch.exe`. The static musl build and the flags tied to the host CPU are in [Building](docs/en/building.md). Full process timings use the C harness in [Benchmarking](docs/en/benchmarking.md).
 
 ## Usage examples
 

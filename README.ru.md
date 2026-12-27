@@ -4,7 +4,9 @@
 
 [English](README.md)
 
-В реестре 86 модулей: система и загрузка, рабочий стол и терминал, оборудование, периферия, сеть, накопители и свои строки. omnifetch читает эти данные на Linux, macOS и Windows и рисует компактную таблицу в терминале. JSON, SVG и HTML идут отдельными режимами. Код на Rust. Внешняя зависимость одна, крейт `libc`.
+В реестре 86 модулей: система и загрузка, рабочий стол и терминал, оборудование, периферия, сеть, накопители и свои строки. Linux, macOS и Windows собраны как отдельные `cfg(target_os)`, не как Linux с заплатками. omnifetch рисует компактную таблицу в терминале. JSON, SVG и HTML идут отдельными режимами. Код на Rust. Внешняя зависимость одна, крейт `libc`.
+
+В [v0.1.1](https://github.com/Zukioralian/omnifetch/releases/tag/v0.1.1) лежат Linux-тарболы, `omnifetch-macos-aarch64.tar.gz` (Apple Silicon) и `omnifetch-windows-x86_64-msvc.zip`. Intel Mac в этот дроп не входит: собирай из исходников.
 
 ## Возможности
 
@@ -21,6 +23,18 @@
 
 `btrfs`, `zpool` и `lm` читают Linux procfs/sysfs. На macOS и Windows их нет в таблице и в JSON: пустую строку программа не печатает. `--list-modules` помечает их `[Linux only]`. `--all` эти три модуля просто не берёт. `loadavg` есть только на Unix, поэтому на Windows он помечен `[Unix only]` и тоже пропускается.
 
+## Установка
+
+Распакуй архив с релиза и положи `omnifetch` (или `omnifetch.exe`) в `PATH`:
+
+| Архив | Где бежит |
+| --- | --- |
+| [omnifetch-linux-x86_64-musl-stable.tar.gz](https://github.com/Zukioralian/omnifetch/releases/download/v0.1.1/omnifetch-linux-x86_64-musl-stable.tar.gz) | Linux x86-64, статическая musl |
+| [omnifetch-macos-aarch64.tar.gz](https://github.com/Zukioralian/omnifetch/releases/download/v0.1.1/omnifetch-macos-aarch64.tar.gz) | macOS arm64 |
+| [omnifetch-windows-x86_64-msvc.zip](https://github.com/Zukioralian/omnifetch/releases/download/v0.1.1/omnifetch-windows-x86_64-msvc.zip) | Windows x86-64 |
+
+GNU- и musl-сборки Linux и суммы лежат на той же [странице релиза](https://github.com/Zukioralian/omnifetch/releases/tag/v0.1.1).
+
 ## Сборка и запуск
 
 ```sh
@@ -28,7 +42,7 @@ cargo build --release
 ./target/release/omnifetch
 ```
 
-Статическая сборка с musl и флаги под процессор хоста разобраны в разделе [Сборка](docs/ru/building.md). Полный замер процесса делает C-харнесс из раздела [Замеры](docs/ru/benchmarking.md).
+На Windows файл называется `target/release/omnifetch.exe`. Статическая сборка с musl и флаги под процессор хоста разобраны в разделе [Сборка](docs/ru/building.md). Полный замер процесса делает C-харнесс из раздела [Замеры](docs/ru/benchmarking.md).
 
 ## Примеры запуска
 
