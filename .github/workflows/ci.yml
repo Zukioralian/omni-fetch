@@ -70,6 +70,25 @@ jobs:
           test "$("$bin" --list-modules | wc -l)" -eq 86
           "$bin" --json | python3 -m json.tool > /dev/null
 
+      - name: Package
+        run: |
+          artifact="omnifetch-macos-aarch64.tar.gz"
+          mkdir -p dist
+          cp target/release/omnifetch dist/omnifetch
+          tar -C dist -czf "$artifact" omnifetch
+          shasum -a 256 "$artifact" | awk '{print $1"  "$2}' > "$artifact.sha256"
+          rm dist/omnifetch
+          ls -lh "$artifact" "$artifact.sha256"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-aarch64
+          path: |
+            omnifetch-macos-aarch64.tar.gz
+            omnifetch-macos-aarch64.tar.gz.sha256
+          if-no-files-found: error
+
   windows:
     name: Windows
     runs-on: windows-latest
@@ -216,7 +235,7 @@ jobs:
   release:
     name: Publish GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build, windows]
+    needs: [build, windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
