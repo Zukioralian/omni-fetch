@@ -47,6 +47,29 @@ jobs:
       - name: Test (nightly)
         run: cargo +nightly test --locked
 
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+
+      - name: Clippy
+        run: cargo +stable clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo +stable test --locked
+
+      - name: Release smoke
+        run: |
+          cargo +stable build --locked --release
+          bin="target/release/omnifetch"
+          "$bin" --version
+          test "$("$bin" --list-modules | wc -l)" -eq 86
+          "$bin" --json | python3 -m json.tool > /dev/null
+
   build:
     name: ${{ matrix.name }}
     needs: checks

@@ -27,11 +27,14 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
             continue;
         }
         let stat = unsafe { stat.assume_init() };
+        #[cfg(target_os = "linux")]
         let block = if stat.f_frsize > 0 {
             stat.f_frsize as u64
         } else {
             stat.f_bsize as u64
         };
+        #[cfg(not(target_os = "linux"))]
+        let block = stat.f_bsize as u64;
         let total = stat.f_blocks * block;
         let free = stat.f_bfree * block;
         let avail = stat.f_bavail * block;

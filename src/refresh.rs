@@ -147,6 +147,7 @@ pub fn spawn_detached(
                 libc::close(null);
             }
         }
+        #[cfg(target_os = "linux")]
         libc::execve(
             c"/proc/self/exe".as_ptr(),
             argv.as_ptr(),

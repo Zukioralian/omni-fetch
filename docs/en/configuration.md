@@ -2,19 +2,19 @@
 
 [Русский](../ru/configuration.md) | [README](../../README.md)
 
-omnifetch reads an optional configuration file in a small TOML subset. The file can select modules, a theme, a logo, row labels, format templates, network settings, and display options. Command-line flags override settings from the file. See [Presets](presets.md) for preset loading and [Templates](templates.md) for `[format]` syntax.
+omnifetch reads an optional config file in a small TOML subset. The file can pick modules, a theme, a logo, row labels, format templates, network settings, and display options. Command-line flags override the file. Preset loading is in [Presets](presets.md). `[format]` syntax is in [Templates](templates.md).
 
 ## File discovery
 
-`-c` / `--config PATH` names a file directly. Without it, omnifetch checks these locations in order and uses the first file that exists:
+`-c` / `--config PATH` names a file directly. Without it, omnifetch walks these locations in order and uses the first file that exists:
 
 1. `$OMNIFETCH_CONFIG`
 2. `$XDG_CONFIG_HOME/omnifetch/config.toml`
 3. `$HOME/.config/omnifetch/config.toml`
 
-Missing candidates are skipped. An explicit `--config` path that can't be read stops the run with status 2. A discovered file that exists but can't be read produces a warning and the built-in defaults at runtime. When no file is found, built-in defaults apply.
+Missing candidates are skipped. An explicit `--config` path that can't be read stops the run with status 2. A discovered file that exists but can't be read prints a warning and the built-in defaults apply for that run. No file at all means the same defaults.
 
-The recommended location is `~/.config/omnifetch/config.toml`.
+The usual path is `~/.config/omnifetch/config.toml`.
 
 ## Syntax
 
@@ -28,7 +28,7 @@ The parser understands a subset of TOML:
 - Module IDs are case-insensitive and stored in lowercase. Unknown module IDs are errors.
 - Unknown sections or setting names inside a section are errors. Nested tables and inline tables aren't supported.
 
-An unquoted top-level `theme` selects a built-in theme. A quoted top-level `theme = "Adwaita Dark"` is treated as a `[values]` override for the `theme` module, matching older configs; write the palette under `[style]` as `theme = nord` instead.
+An unquoted top-level `theme` selects a built-in theme. A quoted top-level `theme = "Adwaita Dark"` is treated as a `[values]` override for the `theme` module, matching older configs. Put the palette under `[style]` as `theme = nord` instead.
 
 `--check-config` parses the file without collecting data. Errors go to stderr and exit with status 1. Warnings, such as unused layout templates or unknown template variables, also go to stderr but keep status 0. A normal run reports invalid values as a warning, uses the default for each invalid setting, and continues.
 
@@ -81,7 +81,7 @@ space_before_unit = true
 | --- | --- | --- |
 | `logo` | `auto` | `auto`, `none`, `mini`, `top`, or a distro ID. `top` places the logo above the table. |
 | `fast` | `false` | Select the built-in `minimal` module set when no higher-priority selection applies. |
-| `cache` | `true` | Use the module data cache in `/dev/shm/omnifetch`. `false` disables cache reads and writes. |
+| `cache` | `true` | Use the module data cache (`/dev/shm/omnifetch` on Linux, `/tmp/omnifetch` on macOS). `false` disables cache reads and writes. |
 | `color` | `true` | Emit colors. `--no-color` and a present `NO_COLOR` environment variable also disable them. |
 | `preset` | unset | Select a built-in or user preset. See [Presets](presets.md). |
 | `description` | unset | Description shown for a user preset by `--list-presets`. Ignored in the main config. |
@@ -90,7 +90,7 @@ space_before_unit = true
 | `show_errors` | `false` | Explain on stderr why requested modules were empty or skipped. `--show-errors` enables it. |
 | `disk_folders` | empty | Absolute mountpoints to consider for the `disk` module, for example `["/", "/home"]`. Trailing slashes are removed and duplicates dropped. |
 | `disk_show_removable` | `true` | Include removable filesystems in `disk`. |
-| `disk_show_btrfs_subvolumes` | `false` | Include Btrfs subvolumes in `disk`. |
+| `disk_show_btrfs_subvolumes` | `false` | Include Btrfs subvolumes in `disk`. No effect on macOS. |
 | `gpu_hide_integrated` | `false` | Hide integrated GPUs from the `gpu` module. |
 | `gpu_hide_discrete` | `false` | Hide discrete GPUs from the `gpu` module. |
 | `title_fqdn` | `false` | Show the fully qualified host name in `title` instead of the short name. |
@@ -107,7 +107,7 @@ space_before_unit = true
 
 The default `modules` list is `title, separator, os, host, kernel, uptime, packages, shell, terminal, cpu, gpu, memory, disk, colors`.
 
-A logo image is shown only in a color terminal table. Piped output, JSON, exports, `logo = none`, and `--no-color` don't emit image escape sequences. A terminal without the selected protocol falls back to the ASCII logo, as does a file format that the selected protocol doesn't accept. `--image` overrides the configured path; `--image-cols`, `--image-rows`, and `--image-protocol` override the matching settings. An image is suppressed by a border unless it has the `top` layout.
+A logo image is shown only in a color terminal table. Piped output, JSON, exports, `logo = none`, and `--no-color` don't emit image escape sequences. A terminal without the selected protocol falls back to the ASCII logo, as does a file format that the selected protocol doesn't accept. `--image` overrides the configured path; `--image-cols`, `--image-rows`, and `--image-protocol` override the matching settings. A border hides the image unless the logo uses the `top` layout.
 
 ## `[bar]`
 
@@ -206,7 +206,7 @@ These settings affect formatted sizes from modules and from template size filter
 
 ## Cache and privacy
 
-Module data is cached in `/dev/shm/omnifetch`, a tmpfs path that doesn't survive a reboot. Some live modules are always collected fresh. `cache = false` or `--no-cache` disables cache reads and writes; `--no-cache` also skips freshness checks and lets `--network --no-cache` wait for the long network deadline. The cache is tied to the config file and package database state, so editing the config or installing packages invalidates affected records. Cache writes happen before output masking, so a privacy run doesn't store masked values in the cache.
+Module data is cached in `/dev/shm/omnifetch` on Linux and `/tmp/omnifetch` on macOS. The Linux path is tmpfs, so it doesn't survive a reboot. Some live modules are always collected fresh. `cache = false` or `--no-cache` disables cache reads and writes; `--no-cache` also skips freshness checks and lets `--network --no-cache` wait for the long network deadline. The cache is tied to the config file and package database state, so editing the config or installing packages invalidates affected records. Cache writes happen before output masking, so a privacy run doesn't store masked values in the cache.
 
 `--privacy` masks the user and host name in `title`, the `users` module, IPv4, IPv6 and MAC addresses, serial numbers and other secret fields such as SSIDs and UUIDs, and home path segments in collected output and template variables. `$HOME` becomes `~`, other `/home/<name>`, `/media/<name>`, and `/run/media/<name>` segments become `***`, `env(USER)`, `env(LOGNAME)`, and `env(HOSTNAME)` become `***`, and `env(HOME)` becomes `~`. Values set directly in `[values]` and arbitrary text in the config aren't masked; `[format] command` output isn't masked either. In a `custom` template, only helper results such as `env()` pass through scrubbing, while literal template text stays as written. Masking applies to table, JSON, and export output. It doesn't hide network requests from the configured endpoints.
 

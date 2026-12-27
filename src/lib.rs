@@ -3,6 +3,7 @@ pub mod completion;
 pub mod config;
 pub mod export;
 pub mod modules;
+pub mod platform;
 pub mod presets;
 pub mod privacy;
 pub mod refresh;

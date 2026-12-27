@@ -6,26 +6,11 @@ use std::collections::HashMap;
 /// difference is stable across suspend, since both clocks include
 /// it. `None` when the clocks cannot be read.
 fn boot_epoch_secs() -> Option<i64> {
-    let mut realtime = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    let mut boottime = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    let ok = unsafe {
-        libc::clock_gettime(libc::CLOCK_REALTIME, &mut realtime) == 0
-            && libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut boottime) == 0
-    };
-    if ok {
-        // Round to the nearest second: the nanosecond parts of the
-        // two reads differ by the (tiny) gap between them.
-        let diff_ns = (realtime.tv_sec as i128 - boottime.tv_sec as i128) * 1_000_000_000
-            + (realtime.tv_nsec as i128 - boottime.tv_nsec as i128);
-        Some(((diff_ns + 500_000_000) / 1_000_000_000) as i64)
-    } else {
+    let ns = crate::utils::boot_epoch_ns();
+    if ns == 0 {
         None
+    } else {
+        Some(((ns as i128 + 500_000_000) / 1_000_000_000) as i64)
     }
 }
 

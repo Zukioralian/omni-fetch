@@ -34,6 +34,18 @@ impl Default for DiskOptions<'_> {
     }
 }
 
+/// Darwin getfsstat lists every APFS volume in the container
+/// (`/System/Volumes/*`, MobileAsset, simulator images). Automatic
+/// mode keeps `/` and user/external mounts; explicit `disk_folders`
+/// still bypasses this.
+#[cfg(target_os = "macos")]
+fn skip_macos_auto_mount(mount: &str) -> bool {
+    mount != "/"
+        && (mount.starts_with("/System/")
+            || mount.starts_with("/Library/Developer/CoreSimulator/")
+            || mount.starts_with("/private/var/db/"))
+}
+
 fn is_pseudo_fs(fstype: &str) -> bool {
     // Ordered by how often these appear in a typical /proc/mounts so the
     // common cases hit after a few comparisons.
@@ -64,6 +76,8 @@ fn is_pseudo_fs(fstype: &str) -> bool {
             | "binfmt_misc"
             | "nsfs"
             | "ramfs"
+            | "devfs"
+            | "fdescfs"
     )
 }
 
@@ -158,20 +172,32 @@ fn is_removable(dev: &str, cache: &mut Vec<(String, bool)>) -> bool {
 /// e.g. some tmpfs/overlay setups) — the caller then leaves the
 /// variables honestly empty instead of inventing a date.
 fn root_birth_time() -> Option<i64> {
-    let mut stx: libc::statx = unsafe { std::mem::zeroed() };
-    let rc = unsafe {
-        libc::statx(
-            libc::AT_FDCWD,
-            c"/".as_ptr(),
-            0,
-            libc::STATX_BTIME,
-            &mut stx,
-        )
-    };
-    if rc != 0 || stx.stx_mask & libc::STATX_BTIME == 0 || stx.stx_btime.tv_sec <= 0 {
-        return None;
+    #[cfg(target_os = "linux")]
+    {
+        let mut stx: libc::statx = unsafe { std::mem::zeroed() };
+        let rc = unsafe {
+            libc::statx(
+                libc::AT_FDCWD,
+                c"/".as_ptr(),
+                0,
+                libc::STATX_BTIME,
+                &mut stx,
+            )
+        };
+        if rc != 0 || stx.stx_mask & libc::STATX_BTIME == 0 || stx.stx_btime.tv_sec <= 0 {
+            return None;
+        }
+        Some(stx.stx_btime.tv_sec)
     }
-    Some(stx.stx_btime.tv_sec)
+    #[cfg(target_os = "macos")]
+    {
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::stat(c"/".as_ptr(), &mut st) };
+        if rc != 0 || st.st_birthtime <= 0 {
+            return None;
+        }
+        Some(st.st_birthtime)
+    }
 }
 
 /// Whole days between a birth time and now; a birth time in the
@@ -273,6 +299,10 @@ pub fn collect_with_options(options: DiskOptions<'_>) -> Option<(String, HashMap
             {
                 continue;
             }
+            #[cfg(target_os = "macos")]
+            if skip_macos_auto_mount(&mount) {
+                continue;
+            }
             if !dev.starts_with('/') && fstype != "zfs" && fstype != "9p" {
                 continue;
             }
@@ -311,11 +341,14 @@ pub fn collect_with_options(options: DiskOptions<'_>) -> Option<(String, HashMap
         if unsafe { crate::utils::raw_sys::sys_statfs(c_mount.as_ptr(), &mut st) } != 0 {
             continue;
         }
+        #[cfg(target_os = "linux")]
         let frsize = if st.f_frsize > 0 {
             st.f_frsize as u64
         } else {
             st.f_bsize as u64
         };
+        #[cfg(not(target_os = "linux"))]
+        let frsize = st.f_bsize as u64;
         let total = st.f_blocks as u64 * frsize;
         if total == 0 {
             continue;
@@ -453,5 +486,18 @@ mod tests {
         assert_eq!(age_days(0, 86_400 * 10 + 3_600), 10);
         assert_eq!(age_days(86_400, 86_400), 0);
         assert_eq!(age_days(200_000, 100_000), 0, "future birth clamps");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn hides_darwin_synthetic_volumes() {
+        assert!(!skip_macos_auto_mount("/"));
+        assert!(!skip_macos_auto_mount("/Users"));
+        assert!(!skip_macos_auto_mount("/Volumes/Backup"));
+        assert!(skip_macos_auto_mount("/System/Volumes/Data"));
+        assert!(skip_macos_auto_mount("/System/Library/AssetsV2/x"));
+        assert!(skip_macos_auto_mount(
+            "/Library/Developer/CoreSimulator/Volumes/iOS"
+        ));
     }
 }

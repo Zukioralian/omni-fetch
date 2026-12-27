@@ -189,6 +189,8 @@ fn scan<const N: usize>(
     count: &mut usize,
     avx2: bool,
 ) -> usize {
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = avx2;
     #[cfg(target_arch = "x86_64")]
     {
         let [a, b] = _anchors;

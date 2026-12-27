@@ -25,7 +25,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::config::Config;
-use crate::modules::{ALL_MODULES, ModuleCategory, ModuleInfo, ModuleOutput};
+use crate::modules::{ALL_MODULES, ModuleCategory, ModuleInfo, ModuleOutput, available_on_host};
 use crate::presets::PRESETS;
 use crate::ui::renderer::{Renderer, string_cell_width};
 use crate::ui::themes::THEMES;
@@ -311,17 +311,24 @@ fn preview_lines(choices: &Choices, distro_id: &str) -> Vec<String> {
 
 /// Distro ID for the preview logo, read once (not per frame).
 fn detect_distro_id() -> String {
-    if let Ok(content) = fs::read_to_string("/etc/os-release") {
-        for line in content.lines() {
-            if let Some(id) = line.strip_prefix("ID=") {
-                let id = id.trim().trim_matches('"').trim_matches('\'');
-                if !id.is_empty() {
-                    return id.to_ascii_lowercase();
+    #[cfg(target_os = "macos")]
+    {
+        "macos".to_string()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Ok(content) = fs::read_to_string("/etc/os-release") {
+            for line in content.lines() {
+                if let Some(id) = line.strip_prefix("ID=") {
+                    let id = id.trim().trim_matches('"').trim_matches('\'');
+                    if !id.is_empty() {
+                        return id.to_ascii_lowercase();
+                    }
                 }
             }
         }
+        "linux".to_string()
     }
-    "linux".to_string()
 }
 
 // ---------------------------------------------------------------------
@@ -374,7 +381,10 @@ impl Wizard {
         let mut rows = Vec::with_capacity(ALL_MODULES.len() + CATEGORIES.len());
         for category in CATEGORIES {
             rows.push(Row::Category(*category));
-            for module in ALL_MODULES.iter().filter(|m| m.category == *category) {
+            for module in ALL_MODULES
+                .iter()
+                .filter(|m| m.category == *category && available_on_host(m.id))
+            {
                 rows.push(Row::Module(module));
             }
         }
@@ -509,7 +519,7 @@ impl Wizard {
         let category = info.category;
         let ids: Vec<&'static str> = ALL_MODULES
             .iter()
-            .filter(|m| m.category == category)
+            .filter(|m| m.category == category && available_on_host(m.id))
             .map(|m| m.id)
             .collect();
         if ids.iter().all(|id| self.choices.modules.contains(id)) {

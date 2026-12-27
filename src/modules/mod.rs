@@ -2,12 +2,18 @@
 
 pub mod collectors;
 pub mod content;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod detail;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod hardware;
 pub mod key_labels;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod network;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod peripherals;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod system;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub mod visual;
 pub use collectors::*;
 
@@ -931,6 +937,28 @@ pub const ALL_MODULES: &[ModuleInfo] = &[
     },
 ];
 
+/// Collectors that only have a Linux data source: `/sys/fs/btrfs`,
+/// `/proc/spl/kstat/zfs`, `/sys/class/hwmon`. Darwin drops them from
+/// the run list instead of emitting an empty row.
+pub fn linux_only(id: &str) -> bool {
+    matches!(id, "btrfs" | "zpool" | "lm")
+}
+
+/// Whether this host will collect `id`. Linux-only modules stay in
+/// the registry (and in `--list-modules`) but are not available here.
+#[inline]
+pub fn available_on_host(id: &str) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        !linux_only(id)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = id;
+        true
+    }
+}
+
 pub fn find_module(id: &str) -> Option<&'static ModuleInfo> {
     // Fast path: IDs reaching here are normally already lowercase
     // (normalised in CLI/config parsing), so a match on the string
@@ -1067,6 +1095,12 @@ mod tests {
             );
         }
         assert!(find_module("no-such-module").is_none());
+        for id in ["btrfs", "zpool", "lm"] {
+            assert!(linux_only(id), "{id}");
+        }
+        assert!(!linux_only("os"));
+        assert!(!linux_only("disk"));
+        assert!(!linux_only("codec"));
         let readme_en = include_str!("../../README.md");
         assert!(
             readme_en.contains("86 entries"),

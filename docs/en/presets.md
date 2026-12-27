@@ -33,7 +33,7 @@ Names are case-insensitive. An optional `.toml` or `.TOML` suffix is accepted. `
 | `detailed` | Broad system, desktop, hardware, and local-network selection without the monitoring-focused modules |
 | `all` | All local module IDs, including layout, detail, custom, and command modules |
 
-These names describe module selections, not compatibility modes or byte-for-byte copies of other tools. A selected module may have nothing to report on the current machine.
+These names describe module selections, not compatibility modes or byte-for-byte copies of other tools. A selected module may have nothing to report on the current machine. On macOS, `--all` also drops `btrfs`, `zpool`, and `lm`, which have no Darwin collector.
 
 `--all` always selects the built-in `all`; `--fast` always selects the built-in `minimal`. Neither resolves user files. `all` doesn't include `publicip` or `weather`. `--network` enables network requests and adds those two modules when the selection doesn't come from `-m`:
 

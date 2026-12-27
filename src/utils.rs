@@ -308,7 +308,7 @@ pub fn skip_ansi(bytes: &[u8], mut i: usize) -> usize {
 /// the same signatures and fall back to libc, converting `-1`/`errno` into
 /// the kernel's negative-errno return so callers can share one check.
 pub mod raw_sys {
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
     fn libc_neg_errno() -> i64 {
         -(std::io::Error::last_os_error()
@@ -318,7 +318,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `buf` must point to `len` readable bytes.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
     pub unsafe fn sys_write(fd: i32, buf: *const u8, len: usize) -> isize {
         let ret: isize;
@@ -338,7 +338,9 @@ pub mod raw_sys {
         ret
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    /// # Safety
+    /// `buf` must point to `len` readable bytes.
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
     pub unsafe fn sys_write(fd: i32, buf: *const u8, len: usize) -> isize {
         let n = unsafe { libc::write(fd, buf as *const libc::c_void, len) };
@@ -347,7 +349,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `path` must point to a NUL-terminated byte string.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
     pub unsafe fn sys_openat(dfd: i32, path: *const u8, flags: i32, mode: i32) -> i64 {
         unsafe {
@@ -368,7 +370,9 @@ pub mod raw_sys {
         }
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    /// # Safety
+    /// `path` must point to a NUL-terminated byte string.
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
     pub unsafe fn sys_openat(dfd: i32, path: *const u8, flags: i32, mode: i32) -> i64 {
         let fd = unsafe { libc::openat(dfd, path as *const libc::c_char, flags, mode) };
@@ -377,7 +381,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `buf` must point to `count` writable bytes.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
     pub unsafe fn sys_read(fd: i64, buf: *mut u8, count: usize) -> isize {
         unsafe {
@@ -397,7 +401,9 @@ pub mod raw_sys {
         }
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    /// # Safety
+    /// `buf` must point to `count` writable bytes.
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
     pub unsafe fn sys_read(fd: i64, buf: *mut u8, count: usize) -> isize {
         let n = unsafe { libc::read(fd as i32, buf as *mut libc::c_void, count) };
@@ -406,7 +412,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `fd` must be a file descriptor owned by the caller or otherwise valid to close.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
     pub unsafe fn sys_close(fd: i64) -> i32 {
         unsafe {
@@ -424,7 +430,9 @@ pub mod raw_sys {
         }
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    /// # Safety
+    /// `fd` must be a file descriptor owned by the caller or otherwise valid to close.
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
     pub unsafe fn sys_close(fd: i64) -> i32 {
         let rc = unsafe { libc::close(fd as i32) };
@@ -433,7 +441,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `buf` must point to `count` writable bytes.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
     pub unsafe fn sys_getdents64(fd: i32, buf: *mut u8, count: usize) -> isize {
         unsafe {
@@ -453,7 +461,7 @@ pub mod raw_sys {
         }
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
     #[inline(always)]
     pub unsafe fn sys_getdents64(fd: i32, buf: *mut u8, count: usize) -> isize {
         let n = unsafe { libc::syscall(libc::SYS_getdents64, fd, buf as *mut libc::c_void, count) };
@@ -466,7 +474,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `path` must be NUL-terminated; `buf` must hold `bufsiz` writable bytes.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
     pub unsafe fn sys_readlinkat(dfd: i32, path: *const u8, buf: *mut u8, bufsiz: usize) -> isize {
         unsafe {
@@ -487,7 +495,9 @@ pub mod raw_sys {
         }
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    /// # Safety
+    /// `path` must be NUL-terminated; `buf` must hold `bufsiz` writable bytes.
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
     pub unsafe fn sys_readlinkat(dfd: i32, path: *const u8, buf: *mut u8, bufsiz: usize) -> isize {
         let n = unsafe {
@@ -503,7 +513,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `buf` must point to a writable `utsname`.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
     pub unsafe fn sys_uname(buf: *mut libc::utsname) -> i32 {
         unsafe {
@@ -521,7 +531,9 @@ pub mod raw_sys {
         }
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    /// # Safety
+    /// `buf` must point to a writable `utsname`.
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
     pub unsafe fn sys_uname(buf: *mut libc::utsname) -> i32 {
         unsafe { libc::uname(buf) }
@@ -529,7 +541,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `buf` must point to a writable `sysinfo`.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
     pub unsafe fn sys_sysinfo(buf: *mut libc::sysinfo) -> i32 {
         unsafe {
@@ -547,7 +559,7 @@ pub mod raw_sys {
         }
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
     #[inline(always)]
     pub unsafe fn sys_sysinfo(buf: *mut libc::sysinfo) -> i32 {
         unsafe { libc::sysinfo(buf) }
@@ -555,7 +567,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `path` must be NUL-terminated; `buf` must point to a writable `statfs`.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
     pub unsafe fn sys_statfs(path: *const u8, buf: *mut libc::statfs) -> i32 {
         unsafe {
@@ -574,7 +586,9 @@ pub mod raw_sys {
         }
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    /// # Safety
+    /// `path` must be NUL-terminated; `buf` must point to a writable `statfs`.
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
     pub unsafe fn sys_statfs(path: *const u8, buf: *mut libc::statfs) -> i32 {
         unsafe { libc::statfs(path as *const libc::c_char, buf) }
@@ -582,7 +596,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `path` must be NUL-terminated.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
     pub unsafe fn sys_faccessat(dfd: i32, path: *const u8, mode: i32) -> i32 {
         unsafe {
@@ -602,7 +616,9 @@ pub mod raw_sys {
         }
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    /// # Safety
+    /// `path` must be NUL-terminated.
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
     pub unsafe fn sys_faccessat(dfd: i32, path: *const u8, mode: i32) -> i32 {
         unsafe { libc::faccessat(dfd, path as *const libc::c_char, mode, 0) }
@@ -610,7 +626,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `path` must be NUL-terminated; `buf` must point to a writable `stat`.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
     pub unsafe fn sys_newfstatat(
         dfd: i32,
@@ -636,7 +652,9 @@ pub mod raw_sys {
         }
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    /// # Safety
+    /// `path` must be NUL-terminated; `buf` must point to a writable `stat`.
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
     pub unsafe fn sys_newfstatat(
         dfd: i32,
@@ -649,7 +667,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `buf` must point to a writable `stat`.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
     pub unsafe fn sys_fstat(fd: i32, buf: *mut libc::stat) -> i32 {
         unsafe {
@@ -668,7 +686,9 @@ pub mod raw_sys {
         }
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    /// # Safety
+    /// `buf` must point to a writable `stat`.
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     #[inline(always)]
     pub unsafe fn sys_fstat(fd: i32, buf: *mut libc::stat) -> i32 {
         unsafe { libc::fstat(fd, buf) }
@@ -676,7 +696,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `mask` must point to `size` writable bytes.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[inline(always)]
     pub unsafe fn sys_sched_getaffinity(pid: i32, size: usize, mask: *mut u8) -> isize {
         unsafe {
@@ -696,7 +716,7 @@ pub mod raw_sys {
         }
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
     #[inline(always)]
     pub unsafe fn sys_sched_getaffinity(pid: i32, size: usize, mask: *mut u8) -> isize {
         let n = unsafe { libc::syscall(libc::SYS_sched_getaffinity, pid, size, mask) };
@@ -708,7 +728,7 @@ pub mod raw_sys {
     }
 }
 
-const AT_FDCWD: i32 = -100;
+const AT_FDCWD: i32 = libc::AT_FDCWD;
 const O_RDONLY_CLOEXEC: i32 = libc::O_RDONLY | libc::O_CLOEXEC;
 const O_DIR_CLOEXEC: i32 = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
 
@@ -1006,6 +1026,7 @@ pub fn format_bytes_into_with(out: &mut String, bytes: u64, units: SizeUnits) {
 }
 
 /// Cached `/proc/meminfo` bytes for the lifetime of the process (shared by memory/swap/physicalmemory).
+#[cfg(target_os = "linux")]
 pub fn meminfo_bytes() -> Option<&'static [u8]> {
     static CACHE: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     CACHE
@@ -1019,6 +1040,7 @@ pub fn meminfo_bytes() -> Option<&'static [u8]> {
 struct UnameFields {
     release: Option<String>,
     machine: Option<String>,
+    nodename: Option<String>,
 }
 
 fn uname_fields() -> &'static UnameFields {
@@ -1029,6 +1051,7 @@ fn uname_fields() -> &'static UnameFields {
             return UnameFields {
                 release: None,
                 machine: None,
+                nodename: None,
             };
         }
         let field =
@@ -1036,6 +1059,7 @@ fn uname_fields() -> &'static UnameFields {
         UnameFields {
             release: Some(field(uts.release.as_ptr())),
             machine: Some(field(uts.machine.as_ptr())),
+            nodename: Some(field(uts.nodename.as_ptr())),
         }
     })
 }
@@ -1050,24 +1074,93 @@ pub fn uname_machine() -> Option<&'static str> {
     uname_fields().machine.as_deref()
 }
 
-/// Get system uptime using zero-syscall vDSO `clock_gettime(CLOCK_BOOTTIME)`.
+/// Hostname (nodename) from a single process-wide `uname(2)` snapshot.
+pub fn uname_nodename() -> Option<&'static str> {
+    uname_fields().nodename.as_deref()
+}
+
+/// Unix time at which this boot started, in nanoseconds. 0 when unknown.
+pub fn boot_epoch_ns() -> i64 {
+    #[cfg(target_os = "linux")]
+    {
+        let mut realtime = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        let mut boottime = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        let ok = unsafe {
+            libc::clock_gettime(libc::CLOCK_REALTIME, &mut realtime) == 0
+                && libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut boottime) == 0
+        };
+        if !ok {
+            return 0;
+        }
+        let diff_ns = (realtime.tv_sec as i128 - boottime.tv_sec as i128) * 1_000_000_000
+            + (realtime.tv_nsec as i128 - boottime.tv_nsec as i128);
+        diff_ns.clamp(i64::MIN as i128, i64::MAX as i128) as i64
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut tv = libc::timeval {
+            tv_sec: 0,
+            tv_usec: 0,
+        };
+        let mut size = std::mem::size_of::<libc::timeval>();
+        let mut mib = [libc::CTL_KERN, libc::KERN_BOOTTIME];
+        let rc = unsafe {
+            libc::sysctl(
+                mib.as_mut_ptr(),
+                2,
+                (&raw mut tv).cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 {
+            return 0;
+        }
+        tv.tv_sec * 1_000_000_000 + i64::from(tv.tv_usec) * 1000
+    }
+}
+
+/// Get system uptime in seconds.
 #[inline(always)]
 pub fn get_uptime() -> Option<u64> {
+    #[cfg(target_os = "linux")]
     unsafe {
         let mut ts = libc::timespec {
             tv_sec: 0,
             tv_nsec: 0,
         };
         if libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut ts) == 0 {
-            Some(ts.tv_sec as u64)
-        } else {
-            let mut info: std::mem::MaybeUninit<libc::sysinfo> = std::mem::MaybeUninit::uninit();
-            if raw_sys::sys_sysinfo(info.as_mut_ptr()) == 0 {
-                Some(info.assume_init().uptime as u64)
-            } else {
-                None
-            }
+            return Some(ts.tv_sec as u64);
         }
+        let mut info: std::mem::MaybeUninit<libc::sysinfo> = std::mem::MaybeUninit::uninit();
+        if raw_sys::sys_sysinfo(info.as_mut_ptr()) == 0 {
+            Some(info.assume_init().uptime as u64)
+        } else {
+            None
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let boot = boot_epoch_ns();
+        if boot == 0 {
+            return None;
+        }
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        if unsafe { libc::clock_gettime(libc::CLOCK_REALTIME, &mut ts) } != 0 {
+            return None;
+        }
+        let now = ts.tv_sec as i128 * 1_000_000_000 + ts.tv_nsec as i128;
+        Some(((now - boot as i128) / 1_000_000_000).max(0) as u64)
     }
 }
 
@@ -1090,34 +1183,7 @@ pub fn scan_dir_while(path: &CStr, mut f: impl FnMut(&[u8], i32) -> bool) -> boo
     if fd < 0 {
         return false;
     }
-    let mut buf = std::mem::MaybeUninit::<[u8; 8192]>::uninit();
-    let buf_ptr = buf.as_mut_ptr() as *mut u8;
-    loop {
-        let n = unsafe { raw_sys::sys_getdents64(fd, buf_ptr, 8192) };
-        if n <= 0 {
-            break;
-        }
-        let bytes = unsafe { std::slice::from_raw_parts(buf_ptr, n as usize) };
-        let mut off = 0usize;
-        while off + 19 <= bytes.len() {
-            // linux_dirent64: ino(8) off(8) reclen(2) type(1) name[]
-            let reclen = u16::from_le_bytes([bytes[off + 16], bytes[off + 17]]) as usize;
-            if reclen < 19 || off + reclen > bytes.len() {
-                break;
-            }
-            let name_field = &bytes[off + 19..off + reclen];
-            let name_len = name_field
-                .iter()
-                .position(|&b| b == 0)
-                .unwrap_or(name_field.len());
-            let name = &name_field[..name_len];
-            if name != b"." && name != b".." && !f(name, fd) {
-                close_fd(fd);
-                return true;
-            }
-            off += reclen;
-        }
-    }
+    scan_dir_fd_typed_while(fd, |name, dirfd, _| f(name, dirfd));
     close_fd(fd);
     true
 }
@@ -1454,36 +1520,66 @@ pub fn entry_is_dir(dirfd: i32, name: &[u8], d_type: u8) -> bool {
     }
 }
 
-/// Scan an already-open directory fd with getdents64, handing the callback
-/// each entry name, its `d_type` and the fd. The fd is NOT closed.
-/// Callback returns false to stop early.
+/// Scan an already-open directory fd, handing the callback each entry
+/// name, its `d_type` and the fd. The fd is NOT closed. Callback
+/// returns false to stop early.
 pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> bool) {
-    let mut buf = std::mem::MaybeUninit::<[u8; 8192]>::uninit();
-    let buf_ptr = buf.as_mut_ptr() as *mut u8;
-    loop {
-        let n = unsafe { raw_sys::sys_getdents64(fd, buf_ptr, 8192) };
-        if n <= 0 {
-            break;
-        }
-        let bytes = unsafe { std::slice::from_raw_parts(buf_ptr, n as usize) };
-        let mut off = 0usize;
-        while off + 19 <= bytes.len() {
-            let reclen = u16::from_le_bytes([bytes[off + 16], bytes[off + 17]]) as usize;
-            if reclen < 19 || off + reclen > bytes.len() {
+    #[cfg(target_os = "linux")]
+    {
+        let mut buf = std::mem::MaybeUninit::<[u8; 8192]>::uninit();
+        let buf_ptr = buf.as_mut_ptr() as *mut u8;
+        loop {
+            let n = unsafe { raw_sys::sys_getdents64(fd, buf_ptr, 8192) };
+            if n <= 0 {
                 break;
             }
-            let d_type = bytes[off + 18];
-            let name_field = &bytes[off + 19..off + reclen];
-            let name_len = name_field
-                .iter()
-                .position(|&b| b == 0)
-                .unwrap_or(name_field.len());
-            let name = &name_field[..name_len];
-            if name != b"." && name != b".." && !f(name, fd, d_type) {
-                return;
+            let bytes = unsafe { std::slice::from_raw_parts(buf_ptr, n as usize) };
+            let mut off = 0usize;
+            while off + 19 <= bytes.len() {
+                let reclen = u16::from_le_bytes([bytes[off + 16], bytes[off + 17]]) as usize;
+                if reclen < 19 || off + reclen > bytes.len() {
+                    break;
+                }
+                let d_type = bytes[off + 18];
+                let name_field = &bytes[off + 19..off + reclen];
+                let name_len = name_field
+                    .iter()
+                    .position(|&b| b == 0)
+                    .unwrap_or(name_field.len());
+                let name = &name_field[..name_len];
+                if name != b"." && name != b".." && !f(name, fd, d_type) {
+                    return;
+                }
+                off += reclen;
             }
-            off += reclen;
         }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let dup = unsafe { libc::dup(fd) };
+        if dup < 0 {
+            return;
+        }
+        let dir = unsafe { libc::fdopendir(dup) };
+        if dir.is_null() {
+            unsafe { libc::close(dup) };
+            return;
+        }
+        loop {
+            unsafe {
+                *libc::__error() = 0;
+            }
+            let ent = unsafe { libc::readdir(dir) };
+            if ent.is_null() {
+                break;
+            }
+            let ent = unsafe { &*ent };
+            let name = unsafe { CStr::from_ptr(ent.d_name.as_ptr()) }.to_bytes();
+            if name != b"." && name != b".." && !f(name, fd, ent.d_type) {
+                break;
+            }
+        }
+        unsafe { libc::closedir(dir) };
     }
 }
 
@@ -2564,13 +2660,61 @@ pub fn mounts_bytes() -> Option<&'static [u8]> {
     static CACHE: std::sync::OnceLock<Option<Box<[u8]>>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            let mut buf = std::mem::MaybeUninit::<[u8; 32768]>::uninit();
-            match read_small_file_uninit(c"/proc/mounts", &mut buf) {
-                Some(b) if b.len() < 32768 => std::str::from_utf8(b).ok().map(|_| Box::from(b)),
-                _ => read_to_string("/proc/mounts").map(|s| s.into_bytes().into_boxed_slice()),
+            #[cfg(target_os = "macos")]
+            {
+                darwin_mounts_bytes()
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let mut buf = std::mem::MaybeUninit::<[u8; 32768]>::uninit();
+                match read_small_file_uninit(c"/proc/mounts", &mut buf) {
+                    Some(b) if b.len() < 32768 => std::str::from_utf8(b).ok().map(|_| Box::from(b)),
+                    _ => read_to_string("/proc/mounts").map(|s| s.into_bytes().into_boxed_slice()),
+                }
             }
         })
         .as_deref()
+}
+
+#[cfg(target_os = "macos")]
+fn darwin_mounts_bytes() -> Option<Box<[u8]>> {
+    let flags = libc::MNT_NOWAIT;
+    let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, flags) };
+    if count <= 0 {
+        return None;
+    }
+    let mut buf = vec![unsafe { std::mem::zeroed::<libc::statfs>() }; count as usize];
+    let n = unsafe {
+        libc::getfsstat(
+            buf.as_mut_ptr(),
+            (buf.len() * std::mem::size_of::<libc::statfs>()) as libc::c_int,
+            flags,
+        )
+    };
+    if n <= 0 {
+        return None;
+    }
+    let mut out = String::new();
+    for fs in buf.iter().take(n as usize) {
+        let from = unsafe { CStr::from_ptr(fs.f_mntfromname.as_ptr()) }.to_string_lossy();
+        let on = unsafe { CStr::from_ptr(fs.f_mntonname.as_ptr()) }.to_string_lossy();
+        let kind = unsafe { CStr::from_ptr(fs.f_fstypename.as_ptr()) }.to_string_lossy();
+        if on.is_empty() || kind.is_empty() {
+            continue;
+        }
+        let opts = if fs.f_flags & libc::MNT_RDONLY as u32 != 0 {
+            "ro"
+        } else {
+            "rw"
+        };
+        use std::fmt::Write;
+        let _ = writeln!(out, "{from} {on} {kind} {opts} 0 0");
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out.into_bytes().into_boxed_slice())
+    }
 }
 
 /// One hwmon device with a lazily-read, shared `name` (cputemp + lm;
@@ -2659,37 +2803,132 @@ pub fn meminfo() -> Option<&'static MemInfo> {
     static CACHE: std::sync::OnceLock<Option<MemInfo>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            let bytes = meminfo_bytes()?;
-            let mut info = MemInfo::default();
-            let mut seen = [false; 9];
-            for line in bytes.split(|&b| b == b'\n') {
-                // Dispatch on the first byte; most lines are irrelevant.
-                let (slot, field, skip): (usize, &mut u64, usize) = match line.first() {
-                    Some(b'M') if line.starts_with(b"MemTotal:") => (0, &mut info.total, 9),
-                    Some(b'M') if line.starts_with(b"MemAvailable:") => {
-                        (1, &mut info.available, 13)
-                    }
-                    Some(b'M') if line.starts_with(b"MemFree:") => (2, &mut info.mem_free, 8),
-                    Some(b'B') if line.starts_with(b"Buffers:") => (3, &mut info.buffers, 8),
-                    Some(b'C') if line.starts_with(b"Cached:") => (4, &mut info.cached, 7),
-                    Some(b'S') if line.starts_with(b"SReclaimable:") => {
-                        (5, &mut info.sreclaimable, 13)
-                    }
-                    Some(b'S') if line.starts_with(b"Shmem:") => (6, &mut info.shmem, 6),
-                    Some(b'S') if line.starts_with(b"SwapTotal:") => (7, &mut info.swap_total, 10),
-                    Some(b'S') if line.starts_with(b"SwapFree:") => (8, &mut info.swap_free, 9),
-                    _ => continue,
-                };
-                if !seen[slot]
-                    && let Some(num) = parse_u64_bytes(&line[skip..])
-                {
-                    *field = num * 1024;
-                    seen[slot] = true;
-                }
+            #[cfg(target_os = "macos")]
+            {
+                darwin_meminfo()
             }
-            Some(info)
+            #[cfg(target_os = "linux")]
+            {
+                let bytes = meminfo_bytes()?;
+                let mut info = MemInfo::default();
+                let mut seen = [false; 9];
+                for line in bytes.split(|&b| b == b'\n') {
+                    // Dispatch on the first byte; most lines are irrelevant.
+                    let (slot, field, skip): (usize, &mut u64, usize) = match line.first() {
+                        Some(b'M') if line.starts_with(b"MemTotal:") => (0, &mut info.total, 9),
+                        Some(b'M') if line.starts_with(b"MemAvailable:") => {
+                            (1, &mut info.available, 13)
+                        }
+                        Some(b'M') if line.starts_with(b"MemFree:") => (2, &mut info.mem_free, 8),
+                        Some(b'B') if line.starts_with(b"Buffers:") => (3, &mut info.buffers, 8),
+                        Some(b'C') if line.starts_with(b"Cached:") => (4, &mut info.cached, 7),
+                        Some(b'S') if line.starts_with(b"SReclaimable:") => {
+                            (5, &mut info.sreclaimable, 13)
+                        }
+                        Some(b'S') if line.starts_with(b"Shmem:") => (6, &mut info.shmem, 6),
+                        Some(b'S') if line.starts_with(b"SwapTotal:") => {
+                            (7, &mut info.swap_total, 10)
+                        }
+                        Some(b'S') if line.starts_with(b"SwapFree:") => (8, &mut info.swap_free, 9),
+                        _ => continue,
+                    };
+                    if !seen[slot]
+                        && let Some(num) = parse_u64_bytes(&line[skip..])
+                    {
+                        *field = num * 1024;
+                        seen[slot] = true;
+                    }
+                }
+                Some(info)
+            }
         })
         .as_ref()
+}
+
+#[cfg(target_os = "macos")]
+fn darwin_meminfo() -> Option<MemInfo> {
+    let total = {
+        let mut v: u64 = 0;
+        let mut len = std::mem::size_of::<u64>();
+        let rc = unsafe {
+            libc::sysctlbyname(
+                c"hw.memsize".as_ptr(),
+                (&raw mut v).cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 || v == 0 {
+            return None;
+        }
+        v
+    };
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as u64;
+    let mut stats: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+    let mut count = (std::mem::size_of::<libc::vm_statistics64>() / std::mem::size_of::<i32>())
+        as libc::mach_msg_type_number_t;
+    #[allow(deprecated)]
+    let host = unsafe { libc::mach_host_self() };
+    let kr = unsafe {
+        libc::host_statistics64(
+            host,
+            libc::HOST_VM_INFO64,
+            (&raw mut stats).cast(),
+            &mut count,
+        )
+    };
+    let mut info = MemInfo {
+        total,
+        ..MemInfo::default()
+    };
+    if kr == libc::KERN_SUCCESS {
+        let free = stats.free_count as u64 * page;
+        let spec = stats.speculative_count as u64 * page;
+        let purge = stats.purgeable_count as u64 * page;
+        let ext = stats.external_page_count as u64 * page;
+        info.mem_free = free;
+        info.available = free
+            .saturating_add(spec)
+            .saturating_add(purge)
+            .saturating_add(ext);
+        if info.available > total {
+            info.available = total;
+        }
+    } else {
+        info.available = total;
+        info.mem_free = total;
+    }
+    #[repr(C)]
+    struct XswUsage {
+        xsu_total: u64,
+        xsu_avail: u64,
+        xsu_used: u64,
+        xsu_pagesize: u32,
+        xsu_encrypted: i32,
+    }
+    let mut usage = XswUsage {
+        xsu_total: 0,
+        xsu_avail: 0,
+        xsu_used: 0,
+        xsu_pagesize: 0,
+        xsu_encrypted: 0,
+    };
+    let mut len = std::mem::size_of::<XswUsage>();
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"vm.swapusage".as_ptr(),
+            (&raw mut usage).cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc == 0 && usage.xsu_total > 0 {
+        info.swap_total = usage.xsu_total;
+        info.swap_free = usage.xsu_total.saturating_sub(usage.xsu_used);
+    }
+    Some(info)
 }
 
 /// Shared `/proc/loadavg` bytes (loadavg + cpuusage).
@@ -2697,8 +2936,24 @@ pub fn loadavg_bytes() -> Option<&'static [u8]> {
     static CACHE: std::sync::OnceLock<Option<Box<[u8]>>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            let mut buf = [0u8; 128];
-            read_small_file(c"/proc/loadavg", &mut buf).map(Box::from)
+            #[cfg(target_os = "macos")]
+            {
+                let mut avg = [0f64; 3];
+                let n = unsafe { libc::getloadavg(avg.as_mut_ptr(), 3) };
+                if n < 3 {
+                    return None;
+                }
+                Some(
+                    format!("{:.2} {:.2} {:.2}\n", avg[0], avg[1], avg[2])
+                        .into_bytes()
+                        .into_boxed_slice(),
+                )
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let mut buf = [0u8; 128];
+                read_small_file(c"/proc/loadavg", &mut buf).map(Box::from)
+            }
         })
         .as_deref()
 }
@@ -2710,10 +2965,21 @@ pub fn cpu_online_bytes() -> Option<&'static [u8]> {
     static CACHE: std::sync::OnceLock<Option<Box<[u8]>>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            let mut buf = [0u8; 4096];
-            read_small_file(c"/sys/devices/system/cpu/online", &mut buf)
-                .filter(|bytes| bytes.ends_with(b"\n"))
-                .map(Box::from)
+            #[cfg(target_os = "macos")]
+            {
+                let n = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
+                if n <= 0 {
+                    return None;
+                }
+                Some(format!("0-{}\n", n - 1).into_bytes().into_boxed_slice())
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let mut buf = [0u8; 4096];
+                read_small_file(c"/sys/devices/system/cpu/online", &mut buf)
+                    .filter(|bytes| bytes.ends_with(b"\n"))
+                    .map(Box::from)
+            }
         })
         .as_deref()
 }
@@ -2901,21 +3167,24 @@ pub fn json_str_value<'a>(json: &'a [u8], quoted_key: &[u8]) -> Option<&'a [u8]>
 pub fn affinity_cores() -> usize {
     static CORES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *CORES.get_or_init(|| {
-        // 1024-bit mask, the kernel's usual CPU_SETSIZE.
-        let mut mask = [0u64; 16];
-        let ret = unsafe {
-            raw_sys::sys_sched_getaffinity(
-                0,
-                std::mem::size_of_val(&mask),
-                mask.as_mut_ptr().cast(),
-            )
-        };
-        // The raw syscall returns the number of mask bytes copied
-        // (the libc wrapper translates that to 0); errors are negative.
-        if ret > 0 {
-            let count: u32 = mask.iter().map(|word| word.count_ones()).sum();
-            if count > 0 {
-                return count as usize;
+        #[cfg(target_os = "linux")]
+        {
+            // 1024-bit mask, the kernel's usual CPU_SETSIZE.
+            let mut mask = [0u64; 16];
+            let ret = unsafe {
+                raw_sys::sys_sched_getaffinity(
+                    0,
+                    std::mem::size_of_val(&mask),
+                    mask.as_mut_ptr().cast(),
+                )
+            };
+            // The raw syscall returns the number of mask bytes copied
+            // (the libc wrapper translates that to 0); errors are negative.
+            if ret > 0 {
+                let count: u32 = mask.iter().map(|word| word.count_ones()).sum();
+                if count > 0 {
+                    return count as usize;
+                }
             }
         }
         let online = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };

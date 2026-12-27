@@ -3,24 +3,34 @@ use std::collections::HashMap;
 pub fn collect() -> Option<(String, HashMap<String, String>)> {
     // Shared /proc/loadavg snapshot with cpuusage.
     let snapshot = crate::utils::loadavg_bytes().and_then(|bytes| std::str::from_utf8(bytes).ok());
-    let (l1, l5, l15) = if let Some(content) = snapshot {
-        let mut it = content.split_ascii_whitespace();
-        (
-            it.next()?.to_string(),
-            it.next()?.to_string(),
-            it.next()?.to_string(),
-        )
-    } else {
-        let mut info: libc::sysinfo = unsafe { std::mem::zeroed() };
-        if unsafe { crate::utils::raw_sys::sys_sysinfo(&mut info) } != 0 {
-            return None;
+    let (l1, l5, l15) = match snapshot {
+        Some(content) => {
+            let mut it = content.split_ascii_whitespace();
+            (
+                it.next()?.to_string(),
+                it.next()?.to_string(),
+                it.next()?.to_string(),
+            )
         }
-        let scale = (1u64 << 16) as f64;
-        (
-            format!("{:.2}", info.loads[0] as f64 / scale),
-            format!("{:.2}", info.loads[1] as f64 / scale),
-            format!("{:.2}", info.loads[2] as f64 / scale),
-        )
+        None => {
+            #[cfg(target_os = "linux")]
+            {
+                let mut info: libc::sysinfo = unsafe { std::mem::zeroed() };
+                if unsafe { crate::utils::raw_sys::sys_sysinfo(&mut info) } != 0 {
+                    return None;
+                }
+                let scale = (1u64 << 16) as f64;
+                (
+                    format!("{:.2}", info.loads[0] as f64 / scale),
+                    format!("{:.2}", info.loads[1] as f64 / scale),
+                    format!("{:.2}", info.loads[2] as f64 / scale),
+                )
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                return None;
+            }
+        }
     };
 
     let display = format!("{}, {}, {}", l1, l5, l15);
