@@ -18,7 +18,10 @@ static GLOBAL_ALLOC: allocator::BumpAllocator = allocator::BumpAllocator::new();
 
 use cache::CacheManager;
 use config::Config;
-use modules::{ALL_MODULES, CollectContext, ModuleInfo, ModuleOutput, find_module};
+use modules::{
+    ALL_MODULES, CollectContext, ModuleInfo, ModuleOutput, available_on_host, find_module,
+    linux_only,
+};
 use presets::PRESETS;
 use template::TemplateEngine;
 use ui::renderer::Renderer;
@@ -225,6 +228,7 @@ fn empty_module_reason(
     // Hints for the common environment-shaped absences; everything
     // else is a device/source the collector could not find or read.
     Cow::Borrowed(match mod_id {
+        id if !available_on_host(id) => "not available on macOS (Linux only)",
         "editor" => "no value: neither $VISUAL nor $EDITOR is set",
         "locale" => "no value: no locale in $LC_ALL/$LC_MESSAGES/$LANG",
         "git" => "no value: not inside a git repository (or git is unavailable)",
@@ -674,7 +678,7 @@ OPTIONS:
         --list-themes        List built-in themes and exit
         --gradient <NAME>    Apply gradient to logo
     -f, --fast               Minimal module set, maximum speed
-    -a, --all                Every available module
+    -a, --all                Every module available on this OS
     -p, --preset <NAME>      Layout preset: built-in, or a user preset file
                              ~/.config/omnifetch/presets/<NAME>.toml (user
                              files shadow built-ins of the same name)
@@ -1070,13 +1074,23 @@ fn main() {
                 use std::fmt::Write as _;
                 let mut out = String::with_capacity(ALL_MODULES.len() * 64);
                 for m in ALL_MODULES {
-                    let _ = writeln!(
-                        out,
-                        "{:<16} [{}] - {}",
-                        m.id,
-                        m.category.name(),
-                        m.description
-                    );
+                    if cfg!(target_os = "macos") && linux_only(m.id) {
+                        let _ = writeln!(
+                            out,
+                            "{:<16} [{}] - {} [Linux only]",
+                            m.id,
+                            m.category.name(),
+                            m.description
+                        );
+                    } else {
+                        let _ = writeln!(
+                            out,
+                            "{:<16} [{}] - {}",
+                            m.id,
+                            m.category.name(),
+                            m.description
+                        );
+                    }
                 }
                 print!("{out}");
                 return;
@@ -1494,6 +1508,22 @@ fn main() {
     }
     if !excluded.is_empty() {
         modules_to_run.retain(|id| !excluded.iter().any(|skip| id.eq_ignore_ascii_case(skip)));
+    }
+    // Linux-only collectors have no Darwin source. Drop them before
+    // prefetch/cache so `--all` does not print an empty row, a JSON
+    // field, or a generic "device not present" error.
+    let dropped_linux_only: Vec<String> = modules_to_run
+        .iter()
+        .filter(|id| !available_on_host(id) && !cfg.values.contains_key(id.as_str()))
+        .cloned()
+        .collect();
+    if !dropped_linux_only.is_empty() {
+        modules_to_run.retain(|id| available_on_host(id) || cfg.values.contains_key(id.as_str()));
+        if cfg.show_errors && !use_config_or_preset {
+            for id in &dropped_linux_only {
+                eprintln!("omnifetch: module '{id}': not available on macOS (Linux only)");
+            }
+        }
     }
     if !network_enabled && explicit_selection && !cfg.show_errors {
         let gated: Vec<&str> = ["publicip", "weather"]
@@ -2482,6 +2512,14 @@ mod tests {
         assert!(
             empty_module_reason("battery", find_module("battery"), false).contains("not present")
         );
+        #[cfg(target_os = "macos")]
+        assert!(
+            empty_module_reason("btrfs", find_module("btrfs"), false).contains("Linux only"),
+            "{}",
+            empty_module_reason("btrfs", find_module("btrfs"), false)
+        );
+        #[cfg(not(target_os = "macos"))]
+        assert!(empty_module_reason("btrfs", find_module("btrfs"), false).contains("not present"));
         // No doubled spaces from string continuations.
         for id in ["gpu", "disk", "battery"] {
             assert!(!empty_module_reason(id, find_module(id), false).contains("  "));

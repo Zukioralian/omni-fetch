@@ -90,7 +90,7 @@ space_before_unit = true
 | `show_errors` | `false` | Поясняет в stderr, почему запрошенные модули пусты или пропущены. Включается флагом `--show-errors`. |
 | `disk_folders` | пусто | Абсолютные точки монтирования для модуля `disk`, например `["/", "/home"]`. Завершающие косые черты убираются, повторы отбрасываются. |
 | `disk_show_removable` | `true` | Учитывать съёмные файловые системы в `disk`. |
-| `disk_show_btrfs_subvolumes` | `false` | Учитывать подтома Btrfs в `disk`. |
+| `disk_show_btrfs_subvolumes` | `false` | Учитывать подтома Btrfs в `disk`. На macOS не действует. |
 | `gpu_hide_integrated` | `false` | Скрыть встроенные GPU в модуле `gpu`. |
 | `gpu_hide_discrete` | `false` | Скрыть дискретные GPU в модуле `gpu`. |
 | `title_fqdn` | `false` | Показывать в `title` полное доменное имя хоста вместо короткого. |

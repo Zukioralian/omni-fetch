@@ -19,6 +19,8 @@ The module registry has 86 entries: OS and boot, desktop and terminal, hardware,
 
 Modules read local kernel interfaces and system files. Only `publicip` and `weather` talk to the network. Without `--network` they send nothing, though a still-fresh cache entry can print. Cache and privacy limits are in [Configuration](docs/en/configuration.md).
 
+`btrfs`, `zpool`, and `lm` read Linux procfs/sysfs. On macOS they are skipped: no table row and no JSON field. `--list-modules` marks them `[Linux only]`. `--all` drops them instead of printing empty rows.
+
 ## Build and run
 
 ```sh

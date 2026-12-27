@@ -25,7 +25,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::config::Config;
-use crate::modules::{ALL_MODULES, ModuleCategory, ModuleInfo, ModuleOutput};
+use crate::modules::{ALL_MODULES, ModuleCategory, ModuleInfo, ModuleOutput, available_on_host};
 use crate::presets::PRESETS;
 use crate::ui::renderer::{Renderer, string_cell_width};
 use crate::ui::themes::THEMES;
@@ -381,7 +381,10 @@ impl Wizard {
         let mut rows = Vec::with_capacity(ALL_MODULES.len() + CATEGORIES.len());
         for category in CATEGORIES {
             rows.push(Row::Category(*category));
-            for module in ALL_MODULES.iter().filter(|m| m.category == *category) {
+            for module in ALL_MODULES
+                .iter()
+                .filter(|m| m.category == *category && available_on_host(m.id))
+            {
                 rows.push(Row::Module(module));
             }
         }
@@ -516,7 +519,7 @@ impl Wizard {
         let category = info.category;
         let ids: Vec<&'static str> = ALL_MODULES
             .iter()
-            .filter(|m| m.category == category)
+            .filter(|m| m.category == category && available_on_host(m.id))
             .map(|m| m.id)
             .collect();
         if ids.iter().all(|id| self.choices.modules.contains(id)) {

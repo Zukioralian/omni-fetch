@@ -851,10 +851,8 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
             }
         }
 
-        "btrfs" => None,
-        "zpool" => zpool(),
+        "btrfs" | "zpool" | "lm" => None,
         "codec" => codec(),
-        "lm" => lm(),
         "containers" => containers(),
         "top" => top(ctx.top_workers),
         "command" => crate::modules::detail::command::collect(),
@@ -1739,16 +1737,8 @@ fn netio() -> Collected {
 // Detail
 // ---------------------------------------------------------------------------
 
-fn zpool() -> Collected {
-    None
-}
-
 fn codec() -> Collected {
     display_only("VideoToolbox".into())
-}
-
-fn lm() -> Collected {
-    None
 }
 
 fn containers() -> Collected {
@@ -1966,6 +1956,14 @@ mod tests {
             disk.0
         );
         assert!(super::collect("btrfs", &ctx).is_none());
+        assert!(super::collect("zpool", &ctx).is_none());
+        assert!(super::collect("lm", &ctx).is_none());
+        for id in ["btrfs", "zpool", "lm"] {
+            assert!(
+                !crate::modules::available_on_host(id),
+                "{id} should be Linux-only"
+            );
+        }
         for module in crate::modules::ALL_MODULES {
             if module.is_layout {
                 continue;

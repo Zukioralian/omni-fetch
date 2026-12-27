@@ -90,7 +90,7 @@ space_before_unit = true
 | `show_errors` | `false` | Explain on stderr why requested modules were empty or skipped. `--show-errors` enables it. |
 | `disk_folders` | empty | Absolute mountpoints to consider for the `disk` module, for example `["/", "/home"]`. Trailing slashes are removed and duplicates dropped. |
 | `disk_show_removable` | `true` | Include removable filesystems in `disk`. |
-| `disk_show_btrfs_subvolumes` | `false` | Include Btrfs subvolumes in `disk`. |
+| `disk_show_btrfs_subvolumes` | `false` | Include Btrfs subvolumes in `disk`. No effect on macOS. |
 | `gpu_hide_integrated` | `false` | Hide integrated GPUs from the `gpu` module. |
 | `gpu_hide_discrete` | `false` | Hide discrete GPUs from the `gpu` module. |
 | `title_fqdn` | `false` | Show the fully qualified host name in `title` instead of the short name. |
