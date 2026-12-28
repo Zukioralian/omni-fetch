@@ -25,6 +25,18 @@
 
 ## Установка
 
+Скрипт установки спросит способ, папку и нужен ли алиас `fetch`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Zukioralian/omni-fetch/main/install.sh | sh
+```
+
+На Windows:
+
+```powershell
+irm https://raw.githubusercontent.com/Zukioralian/omni-fetch/main/install.ps1 | iex
+```
+
 Через Cargo:
 
 ```sh
