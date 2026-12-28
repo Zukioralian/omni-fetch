@@ -6,7 +6,7 @@
 
 The module registry has 86 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows. Linux, macOS, and Windows are first-class targets (`cfg(target_os)`), not a Linux build with extra ifdefs. omni-fetch prints a compact table in the terminal. JSON, SVG, and HTML are extra output modes. The code is Rust. The crate graph is one dependency, `libc`.
 
-[Releases](https://github.com/Zukioralian/omnifetch/releases) ship Linux tarballs, `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), and `omni-fetch-windows-x86_64-msvc.zip`. Intel Macs are not in that drop; build those from source. The v0.1.1 archives still used the old `omnifetch-*` filenames.
+[Releases](https://github.com/Zukioralian/omni-fetch/releases) ship Linux tarballs, `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), and `omni-fetch-windows-x86_64-msvc.zip`. Intel Macs are not in that drop; build those from source. The v0.1.1 archives still used the old `omnifetch-*` filenames.
 
 ## Features
 
@@ -33,7 +33,7 @@ Unpack a release archive and put `omni-fetch` (or `omni-fetch.exe`) on `PATH`:
 | `omni-fetch-macos-aarch64.tar.gz` | macOS arm64 |
 | `omni-fetch-windows-x86_64-msvc.zip` | Windows x86-64 |
 
-GNU and musl Linux builds, plus checksums, sit on the [releases](https://github.com/Zukioralian/omnifetch/releases) page.
+GNU and musl Linux builds, plus checksums, sit on the [releases](https://github.com/Zukioralian/omni-fetch/releases) page.
 
 ## Build and run
 

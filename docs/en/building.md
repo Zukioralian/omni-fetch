@@ -4,7 +4,7 @@
 
 Cargo builds omni-fetch. The targets are Linux, macOS, and Windows (`cfg(target_os = "linux")` / `cfg(target_os = "macos")` / `cfg(target_os = "windows")`). The crate graph is `libc` plus the Rust standard library. On macOS the collectors talk to sysctl, IOKit, and POSIX APIs instead of procfs and sysfs. On Windows they talk to Win32 (RtlGetVersion, the registry, SMBIOS, GlobalMemoryStatusEx, Toolhelp32, drive letters), not procfs. DXGI, SetupAPI, and similar libraries are loaded only when those modules are selected.
 
-If you don't want to compile, [GitHub Releases](https://github.com/Zukioralian/omnifetch/releases) has Linux tarballs, `omni-fetch-macos-aarch64.tar.gz` for Apple Silicon, and `omni-fetch-windows-x86_64-msvc.zip`. Intel Macs need a local `cargo build --release`. Tagged `v*` builds attach those names from CI. The v0.1.1 archives still used the old `omnifetch-*` filenames.
+If you don't want to compile, [GitHub Releases](https://github.com/Zukioralian/omni-fetch/releases) has Linux tarballs, `omni-fetch-macos-aarch64.tar.gz` for Apple Silicon, and `omni-fetch-windows-x86_64-msvc.zip`. Intel Macs need a local `cargo build --release`. Tagged `v*` builds attach those names from CI. The v0.1.1 archives still used the old `omnifetch-*` filenames.
 
 ## Prerequisites
 

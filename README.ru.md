@@ -6,7 +6,7 @@
 
 В реестре 86 модулей: система и загрузка, рабочий стол и терминал, оборудование, периферия, сеть, накопители и свои строки. Linux, macOS и Windows собраны как отдельные `cfg(target_os)`, не как Linux с заплатками. omni-fetch рисует компактную таблицу в терминале. JSON, SVG и HTML идут отдельными режимами. Код на Rust. Внешняя зависимость одна, крейт `libc`.
 
-В [релизах](https://github.com/Zukioralian/omnifetch/releases) лежат Linux-тарболы, `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon) и `omni-fetch-windows-x86_64-msvc.zip`. Intel Mac в этот дроп не входит: собирай из исходников. В v0.1.1 архивы ещё назывались `omnifetch-*`.
+В [релизах](https://github.com/Zukioralian/omni-fetch/releases) лежат Linux-тарболы, `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon) и `omni-fetch-windows-x86_64-msvc.zip`. Intel Mac в этот дроп не входит: собирай из исходников. В v0.1.1 архивы ещё назывались `omnifetch-*`.
 
 ## Возможности
 
@@ -33,7 +33,7 @@
 | `omni-fetch-macos-aarch64.tar.gz` | macOS arm64 |
 | `omni-fetch-windows-x86_64-msvc.zip` | Windows x86-64 |
 
-GNU- и musl-сборки Linux и суммы лежат на [странице релизов](https://github.com/Zukioralian/omnifetch/releases).
+GNU- и musl-сборки Linux и суммы лежат на [странице релизов](https://github.com/Zukioralian/omni-fetch/releases).
 
 ## Сборка и запуск
 

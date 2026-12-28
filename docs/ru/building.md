@@ -4,7 +4,7 @@
 
 omni-fetch собирается через Cargo. Цели: Linux, macOS и Windows (`cfg(target_os = "linux")` / `cfg(target_os = "macos")` / `cfg(target_os = "windows")`). Внешняя зависимость одна, крейт `libc`; остальное берётся из стандартной библиотеки Rust. На macOS коллекторы ходят в sysctl, IOKit и POSIX API, а не в procfs и sysfs. На Windows коллекторы ходят в Win32: RtlGetVersion, реестр, SMBIOS, GlobalMemoryStatusEx, Toolhelp32, буквы дисков. DXGI, SetupAPI и похожие библиотеки подгружаются только если выбран соответствующий модуль.
 
-Если собирать не хочется, в [GitHub Releases](https://github.com/Zukioralian/omnifetch/releases) лежат Linux-тарболы, `omni-fetch-macos-aarch64.tar.gz` для Apple Silicon и `omni-fetch-windows-x86_64-msvc.zip`. Intel Mac собирается локально: `cargo build --release`. Теги `v*` CI кладёт под этими именами. В v0.1.1 архивы ещё назывались `omnifetch-*`.
+Если собирать не хочется, в [GitHub Releases](https://github.com/Zukioralian/omni-fetch/releases) лежат Linux-тарболы, `omni-fetch-macos-aarch64.tar.gz` для Apple Silicon и `omni-fetch-windows-x86_64-msvc.zip`. Intel Mac собирается локально: `cargo build --release`. Теги `v*` CI кладёт под этими именами. В v0.1.1 архивы ещё назывались `omnifetch-*`.
 
 ## Требования
 
