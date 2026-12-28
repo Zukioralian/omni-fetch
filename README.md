@@ -25,6 +25,18 @@ Modules read local kernel interfaces and system files. Only `publicip` and `weat
 
 ## Install
 
+The install script asks how to install it, where to put it, and whether to add the `fetch` alias:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Zukioralian/omni-fetch/main/install.sh | sh
+```
+
+On Windows:
+
+```powershell
+irm https://raw.githubusercontent.com/Zukioralian/omni-fetch/main/install.ps1 | iex
+```
+
 With Cargo:
 
 ```sh
