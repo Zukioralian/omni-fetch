@@ -63,7 +63,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     }
 
     vars.insert("mode".into(), "UEFI".into());
-    let detailed = crate::utils::env_bytes(c"OMNIFETCH_EFIVARS")
+    let detailed = crate::utils::env_bytes(c"OMNI_FETCH_EFIVARS")
         .is_some_and(|v| std::str::from_utf8(v).is_ok_and(|v| v != "0"));
     if detailed {
         let efivars = Path::new("/sys/firmware/efi/efivars");

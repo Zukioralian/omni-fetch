@@ -2,20 +2,20 @@
 
 [Русский](../ru/configuration.md) | [README](../../README.md)
 
-omnifetch reads an optional config file in a small TOML subset. The file can pick modules, a theme, a logo, row labels, format templates, network settings, and display options. Command-line flags override the file. Preset loading is in [Presets](presets.md). `[format]` syntax is in [Templates](templates.md).
+omni-fetch reads an optional config file in a small TOML subset. The file can pick modules, a theme, a logo, row labels, format templates, network settings, and display options. Command-line flags override the file. Preset loading is in [Presets](presets.md). `[format]` syntax is in [Templates](templates.md).
 
 ## File discovery
 
-`-c` / `--config PATH` names a file directly. Without it, omnifetch walks these locations in order and uses the first file that exists:
+`-c` / `--config PATH` names a file directly. Without it, omni-fetch walks these locations in order and uses the first file that exists:
 
-1. `$OMNIFETCH_CONFIG`
-2. `$XDG_CONFIG_HOME/omnifetch/config.toml`
-3. `$HOME/.config/omnifetch/config.toml`
-4. `%APPDATA%\omnifetch\config.toml` on Windows
+1. `$OMNI_FETCH_CONFIG`
+2. `$XDG_CONFIG_HOME/omni-fetch/config.toml`
+3. `$HOME/.config/omni-fetch/config.toml`
+4. `%APPDATA%\omni-fetch\config.toml` on Windows
 
 Missing candidates are skipped. An explicit `--config` path that can't be read stops the run with status 2. A discovered file that exists but can't be read prints a warning and the built-in defaults apply for that run. No file at all means the same defaults.
 
-The usual path is `~/.config/omnifetch/config.toml` on Unix and `%APPDATA%\omnifetch\config.toml` on Windows.
+The usual path is `~/.config/omni-fetch/config.toml` on Unix and `%APPDATA%\omni-fetch\config.toml` on Windows.
 
 ## Syntax
 
@@ -34,7 +34,7 @@ An unquoted top-level `theme` selects a built-in theme. A quoted top-level `them
 `--check-config` parses the file without collecting data. Errors go to stderr and exit with status 1. Warnings, such as unused layout templates or unknown template variables, also go to stderr but keep status 0. A normal run reports invalid values as a warning, uses the default for each invalid setting, and continues.
 
 ```sh
-omnifetch --config ~/.config/omnifetch/config.toml --check-config
+omni-fetch --config ~/.config/omni-fetch/config.toml --check-config
 ```
 
 ## Example
@@ -82,7 +82,7 @@ space_before_unit = true
 | --- | --- | --- |
 | `logo` | `auto` | `auto`, `none`, `mini`, `top`, or a distro ID. `top` places the logo above the table. |
 | `fast` | `false` | Select the built-in `minimal` module set when no higher-priority selection applies. |
-| `cache` | `true` | Use the module data cache (`/dev/shm/omnifetch` on Linux, `/tmp/omnifetch` on macOS, `%TEMP%\omnifetch` on Windows). `false` disables cache reads and writes. |
+| `cache` | `true` | Use the module data cache (`/dev/shm/omni-fetch` on Linux, `/tmp/omni-fetch` on macOS, `%TEMP%\omni-fetch` on Windows). `false` disables cache reads and writes. |
 | `color` | `true` | Emit colors. `--no-color` and a present `NO_COLOR` environment variable also disable them. |
 | `preset` | unset | Select a built-in or user preset. See [Presets](presets.md). |
 | `description` | unset | Description shown for a user preset by `--list-presets`. Ignored in the main config. |
@@ -207,7 +207,7 @@ These settings affect formatted sizes from modules and from template size filter
 
 ## Cache and privacy
 
-Module data is cached in `/dev/shm/omnifetch` on Linux, `/tmp/omnifetch` on macOS, and `%TEMP%\omnifetch` on Windows. The Linux path is tmpfs, so it doesn't survive a reboot. Some live modules are always collected fresh. `cache = false` or `--no-cache` disables cache reads and writes; `--no-cache` also skips freshness checks and lets `--network --no-cache` wait for the long network deadline. The cache is tied to the config file and package database state, so editing the config or installing packages invalidates affected records. Cache writes happen before output masking, so a privacy run doesn't store masked values in the cache.
+Module data is cached in `/dev/shm/omni-fetch` on Linux, `/tmp/omni-fetch` on macOS, and `%TEMP%\omni-fetch` on Windows. The Linux path is tmpfs, so it doesn't survive a reboot. Some live modules are always collected fresh. `cache = false` or `--no-cache` disables cache reads and writes; `--no-cache` also skips freshness checks and lets `--network --no-cache` wait for the long network deadline. The cache is tied to the config file and package database state, so editing the config or installing packages invalidates affected records. Cache writes happen before output masking, so a privacy run doesn't store masked values in the cache.
 
 `--privacy` masks the user and host name in `title`, the `users` module, IPv4, IPv6 and MAC addresses, serial numbers and other secret fields such as SSIDs and UUIDs, and home path segments in collected output and template variables. `$HOME` becomes `~`, other `/home/<name>`, `/media/<name>`, and `/run/media/<name>` segments become `***`, `env(USER)`, `env(LOGNAME)`, and `env(HOSTNAME)` become `***`, and `env(HOME)` becomes `~`. Values set directly in `[values]` and arbitrary text in the config aren't masked; `[format] command` output isn't masked either. In a `custom` template, only helper results such as `env()` pass through scrubbing, while literal template text stays as written. Masking applies to table, JSON, and export output. It doesn't hide network requests from the configured endpoints.
 

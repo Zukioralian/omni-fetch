@@ -65,19 +65,19 @@ jobs:
       - name: Release smoke
         run: |
           cargo +stable build --locked --release
-          bin="target/release/omnifetch"
+          bin="target/release/omni-fetch"
           "$bin" --version
           test "$("$bin" --list-modules | wc -l)" -eq 86
           "$bin" --json | python3 -m json.tool > /dev/null
 
       - name: Package
         run: |
-          artifact="omnifetch-macos-aarch64.tar.gz"
+          artifact="omni-fetch-macos-aarch64.tar.gz"
           mkdir -p dist
-          cp target/release/omnifetch dist/omnifetch
-          tar -C dist -czf "$artifact" omnifetch
+          cp target/release/omni-fetch dist/omni-fetch
+          tar -C dist -czf "$artifact" omni-fetch
           shasum -a 256 "$artifact" | awk '{print $1"  "$2}' > "$artifact.sha256"
-          rm dist/omnifetch
+          rm dist/omni-fetch
           ls -lh "$artifact" "$artifact.sha256"
 
       - name: Upload artifact
@@ -85,8 +85,8 @@ jobs:
         with:
           name: macos-aarch64
           path: |
-            omnifetch-macos-aarch64.tar.gz
-            omnifetch-macos-aarch64.tar.gz.sha256
+            omni-fetch-macos-aarch64.tar.gz
+            omni-fetch-macos-aarch64.tar.gz.sha256
           if-no-files-found: error
 
   windows:
@@ -112,7 +112,7 @@ jobs:
         run: |
           if (Test-Path Env:NO_COLOR) { Remove-Item Env:NO_COLOR }
           cargo +stable build --locked --release --config 'target.x86_64-pc-windows-msvc.rustflags=["-C","target-cpu=x86-64-v2"]'
-          $bin = "target/release/omnifetch.exe"
+          $bin = "target/release/omni-fetch.exe"
           & $bin --version
           $count = (& $bin --list-modules | Measure-Object -Line).Lines
           if ($count -ne 86) { throw "expected 86 list-modules lines, got $count" }
@@ -122,14 +122,14 @@ jobs:
       - name: Package
         shell: pwsh
         run: |
-          $artifact = "omnifetch-windows-x86_64-msvc.zip"
+          $artifact = "omni-fetch-windows-x86_64-msvc.zip"
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/omnifetch.exe dist/omnifetch.exe
+          Copy-Item target/release/omni-fetch.exe dist/omni-fetch.exe
           if (Test-Path $artifact) { Remove-Item $artifact }
-          Compress-Archive -Path dist/omnifetch.exe -DestinationPath $artifact -Force
+          Compress-Archive -Path dist/omni-fetch.exe -DestinationPath $artifact -Force
           $hash = (Get-FileHash -Algorithm SHA256 $artifact).Hash.ToLower()
           [IO.File]::WriteAllText("$PWD\$artifact.sha256", "$hash  $artifact`n")
-          Remove-Item dist/omnifetch.exe
+          Remove-Item dist/omni-fetch.exe
           Get-Item $artifact, "$artifact.sha256" | Format-Table Name, Length
 
       - name: Upload artifact
@@ -137,8 +137,8 @@ jobs:
         with:
           name: windows-x86_64-msvc
           path: |
-            omnifetch-windows-x86_64-msvc.zip
-            omnifetch-windows-x86_64-msvc.zip.sha256
+            omni-fetch-windows-x86_64-msvc.zip
+            omni-fetch-windows-x86_64-msvc.zip.sha256
           if-no-files-found: error
 
   build:
@@ -200,7 +200,7 @@ jobs:
 
       - name: Smoke test
         run: |
-          bin="target/${{ matrix.target }}/release/omnifetch"
+          bin="target/${{ matrix.target }}/release/omni-fetch"
           file "$bin"
           if [[ "${{ matrix.target }}" == *musl* ]]; then
             file "$bin" | grep -q "statically linked"
@@ -215,12 +215,12 @@ jobs:
 
       - name: Package
         run: |
-          artifact="omnifetch-${{ matrix.name }}.tar.gz"
+          artifact="omni-fetch-${{ matrix.name }}.tar.gz"
           mkdir -p dist
-          cp "target/${{ matrix.target }}/release/omnifetch" dist/omnifetch
-          tar -C dist -czf "$artifact" omnifetch
+          cp "target/${{ matrix.target }}/release/omni-fetch" dist/omni-fetch
+          tar -C dist -czf "$artifact" omni-fetch
           sha256sum "$artifact" > "$artifact.sha256"
-          rm dist/omnifetch
+          rm dist/omni-fetch
           ls -lh "$artifact" "$artifact.sha256"
 
       - name: Upload artifact
@@ -228,8 +228,8 @@ jobs:
         with:
           name: ${{ matrix.name }}
           path: |
-            omnifetch-${{ matrix.name }}.tar.gz
-            omnifetch-${{ matrix.name }}.tar.gz.sha256
+            omni-fetch-${{ matrix.name }}.tar.gz
+            omni-fetch-${{ matrix.name }}.tar.gz.sha256
           if-no-files-found: error
 
   release:

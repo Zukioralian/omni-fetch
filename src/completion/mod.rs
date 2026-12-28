@@ -8,7 +8,7 @@ pub fn generate_completion(shell: &str) -> String {
 }
 
 fn generate_bash() -> String {
-    r#"_omnifetch_completions() {
+    r#"_omni_fetch_completions() {
     local cur prev opts
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
@@ -60,14 +60,14 @@ fn generate_bash() -> String {
         return 0
     fi
 }
-complete -F _omnifetch_completions omnifetch
+complete -F _omni_fetch_completions omni-fetch
 "#.to_string()
 }
 
 fn generate_zsh() -> String {
-    r#"#compdef omnifetch
+    r#"#compdef omni-fetch
 
-_omnifetch() {
+_omni_fetch() {
     local -a opts
     opts=(
         '(-h --help)'{-h,--help}'[Print help]'
@@ -112,48 +112,48 @@ _omnifetch() {
     _arguments -s $opts
 }
 
-_omnifetch "$@"
+_omni_fetch "$@"
 "#.to_string()
 }
 
 fn generate_fish() -> String {
-    r#"complete -c omnifetch -s h -l help -d 'Print help'
-complete -c omnifetch -s V -l version -d 'Print version'
-complete -c omnifetch -s l -l logo -d 'Logo kind' -a 'auto none mini'
-complete -c omnifetch -l logo-mini -d 'Mini ASCII logo'
-complete -c omnifetch -l logo-top -d 'Render logo on top'
-complete -c omnifetch -s i -l image -r -d 'Image logo'
-complete -c omnifetch -l image-cols -r -d 'Image width in cells'
-complete -c omnifetch -l image-rows -r -d 'Image height in cells'
-complete -c omnifetch -l image-protocol -a 'auto kitty iterm2 none' -d 'Image protocol'
-complete -c omnifetch -l border -d 'Wrap in unicode border'
-complete -c omnifetch -l border-title -a 'left center right' -d 'Border title alignment'
-complete -c omnifetch -l nerd -d 'Prefix with Nerd Font icons'
-complete -c omnifetch -l nerd-only -d 'Show only icons'
-complete -c omnifetch -l key-language -a 'en ru auto' -d 'Key label language'
-complete -c omnifetch -s j -l json -d 'Raw JSON output'
-complete -c omnifetch -l export -a 'svg html' -d 'Export to SVG or HTML'
-complete -c omnifetch -l no-color -d 'Disable colors'
-complete -c omnifetch -l privacy -d 'Mask user/host, IPs, serials and home paths'
-complete -c omnifetch -l no-privacy -d 'Override privacy from config'
-complete -c omnifetch -s T -l timing -d 'Print timings'
-complete -c omnifetch -l no-cache -d 'Disable /dev/shm cache'
-complete -c omnifetch -l show-errors -d 'Explain empty or skipped modules'
-complete -c omnifetch -s t -l theme -a 'catppuccin tokyo-night nord gruvbox dracula rose-pine' -d 'Color theme'
-complete -c omnifetch -l list-themes -d 'List themes'
-complete -c omnifetch -l gradient -a 'rainbow sunset cyberpunk synthwave fire ice matrix dracula' -d 'Logo gradient'
-complete -c omnifetch -l completion -a 'bash zsh fish' -d 'Shell completions'
-complete -c omnifetch -s f -l fast -d 'Minimal module set'
-complete -c omnifetch -s a -l all -d 'All modules'
-complete -c omnifetch -s p -l preset -a 'minimal pfetch nitch paleofetch compact hardware catnap macchina sysprint neofetch modern fastfetch detailed all' -d 'Layout preset'
-complete -c omnifetch -l list-presets -d 'List presets'
-complete -c omnifetch -s m -l modules -d 'Module IDs'
-complete -c omnifetch -l exclude -r -f -d 'Skip selected module IDs'
-complete -c omnifetch -l list-modules -d 'List modules'
-complete -c omnifetch -l network -d 'Enable network modules'
-complete -c omnifetch -l git -d 'Git stats'
-complete -c omnifetch -s c -l config -r -d 'Config file'
-complete -c omnifetch -l check-config -d 'Validate configuration without collecting data'
-complete -c omnifetch -l gen-config -d 'Interactive config wizard'
+    r#"complete -c omni-fetch -s h -l help -d 'Print help'
+complete -c omni-fetch -s V -l version -d 'Print version'
+complete -c omni-fetch -s l -l logo -d 'Logo kind' -a 'auto none mini'
+complete -c omni-fetch -l logo-mini -d 'Mini ASCII logo'
+complete -c omni-fetch -l logo-top -d 'Render logo on top'
+complete -c omni-fetch -s i -l image -r -d 'Image logo'
+complete -c omni-fetch -l image-cols -r -d 'Image width in cells'
+complete -c omni-fetch -l image-rows -r -d 'Image height in cells'
+complete -c omni-fetch -l image-protocol -a 'auto kitty iterm2 none' -d 'Image protocol'
+complete -c omni-fetch -l border -d 'Wrap in unicode border'
+complete -c omni-fetch -l border-title -a 'left center right' -d 'Border title alignment'
+complete -c omni-fetch -l nerd -d 'Prefix with Nerd Font icons'
+complete -c omni-fetch -l nerd-only -d 'Show only icons'
+complete -c omni-fetch -l key-language -a 'en ru auto' -d 'Key label language'
+complete -c omni-fetch -s j -l json -d 'Raw JSON output'
+complete -c omni-fetch -l export -a 'svg html' -d 'Export to SVG or HTML'
+complete -c omni-fetch -l no-color -d 'Disable colors'
+complete -c omni-fetch -l privacy -d 'Mask user/host, IPs, serials and home paths'
+complete -c omni-fetch -l no-privacy -d 'Override privacy from config'
+complete -c omni-fetch -s T -l timing -d 'Print timings'
+complete -c omni-fetch -l no-cache -d 'Disable /dev/shm cache'
+complete -c omni-fetch -l show-errors -d 'Explain empty or skipped modules'
+complete -c omni-fetch -s t -l theme -a 'catppuccin tokyo-night nord gruvbox dracula rose-pine' -d 'Color theme'
+complete -c omni-fetch -l list-themes -d 'List themes'
+complete -c omni-fetch -l gradient -a 'rainbow sunset cyberpunk synthwave fire ice matrix dracula' -d 'Logo gradient'
+complete -c omni-fetch -l completion -a 'bash zsh fish' -d 'Shell completions'
+complete -c omni-fetch -s f -l fast -d 'Minimal module set'
+complete -c omni-fetch -s a -l all -d 'All modules'
+complete -c omni-fetch -s p -l preset -a 'minimal pfetch nitch paleofetch compact hardware catnap macchina sysprint neofetch modern fastfetch detailed all' -d 'Layout preset'
+complete -c omni-fetch -l list-presets -d 'List presets'
+complete -c omni-fetch -s m -l modules -d 'Module IDs'
+complete -c omni-fetch -l exclude -r -f -d 'Skip selected module IDs'
+complete -c omni-fetch -l list-modules -d 'List modules'
+complete -c omni-fetch -l network -d 'Enable network modules'
+complete -c omni-fetch -l git -d 'Git stats'
+complete -c omni-fetch -s c -l config -r -d 'Config file'
+complete -c omni-fetch -l check-config -d 'Validate configuration without collecting data'
+complete -c omni-fetch -l gen-config -d 'Interactive config wizard'
 "#.to_string()
 }

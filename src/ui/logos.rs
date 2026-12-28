@@ -164,9 +164,9 @@ fn asset_roots(custom: Option<&Path>) -> Vec<PathBuf> {
     {
         roots.push(dir.join("assets"));
         roots.push(dir.join("../assets"));
-        roots.push(dir.join("../share/omnifetch/assets"));
+        roots.push(dir.join("../share/omni-fetch/assets"));
     }
-    roots.push(PathBuf::from("/usr/share/omnifetch/assets"));
+    roots.push(PathBuf::from("/usr/share/omni-fetch/assets"));
     roots
 }
 
@@ -383,7 +383,7 @@ pub fn push_colorized(out: &mut String, line: &str, default_color: &str) -> usiz
 
 /// Loads the logo for a distro id (e.g. `void`, `arch`).
 ///
-/// Priority: when `$OMNIFETCH_ASSETS` is set, a custom logo from the
+/// Priority: when `$OMNI_FETCH_ASSETS` is set, a custom logo from the
 /// filesystem wins over the embedded art even for a known distro (this
 /// was broken in the old `load_logo_cow` path, which always returned the
 /// embedded art first). Without the variable the embedded art is used
@@ -391,7 +391,7 @@ pub fn push_colorized(out: &mut String, line: &str, default_color: &str) -> usiz
 /// filesystem (`assets/` next to the binary, `/usr/share/...`) is only
 /// consulted for ids the embedded table does not know.
 pub fn load_logo(id: &str, mini: bool) -> Option<Logo> {
-    let custom = env::var_os("OMNIFETCH_ASSETS")
+    let custom = env::var_os("OMNI_FETCH_ASSETS")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from);
     load_logo_with_assets(id, mini, custom.as_deref())
@@ -456,7 +456,8 @@ mod tests {
 
     #[test]
     fn custom_assets_override_known_distro() {
-        let root = std::env::temp_dir().join(format!("omnifetch-logo-test-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("omni-fetch-logo-test-{}", std::process::id()));
         let dir = root.join("normal").join("a");
         std::fs::create_dir_all(&dir).expect("create temp assets");
         std::fs::write(dir.join("arch.txt"), "CUSTOM\nART\n").expect("write custom logo");

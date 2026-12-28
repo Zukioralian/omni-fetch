@@ -63,9 +63,9 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 #[cfg(target_os = "linux")]
-const CACHE_DIR: &str = "/dev/shm/omnifetch";
+const CACHE_DIR: &str = "/dev/shm/omni-fetch";
 #[cfg(target_os = "macos")]
-const CACHE_DIR: &str = "/tmp/omnifetch";
+const CACHE_DIR: &str = "/tmp/omni-fetch";
 #[cfg(windows)]
 fn cache_dir() -> &'static str {
     static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -73,7 +73,7 @@ fn cache_dir() -> &'static str {
         let temp = std::env::var("TEMP")
             .or_else(|_| std::env::var("TMP"))
             .unwrap_or_else(|_| r"C:\Windows\Temp".into());
-        format!("{temp}\\omnifetch")
+        format!("{temp}\\omni-fetch")
     })
 }
 #[cfg(unix)]
@@ -1249,7 +1249,7 @@ impl CacheManager {
         if !self.enabled || modules.is_empty() {
             return;
         }
-        // "/dev/shm/omnifetch/warn_<uid>_<boot_epoch_secs>.txt"
+        // "/dev/shm/omni-fetch/warn_<uid>_<boot_epoch_secs>.txt"
         let mut path = [0u8; 512];
         let mut len = 0usize;
         let mut push = |bytes: &[u8]| {
@@ -1660,7 +1660,8 @@ mod tests {
         // refresh) saves after the first; neither may erase the
         // other's records, and a newer base record beats an older
         // overlay record for the same id.
-        let dir = std::env::temp_dir().join(format!("omnifetch-merge-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("omni-fetch-merge-test-{}", std::process::id()));
         let _ = fs::create_dir_all(&dir);
         let file = dir.join("cache_0.bin");
         let _ = fs::remove_file(&file);

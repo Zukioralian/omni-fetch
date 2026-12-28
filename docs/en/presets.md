@@ -5,11 +5,11 @@
 Built-in presets select an ordered module list. They don't change the logo, theme, labels, or templates. User preset files can change those settings as well as the module list.
 
 ```sh
-omnifetch --list-presets
-omnifetch --preset minimal
-omnifetch -p modern
-omnifetch --all
-omnifetch --fast
+omni-fetch --list-presets
+omni-fetch --preset minimal
+omni-fetch -p modern
+omni-fetch --all
+omni-fetch --fast
 ```
 
 Names are case-insensitive. An optional `.toml` or `.TOML` suffix is accepted. `--list-presets` shows descriptions and sources; its module counts exclude `title`, `separator`, and `break`.
@@ -38,10 +38,10 @@ These names describe module selections, not compatibility modes or byte-for-byte
 `--all` always selects the built-in `all`; `--fast` always selects the built-in `minimal`. Neither resolves user files. `all` doesn't include `publicip` or `weather`. `--network` enables network requests and adds those two modules when the selection doesn't come from `-m`:
 
 ```sh
-omnifetch --all --network
-omnifetch -p modern --network
-omnifetch -m os,memory
-omnifetch -m os,publicip --network
+omni-fetch --all --network
+omni-fetch -p modern --network
+omni-fetch -m os,memory
+omni-fetch -m os,publicip --network
 ```
 
 ## Selection precedence
@@ -59,8 +59,8 @@ Module selection follows this order, regardless of the order of the different fl
 A settings-only user preset supplies no module list, so the existing config list remains. CLI `-p` still loads and applies its settings alongside `-m`; only its module list loses to `-m`. In contrast, `-m` skips a config-sourced `preset` entirely, including its settings. An explicit `-p` also prevents lower-priority selectors such as `--all` from taking effect, even when that preset only changes settings.
 
 ```sh
-omnifetch -p modern --fast
-omnifetch -p pocket -m os,memory
+omni-fetch -p modern --fast
+omni-fetch -p pocket -m os,memory
 ```
 
 The first command selects `modern`. The second uses `pocket` settings but only the two requested modules; `pocket` must first be installed as described below. `--exclude` removes modules after selection, including modules appended by `--network`.
@@ -75,13 +75,13 @@ Inside a user preset file, the rule differs: an explicit `modules` list prevents
 
 ## Install an example preset
 
-From the repository root, with `omnifetch` on `PATH`:
+From the repository root, with `omni-fetch` on `PATH`:
 
 ```sh
-preset_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omnifetch/presets"
+preset_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omni-fetch/presets"
 mkdir -p "$preset_dir"
 cp -i examples/presets/pocket.toml "$preset_dir/pocket.toml"
-omnifetch -p pocket
+omni-fetch -p pocket
 ```
 
 The repository's [example presets](../../examples/presets/) aren't built-ins and aren't installed automatically:
@@ -100,7 +100,7 @@ The repository's [example presets](../../examples/presets/) aren't built-ins and
 User files use the same TOML subset as the main config. This command creates `desk.toml`; use another name if that file already exists:
 
 ```sh
-preset_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omnifetch/presets"
+preset_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omni-fetch/presets"
 mkdir -p "$preset_dir"
 cat > "$preset_dir/desk.toml" <<'EOF'
 description = "Desktop with a memory bar"
@@ -114,15 +114,15 @@ memory = "RAM"
 [format]
 memory = "{used} / {total} {bar:20} {pct}%"
 EOF
-omnifetch --config "$preset_dir/desk.toml" --check-config
-omnifetch -p desk
+omni-fetch --config "$preset_dir/desk.toml" --check-config
+omni-fetch -p desk
 ```
 
 Resolution searches these directories in order, skipping duplicates:
 
-1. `$XDG_CONFIG_HOME/omnifetch/presets`, when the environment variable is nonempty
-2. `$HOME/.config/omnifetch/presets`, when `HOME` is nonempty
-3. `%APPDATA%\omnifetch\presets` on Windows, when `APPDATA` is nonempty
+1. `$XDG_CONFIG_HOME/omni-fetch/presets`, when the environment variable is nonempty
+2. `$HOME/.config/omni-fetch/presets`, when `HOME` is nonempty
+3. `%APPDATA%\omni-fetch\presets` on Windows, when `APPDATA` is nonempty
 
 Within a directory, an exact `<name>.toml` match is tried first, then case-insensitive stem and extension matches. A user file wins over a built-in of the same name. Names contain only ASCII letters, digits, `-`, `_`, or `.`, can't begin with `.`, and can't contain `..`. Paths such as `-p ./desk.toml` aren't accepted. For a file outside the preset directories, use `--config /path/to/desk.toml` instead, which loads it as the main config.
 
@@ -143,9 +143,9 @@ A custom `modern.toml` can contain `preset = modern` to extend the built-in. Fil
 An unknown, unreadable, or invalid CLI preset returns status 2. A broken user file doesn't silently fall back to a built-in with the same name. A failed config-sourced preset prints a warning and falls back to the config module list.
 
 ```sh
-omnifetch --config "$preset_dir/desk.toml" --check-config
-omnifetch --list-presets
-omnifetch -p desk --show-errors
+omni-fetch --config "$preset_dir/desk.toml" --check-config
+omni-fetch --list-presets
+omni-fetch -p desk --show-errors
 ```
 
 `--check-config` checks the selected config and parses a directly referenced user preset, but it doesn't fully resolve every nested base chain. Loading with `-p` tests runtime resolution. `--list-presets` reports source paths and parse problems; it isn't a complete validation pass. A normal run without a preset request doesn't search user preset directories.

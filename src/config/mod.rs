@@ -1,4 +1,4 @@
-//! Fast parser for the omnifetch config format: a TOML subset with bare
+//! Fast parser for the omni-fetch config format: a TOML subset with bare
 //! words, unquoted identifiers and format templates. See CONFIG.md for the
 //! supported syntax.
 
@@ -295,7 +295,7 @@ impl Config {
             return Some(p.to_path_buf());
         }
 
-        if let Ok(env_path) = std::env::var("OMNIFETCH_CONFIG") {
+        if let Ok(env_path) = std::env::var("OMNI_FETCH_CONFIG") {
             let p = PathBuf::from(env_path);
             if p.exists() {
                 return Some(p);
@@ -303,14 +303,14 @@ impl Config {
         }
 
         if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-            let p = PathBuf::from(xdg).join("omnifetch/config.toml");
+            let p = PathBuf::from(xdg).join("omni-fetch/config.toml");
             if p.exists() {
                 return Some(p);
             }
         }
 
         if let Ok(home) = std::env::var("HOME") {
-            let p = PathBuf::from(home).join(".config/omnifetch/config.toml");
+            let p = PathBuf::from(home).join(".config/omni-fetch/config.toml");
             if p.exists() {
                 return Some(p);
             }
@@ -318,7 +318,7 @@ impl Config {
 
         #[cfg(windows)]
         if let Ok(appdata) = std::env::var("APPDATA") {
-            let p = PathBuf::from(appdata).join("omnifetch\\config.toml");
+            let p = PathBuf::from(appdata).join("omni-fetch\\config.toml");
             if p.exists() {
                 return Some(p);
             }
@@ -329,7 +329,7 @@ impl Config {
 
     /// Load the config. An explicit `--config` path that cannot be read is
     /// an error (the user named that file; silently using another one would
-    /// be a surprise). Discovery through `OMNIFETCH_CONFIG`/XDG/HOME stays
+    /// be a surprise). Discovery through `OMNI_FETCH_CONFIG`/XDG/HOME stays
     /// soft: missing files are skipped, an existing but unreadable file
     /// yields defaults plus a diagnostic.
     pub fn load(custom: Option<&Path>) -> Result<(Self, Option<PathBuf>), String> {
@@ -337,14 +337,14 @@ impl Config {
             return match fs::read_to_string(path) {
                 Ok(content) => Ok((Self::parse(&content), Some(path.to_path_buf()))),
                 Err(err) => Err(format!(
-                    "omnifetch: could not read config {}: {err}",
+                    "omni-fetch: could not read config {}: {err}",
                     path.display()
                 )),
             };
         }
 
         let mut candidates: Vec<PathBuf> = Vec::with_capacity(3);
-        if let Some(env_path) = crate::utils::env_bytes(c"OMNIFETCH_CONFIG")
+        if let Some(env_path) = crate::utils::env_bytes(c"OMNI_FETCH_CONFIG")
             && let Ok(env_path) = std::str::from_utf8(env_path)
         {
             candidates.push(PathBuf::from(env_path));
@@ -352,18 +352,18 @@ impl Config {
         if let Some(xdg) = crate::utils::env_bytes(c"XDG_CONFIG_HOME")
             && let Ok(xdg) = std::str::from_utf8(xdg)
         {
-            candidates.push(PathBuf::from(xdg).join("omnifetch/config.toml"));
+            candidates.push(PathBuf::from(xdg).join("omni-fetch/config.toml"));
         }
         if let Some(home) = crate::utils::env_bytes(c"HOME")
             && let Ok(home) = std::str::from_utf8(home)
         {
-            candidates.push(PathBuf::from(home).join(".config/omnifetch/config.toml"));
+            candidates.push(PathBuf::from(home).join(".config/omni-fetch/config.toml"));
         }
         #[cfg(windows)]
         if let Some(appdata) = crate::utils::env_bytes(c"APPDATA")
             && let Ok(appdata) = std::str::from_utf8(appdata)
         {
-            candidates.push(PathBuf::from(appdata).join("omnifetch\\config.toml"));
+            candidates.push(PathBuf::from(appdata).join("omni-fetch\\config.toml"));
         }
         // XDG_CONFIG_HOME and HOME often resolve to the same file; do not
         // pay a failed open for each duplicate candidate.

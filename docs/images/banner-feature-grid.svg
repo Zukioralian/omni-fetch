@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="430" viewBox="0 0 1200 430" role="img" aria-labelledby="title description">
-  <title id="title">omnifetch</title>
-  <desc id="description">omnifetch banner with a compact header and four feature tiles: system info, themes, presets, and output.</desc>
+  <title id="title">omni-fetch</title>
+  <desc id="description">omni-fetch banner with a compact header and four feature tiles: system info, themes, presets, and output.</desc>
   <defs>
     <linearGradient id="field" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#1e1928"/>
@@ -29,7 +29,7 @@
     <rect x="13" y="13" width="26" height="26" rx="8" fill="none" stroke="#d0bcff" stroke-width="2.4"/>
     <path d="M20 23l4.5 4-4.5 4M28 31h6" fill="none" stroke="#eaddff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
-  <text x="132" y="79" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="38" font-weight="760" letter-spacing="-1.4" fill="url(#violet)">omnifetch</text>
+  <text x="132" y="79" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="38" font-weight="760" letter-spacing="-1.4" fill="url(#violet)">omni-fetch</text>
   <text x="1136" y="78" text-anchor="end" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="700" letter-spacing="3.4" fill="#a98bfa">LINUX SYSTEM FETCHER</text>
   <rect x="64" y="120" width="1072" height="1.5" fill="#51416f" opacity=".5"/>
 

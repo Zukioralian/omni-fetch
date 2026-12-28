@@ -1,4 +1,4 @@
-//! SVG and HTML export of omnifetch terminal output.
+//! SVG and HTML export of omni-fetch terminal output.
 //!
 //! The renderer hands over one rendered buffer; export walks its lines as
 //! `&str` slices and, per line, strips ANSI escapes and HTML-escapes in a
@@ -60,7 +60,7 @@ fn push_stripped_escaped(out: &mut String, line: &str) {
 pub fn export_html(rendered: &str) -> String {
     let mut html = String::with_capacity(rendered.len() + 256);
     html.push_str("<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n");
-    html.push_str("<title>omnifetch</title>\n");
+    html.push_str("<title>omni-fetch</title>\n");
     html.push_str("<style>\n");
     html.push_str(
         "body { background: #1e1e2e; color: #cdd6f4; font-family: monospace; padding: 2rem; }\n",

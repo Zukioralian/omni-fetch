@@ -41,7 +41,7 @@ pub fn key_ru(id: &str) -> Option<&'static str> {
         "datetime" => "Дата и время",
         "locale" => "Локаль",
         "users" => "Пользователи",
-        "version" => "Omnifetch",
+        "version" => "omni-fetch",
         // Visual / Shell
         "shell" => "Оболочка",
         "terminal" => "Терминал",

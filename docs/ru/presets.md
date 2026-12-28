@@ -5,11 +5,11 @@
 Встроенные пресеты выбирают упорядоченный список модулей. Логотип, тему, подписи и шаблоны они не меняют. Пользовательские файлы пресетов могут менять и эти настройки, и список модулей.
 
 ```sh
-omnifetch --list-presets
-omnifetch --preset minimal
-omnifetch -p modern
-omnifetch --all
-omnifetch --fast
+omni-fetch --list-presets
+omni-fetch --preset minimal
+omni-fetch -p modern
+omni-fetch --all
+omni-fetch --fast
 ```
 
 Регистр имён не важен. Суффикс `.toml` или `.TOML` необязателен. Команда `--list-presets` показывает описания и источники; число модулей в ней не учитывает `title`, `separator` и `break`.
@@ -38,10 +38,10 @@ omnifetch --fast
 Флаг `--all` всегда выбирает встроенный `all`, флаг `--fast` всегда выбирает встроенный `minimal`. Пользовательские файлы с этими именами для них не ищутся. В `all` нет `publicip` и `weather`. Флаг `--network` включает сетевые запросы и добавляет эти два модуля, если список не задан через `-m`:
 
 ```sh
-omnifetch --all --network
-omnifetch -p modern --network
-omnifetch -m os,memory
-omnifetch -m os,publicip --network
+omni-fetch --all --network
+omni-fetch -p modern --network
+omni-fetch -m os,memory
+omni-fetch -m os,publicip --network
 ```
 
 ## Приоритет выбора
@@ -59,8 +59,8 @@ omnifetch -m os,publicip --network
 Пользовательский пресет только с настройками не задаёт список модулей, поэтому остаётся список из конфигурации. Флаг `-p` всё равно загружает и применяет настройки такого пресета вместе с `-m`; списку модулей из `-p` уступает только список из `-m`. Наоборот, `-m` полностью пропускает пресет из конфигурации вместе с его настройками. Явный `-p` также не даёт сработать более низким по приоритету выборам вроде `--all`, даже если пресет меняет только настройки.
 
 ```sh
-omnifetch -p modern --fast
-omnifetch -p pocket -m os,memory
+omni-fetch -p modern --fast
+omni-fetch -p pocket -m os,memory
 ```
 
 Первая команда выбирает `modern`. Вторая берёт настройки `pocket`, но только модули `os` и `memory`; перед этим `pocket` нужно установить способом ниже. Флаг `--exclude` убирает модули после выбора, в том числе добавленные `--network`.
@@ -75,13 +75,13 @@ preset = modern
 
 ## Установка примера пресета
 
-Из корня репозитория, когда `omnifetch` доступен в `PATH`:
+Из корня репозитория, когда `omni-fetch` доступен в `PATH`:
 
 ```sh
-preset_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omnifetch/presets"
+preset_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omni-fetch/presets"
 mkdir -p "$preset_dir"
 cp -i examples/presets/pocket.toml "$preset_dir/pocket.toml"
-omnifetch -p pocket
+omni-fetch -p pocket
 ```
 
 Примеры из [examples/presets/](../../examples/presets/) не встроены в программу и сами не устанавливаются:
@@ -100,7 +100,7 @@ omnifetch -p pocket
 Пользовательские файлы используют то же подмножество TOML, что и основной конфиг. Эта команда создаёт `desk.toml`; если файл уже существует, выбери другое имя:
 
 ```sh
-preset_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omnifetch/presets"
+preset_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omni-fetch/presets"
 mkdir -p "$preset_dir"
 cat > "$preset_dir/desk.toml" <<'EOF'
 description = "Desktop with a memory bar"
@@ -114,15 +114,15 @@ memory = "RAM"
 [format]
 memory = "{used} / {total} {bar:20} {pct}%"
 EOF
-omnifetch --config "$preset_dir/desk.toml" --check-config
-omnifetch -p desk
+omni-fetch --config "$preset_dir/desk.toml" --check-config
+omni-fetch -p desk
 ```
 
 Поиск идёт по каталогам в таком порядке, повторы пропускаются:
 
-1. `$XDG_CONFIG_HOME/omnifetch/presets`, если переменная непустая
-2. `$HOME/.config/omnifetch/presets`, если `HOME` непустая
-3. `%APPDATA%\omnifetch\presets` на Windows, если `APPDATA` непустая
+1. `$XDG_CONFIG_HOME/omni-fetch/presets`, если переменная непустая
+2. `$HOME/.config/omni-fetch/presets`, если `HOME` непустая
+3. `%APPDATA%\omni-fetch\presets` на Windows, если `APPDATA` непустая
 
 Внутри каталога сначала ищется точное имя `<name>.toml`, затем совпадение основы имени без учёта регистра и с расширением. Пользовательский файл перекрывает встроенный пресет с тем же именем. В имени допустимы только латинские буквы, цифры, `-`, `_` и `.`, имя не может начинаться с точки и содержать `..`. Пути вроде `-p ./desk.toml` не принимаются. Для файла вне каталогов пресетов используй `--config /path/to/desk.toml`, который загружает его как основной конфиг.
 
@@ -143,9 +143,9 @@ theme = nord
 Неизвестный, нечитаемый или неверный пресет из командной строки возвращает код 2. Сломанный пользовательский файл не откатывается молча на встроенный пресет с тем же именем. Если не загрузился пресет из конфигурации, программа пишет предупреждение и возвращается к списку модулей из конфигурации.
 
 ```sh
-omnifetch --config "$preset_dir/desk.toml" --check-config
-omnifetch --list-presets
-omnifetch -p desk --show-errors
+omni-fetch --config "$preset_dir/desk.toml" --check-config
+omni-fetch --list-presets
+omni-fetch -p desk --show-errors
 ```
 
 Команда `--check-config` проверяет выбранный конфиг и разбирает пользовательский пресет, выбранный в конфиге, но не проходит всю цепочку вложенных баз. Полную загрузку проверяет запуск с `-p`. `--list-presets` показывает пути к файлам и ошибки разбора; полной проверкой конфигурации эта команда не считается. Обычный запуск без запроса пресета каталоги пользовательских пресетов не открывает. Если пресет из файла молча не применился, сначала глянь код выхода и stderr, потом уже сравнивай список модулей с `--list-presets`.

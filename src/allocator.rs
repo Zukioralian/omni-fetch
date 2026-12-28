@@ -21,12 +21,12 @@ unsafe fn win_aligned_free(ptr: *mut u8) {
 const ARENA_SIZE: usize = 2 * 1024 * 1024; // 2 MiB in .bss (demand-paged by kernel)
 
 /// Compile-time opt-in allocation statistics:
-/// `OMNIFETCH_ALLOC_STATS=1 cargo +nightly build --release ...`
+/// `OMNI_FETCH_ALLOC_STATS=1 cargo +nightly build --release ...`
 /// When the env var is absent at compile time this is `false`, the
 /// counters below are never touched, and the checks fold away, so a
 /// normal release build pays nothing. `main` prints the counters to
 /// stderr at exit when enabled.
-pub const STATS_ENABLED: bool = match option_env!("OMNIFETCH_ALLOC_STATS") {
+pub const STATS_ENABLED: bool = match option_env!("OMNI_FETCH_ALLOC_STATS") {
     Some(value) => !value.is_empty() && !(value.len() == 1 && value.as_bytes()[0] == b'0'),
     None => false,
 };

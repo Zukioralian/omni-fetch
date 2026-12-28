@@ -683,10 +683,10 @@ fn flush_timing() {
 fn print_help() {
     // One write instead of a locked, line-buffered println! per line.
     print!(
-        r#"omnifetch - Fast system information fetcher
+        r#"omni-fetch - Fast system information fetcher
 
 USAGE:
-    omnifetch [OPTIONS]
+    omni-fetch [OPTIONS]
 
 OPTIONS:
     -h, --help               Print this help
@@ -723,7 +723,7 @@ OPTIONS:
     -f, --fast               Minimal module set, maximum speed
     -a, --all                Every module available on this OS
     -p, --preset <NAME>      Layout preset: built-in, or a user preset file
-                             ~/.config/omnifetch/presets/<NAME>.toml (user
+                             ~/.config/omni-fetch/presets/<NAME>.toml (user
                              files shadow built-ins of the same name)
         --list-presets       List presets with descriptions and sources
     -m, --modules <LIST>     Comma- or space-separated module IDs
@@ -1110,7 +1110,7 @@ fn main() {
                 return;
             }
             b"-V" | b"--version" => {
-                println!("omnifetch {}", env!("CARGO_PKG_VERSION"));
+                println!("omni-fetch {}", env!("CARGO_PKG_VERSION"));
                 return;
             }
             b"--list-modules" => {
@@ -1226,7 +1226,7 @@ fn main() {
                 let target = args
                     .next()
                     .map(PathBuf::from)
-                    .unwrap_or_else(|| PathBuf::from("~/.config/omnifetch/config.toml"));
+                    .unwrap_or_else(|| PathBuf::from("~/.config/omni-fetch/config.toml"));
                 let force = gen_config_force
                     || target.as_os_str() == std::ffi::OsStr::new("--gen-config-force")
                     || args.any(|a| a == "--gen-config-force");
@@ -1245,7 +1245,7 @@ fn main() {
                     .next()
                     .filter(|a| !a.to_string_lossy().starts_with('-'))
                 else {
-                    eprintln!("omnifetch: --image requires a path");
+                    eprintln!("omni-fetch: --image requires a path");
                     std::process::exit(2);
                 };
                 image_arg = Some(PathBuf::from(val));
@@ -1262,7 +1262,7 @@ fn main() {
                     .and_then(|val| val.to_str().and_then(|s| s.parse::<usize>().ok()))
                     .filter(|n| (1..=max).contains(n));
                 let Some(size) = size else {
-                    eprintln!("omnifetch: {flag} requires an integer in 1..={max}");
+                    eprintln!("omni-fetch: {flag} requires an integer in 1..={max}");
                     std::process::exit(2);
                 };
                 if is_cols {
@@ -1278,7 +1278,7 @@ fn main() {
                     .and_then(|s| crate::ui::image::ProtocolChoice::parse(&s));
                 let Some(choice) = choice else {
                     eprintln!(
-                        "omnifetch: --image-protocol must be auto, kitty, iterm2, or none \
+                        "omni-fetch: --image-protocol must be auto, kitty, iterm2, or none \
                          (sixel is not supported: it needs an image decoder)"
                     );
                     std::process::exit(2);
@@ -1299,7 +1299,7 @@ fn main() {
                     .and_then(|val| val.to_str().map(str::to_owned))
                     .and_then(|text| config::KeyLanguage::parse(&text));
                 let Some(language) = language else {
-                    eprintln!("omnifetch: --key-language must be en, ru, or auto");
+                    eprintln!("omni-fetch: --key-language must be en, ru, or auto");
                     std::process::exit(2);
                 };
                 key_language_arg = Some(language);
@@ -1348,19 +1348,19 @@ fn main() {
                     .next()
                     .filter(|a| !a.to_string_lossy().starts_with('-'))
                 else {
-                    eprintln!("omnifetch: --exclude requires a list of module IDs");
+                    eprintln!("omni-fetch: --exclude requires a list of module IDs");
                     std::process::exit(2);
                 };
                 let list = list.to_string_lossy();
                 let mut ids = module_ids(list.as_bytes()).peekable();
                 if ids.peek().is_none() {
-                    eprintln!("omnifetch: --exclude requires a list of module IDs");
+                    eprintln!("omni-fetch: --exclude requires a list of module IDs");
                     std::process::exit(2);
                 }
                 for id in ids {
                     let id = String::from_utf8_lossy(id);
                     let Some(module) = find_module(&id) else {
-                        eprintln!("omnifetch: --exclude: unknown module '{id}'");
+                        eprintln!("omni-fetch: --exclude: unknown module '{id}'");
                         std::process::exit(2);
                     };
                     excluded.push(module.id);
@@ -1379,7 +1379,7 @@ fn main() {
                     .next()
                     .filter(|a| !a.to_string_lossy().starts_with('-'))
                 else {
-                    eprintln!("omnifetch: --config requires a path");
+                    eprintln!("omni-fetch: --config requires a path");
                     std::process::exit(2);
                 };
                 custom_config = Some(PathBuf::from(val));
@@ -1429,11 +1429,11 @@ fn main() {
         let more = cfg.diagnostics.len() - 1;
         if more > 0 {
             eprintln!(
-                "omnifetch: warning: invalid configuration: {first} (and {more} more); run --check-config for details"
+                "omni-fetch: warning: invalid configuration: {first} (and {more} more); run --check-config for details"
             );
         } else {
             eprintln!(
-                "omnifetch: warning: invalid configuration: {first}; run --check-config for details"
+                "omni-fetch: warning: invalid configuration: {first}; run --check-config for details"
             );
         }
     }
@@ -1471,7 +1471,7 @@ fn main() {
             }
             Err(presets::PresetError::NotFound(name)) => {
                 eprintln!(
-                    "omnifetch: unknown preset `{name}` \
+                    "omni-fetch: unknown preset `{name}` \
                      (no built-in and no user preset file; see --list-presets)"
                 );
                 std::process::exit(2);
@@ -1499,12 +1499,12 @@ fn main() {
                 }
                 Err(presets::PresetError::NotFound(name)) => {
                     eprintln!(
-                        "omnifetch: warning: unknown preset `{name}` in config; \
+                        "omni-fetch: warning: unknown preset `{name}` in config; \
                          ignoring it (see --list-presets)"
                     );
                 }
                 Err(presets::PresetError::Invalid(message)) => {
-                    eprintln!("omnifetch: warning: {message}; ignoring the preset");
+                    eprintln!("omni-fetch: warning: {message}; ignoring the preset");
                 }
             }
         } else if cfg.fast {
@@ -1584,7 +1584,7 @@ fn main() {
         if cfg.show_errors && !use_config_or_preset {
             for id in &dropped_unavailable {
                 eprintln!(
-                    "omnifetch: module '{id}': {}",
+                    "omni-fetch: module '{id}': {}",
                     empty_module_reason(id, find_module(id), network_enabled)
                 );
             }
@@ -1599,7 +1599,7 @@ fn main() {
             .collect();
         if !gated.is_empty() {
             eprintln!(
-                "omnifetch: warning: network module(s) {} require --network; skipping",
+                "omni-fetch: warning: network module(s) {} require --network; skipping",
                 gated.join(", ")
             );
         }
@@ -2170,7 +2170,7 @@ fn main() {
         // Per-module explanations replace the once-per-boot generic
         // warning; stderr only, stdout stays byte-identical.
         for (id, reason) in &errors {
-            eprintln!("omnifetch: module '{id}': {reason}");
+            eprintln!("omni-fetch: module '{id}': {reason}");
         }
     } else if !unavailable.is_empty() {
         cache.warn_unavailable(&unavailable);
@@ -2217,7 +2217,7 @@ fn main() {
             ) {
                 Ok(image) => renderer.image = image,
                 Err(err) => {
-                    eprintln!("omnifetch: warning: {err}; using the ASCII logo");
+                    eprintln!("omni-fetch: warning: {err}; using the ASCII logo");
                 }
             }
         }

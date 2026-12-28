@@ -6,10 +6,10 @@
 
 ## Полный пример
 
-Из корня репозитория, когда `omnifetch` доступен в `PATH`:
+Из корня репозитория, когда `omni-fetch` доступен в `PATH`:
 
 ```sh
-cat > /tmp/omnifetch-template.toml <<'EOF'
+cat > /tmp/omni-fetch-template.toml <<'EOF'
 logo = none
 modules = [title, os, cpu, gpu, memory, disk]
 
@@ -21,8 +21,8 @@ gpu = "{name}{?driver} ({driver}){?}{/driver} (driver unavailable){/}"
 memory = "{used:gib} / {total:gib} {bar:20:=:-} {pct}%"
 disk = "{mount}: {used} / {total} ({pct}%)"
 EOF
-omnifetch --config /tmp/omnifetch-template.toml --check-config
-omnifetch --config /tmp/omnifetch-template.toml
+omni-fetch --config /tmp/omni-fetch-template.toml --check-config
+omni-fetch --config /tmp/omni-fetch-template.toml
 ```
 
 Пример использует подмножество TOML проекта, в котором идентификаторы модулей пишутся без кавычек. Исключение: `[format] command` задаёт команду оболочки, а не шаблон. Модули `separator`, `break` и `colors` шаблоны игнорируют.
@@ -163,7 +163,7 @@ custom = "{env(USER)} | {date('%Y-%m-%d')} {time('%H:%M')}"
 ## Проверка
 
 ```sh
-omnifetch --config /tmp/omnifetch-template.toml --check-config
+omni-fetch --config /tmp/omni-fetch-template.toml --check-config
 ```
 
 Проверка не собирает данные модулей. Она смотрит скобки, круглые скобки, кавычки, имена функций, число аргументов, числовые параметры и баланс условных блоков. Ошибки указывают байтовую позицию в шаблоне. Неизвестные переменные дают предупреждения для модулей с известным набором переменных; необязательные переменные всё равно могут отсутствовать во время работы. Предупреждения не меняют код выхода 0, ошибки дают код 1.

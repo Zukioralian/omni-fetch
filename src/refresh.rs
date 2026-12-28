@@ -131,7 +131,7 @@ pub fn spawn_detached(
         // Prepare every CString before the fork; the child must not
         // allocate.
         let mut args: Vec<CString> = vec![
-            CString::new("omnifetch").unwrap(),
+            CString::new("omni-fetch").unwrap(),
             CString::new(REFRESH_FLAG).unwrap(),
             CString::new("--modules").unwrap(),
             CString::new(modules).unwrap(),

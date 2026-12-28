@@ -792,7 +792,7 @@ weather_unit = imperial
     #[test]
     fn check_config_reports_the_loaded_path() {
         // Explicit file: path is reported on success and on error.
-        let dir = std::env::temp_dir().join(format!("omnifetch-check-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("omni-fetch-check-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let good = dir.join("good.toml");
         std::fs::write(&good, "privacy = true\n").unwrap();

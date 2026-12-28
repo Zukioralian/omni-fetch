@@ -6,10 +6,10 @@ Templates in `[format]` replace a module's displayed value. They don't change th
 
 ## A complete example
 
-From the repository root, with `omnifetch` on `PATH`:
+From the repository root, with `omni-fetch` on `PATH`:
 
 ```sh
-cat > /tmp/omnifetch-template.toml <<'EOF'
+cat > /tmp/omni-fetch-template.toml <<'EOF'
 logo = none
 modules = [title, os, cpu, gpu, memory, disk]
 
@@ -21,8 +21,8 @@ gpu = "{name}{?driver} ({driver}){?}{/driver} (driver unavailable){/}"
 memory = "{used:gib} / {total:gib} {bar:20:=:-} {pct}%"
 disk = "{mount}: {used} / {total} ({pct}%)"
 EOF
-omnifetch --config /tmp/omnifetch-template.toml --check-config
-omnifetch --config /tmp/omnifetch-template.toml
+omni-fetch --config /tmp/omni-fetch-template.toml --check-config
+omni-fetch --config /tmp/omni-fetch-template.toml
 ```
 
 The example uses the project's TOML subset, which accepts bare module IDs. `[format] command` is an exception: its value is a shell command, not a template. `separator`, `break`, and `colors` ignore format templates.
@@ -163,7 +163,7 @@ custom = "{env(USER)} | {date('%Y-%m-%d')} {time('%H:%M')}"
 ## Validation
 
 ```sh
-omnifetch --config /tmp/omnifetch-template.toml --check-config
+omni-fetch --config /tmp/omni-fetch-template.toml --check-config
 ```
 
 Validation doesn't collect module data. It checks braces, parentheses, quotes, function names, argument counts, numeric parameters, and conditional balance. Errors include a template byte position. Unknown variables generate warnings for modules whose variable sets are known; optional variables can still be absent at runtime. Warnings keep exit status 0, while errors return 1.

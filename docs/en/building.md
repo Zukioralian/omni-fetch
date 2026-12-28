@@ -2,9 +2,9 @@
 
 [Русский](../ru/building.md) | [README](../../README.md)
 
-Cargo builds omnifetch. The targets are Linux, macOS, and Windows (`cfg(target_os = "linux")` / `cfg(target_os = "macos")` / `cfg(target_os = "windows")`). The crate graph is `libc` plus the Rust standard library. On macOS the collectors talk to sysctl, IOKit, and POSIX APIs instead of procfs and sysfs. On Windows they talk to Win32 (RtlGetVersion, the registry, SMBIOS, GlobalMemoryStatusEx, Toolhelp32, drive letters), not procfs. DXGI, SetupAPI, and similar libraries are loaded only when those modules are selected.
+Cargo builds omni-fetch. The targets are Linux, macOS, and Windows (`cfg(target_os = "linux")` / `cfg(target_os = "macos")` / `cfg(target_os = "windows")`). The crate graph is `libc` plus the Rust standard library. On macOS the collectors talk to sysctl, IOKit, and POSIX APIs instead of procfs and sysfs. On Windows they talk to Win32 (RtlGetVersion, the registry, SMBIOS, GlobalMemoryStatusEx, Toolhelp32, drive letters), not procfs. DXGI, SetupAPI, and similar libraries are loaded only when those modules are selected.
 
-If you don't want to compile, [v0.1.1](https://github.com/Zukioralian/omnifetch/releases/tag/v0.1.1) already has Linux tarballs, `omnifetch-macos-aarch64.tar.gz` for Apple Silicon, and `omnifetch-windows-x86_64-msvc.zip`. Intel Macs need a local `cargo build --release`. Later `v*` tags attach the same names from CI.
+If you don't want to compile, [GitHub Releases](https://github.com/Zukioralian/omnifetch/releases) has Linux tarballs, `omni-fetch-macos-aarch64.tar.gz` for Apple Silicon, and `omni-fetch-windows-x86_64-msvc.zip`. Intel Macs need a local `cargo build --release`. Tagged `v*` builds attach those names from CI. The v0.1.1 archives still used the old `omnifetch-*` filenames.
 
 ## Prerequisites
 
@@ -16,10 +16,10 @@ From the repository root:
 
 ```sh
 cargo build --release
-./target/release/omnifetch
+./target/release/omni-fetch
 ```
 
-The binary lands at `target/release/omnifetch`.
+The binary lands at `target/release/omni-fetch`.
 
 `.cargo/config.toml` sets `-C target-cpu=native` for the default target on this host. That binary may use instructions the build CPU has, and it can refuse to run on an older CPU. Build on a machine whose baseline matches the machines you care about, or use the musl flags below when the file has to run on other x86-64 boxes.
 
@@ -34,7 +34,7 @@ rustup +nightly target add x86_64-unknown-linux-musl
 cargo +nightly build --release --target x86_64-unknown-linux-musl
 ```
 
-The artifact is `target/x86_64-unknown-linux-musl/release/omnifetch`. That command was used for the 0.1.0 checks and passed.
+The artifact is `target/x86_64-unknown-linux-musl/release/omni-fetch`. That command was used for the 0.1.0 checks and passed.
 
 For the musl target, `.cargo/config.toml` sets different flags from the default build:
 
@@ -55,15 +55,15 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-The suite covers the library and the binary. Format and lint checks don't replace looking at real output, config diagnostics, JSON, privacy masking, and cache behavior. Linux CI stays on Ubuntu. A `macos-latest` job compiles the Darwin `target_os` collectors, runs a short smoke test, then packs `omnifetch-macos-aarch64.tar.gz`. A `windows-latest` job does the same for the Windows backend, then packs `omnifetch-windows-x86_64-msvc.zip` with `target-cpu=x86-64-v2`. A tagged `v*` GitHub release attaches the Linux matrix tarballs, the macOS tarball, and that Windows zip.
+The suite covers the library and the binary. Format and lint checks don't replace looking at real output, config diagnostics, JSON, privacy masking, and cache behavior. Linux CI stays on Ubuntu. A `macos-latest` job compiles the Darwin `target_os` collectors, runs a short smoke test, then packs `omni-fetch-macos-aarch64.tar.gz`. A `windows-latest` job does the same for the Windows backend, then packs `omni-fetch-windows-x86_64-msvc.zip` with `target-cpu=x86-64-v2`. A tagged `v*` GitHub release attaches the Linux matrix tarballs, the macOS tarball, and that Windows zip.
 
 A quick local smoke test:
 
 ```sh
 cargo run --release -- --list-modules
 cargo run --release -- --help
-cargo run --release -- --gen-config - > /tmp/omnifetch-example.toml
-cargo run --release -- --config /tmp/omnifetch-example.toml --check-config
+cargo run --release -- --gen-config - > /tmp/omni-fetch-example.toml
+cargo run --release -- --config /tmp/omni-fetch-example.toml --check-config
 cargo run --release -- --json
 ```
 
@@ -76,7 +76,7 @@ Full process timings, stdout comparison, and the limits of `--timing` live in [B
 ```sh
 clang -O2 -Wall -Wextra -o bench/harness bench/harness.c
 bench/harness --warmup 50 --runs 200 -- \
-    ./target/x86_64-unknown-linux-musl/release/omnifetch --logo none
+    ./target/x86_64-unknown-linux-musl/release/omni-fetch --logo none
 ```
 
-On macOS this musl target does not apply: there you use ordinary `cargo build --release` and the same harness, without `--cpu`. Windows is the same idea: `cargo build --release` writes `target/release/omnifetch.exe`. The C spawn harness is POSIX, so Windows timings use `--timing` or an external stopwatch.
+On macOS this musl target does not apply: there you use ordinary `cargo build --release` and the same harness, without `--cpu`. Windows is the same idea: `cargo build --release` writes `target/release/omni-fetch.exe`. The C spawn harness is POSIX, so Windows timings use `--timing` or an external stopwatch.

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### English
+
+- Renamed the binary, crate, config directory, cache directory, env vars, and docs from `omnifetch` to `omni-fetch`. Config path is `~/.config/omni-fetch/config.toml` (or `%APPDATA%\omni-fetch\config.toml`). Cache is `/dev/shm/omni-fetch`, `/tmp/omni-fetch`, or `%TEMP%\omni-fetch`. Tagged releases pack `omni-fetch-*` archives.
+
+### Русский
+
+- Бинарник, крейт, каталог конфига, кэш, переменные окружения и документация переименованы из `omnifetch` в `omni-fetch`. Конфиг: `~/.config/omni-fetch/config.toml` (или `%APPDATA%\omni-fetch\config.toml`). Кэш: `/dev/shm/omni-fetch`, `/tmp/omni-fetch` или `%TEMP%\omni-fetch`. Теги пакуют архивы `omni-fetch-*`.
+
 ## 0.1.1 — 2026-12-27
 
 ### English

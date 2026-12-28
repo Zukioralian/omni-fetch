@@ -279,7 +279,7 @@ mod tests {
             }
         }
 
-        let root = std::env::temp_dir().join(format!("omnifetch-top-rss-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("omni-fetch-top-rss-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let fixture = Fixture(root);
         for (pid, statm, name) in [
@@ -335,7 +335,7 @@ mod tests {
                 let _ = fs::remove_dir_all(&self.0);
             }
         }
-        let root = std::env::temp_dir().join(format!("omnifetch-top-par-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("omni-fetch-top-par-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir(&root).unwrap();
         let fixture = Fixture(root);

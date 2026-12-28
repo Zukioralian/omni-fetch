@@ -591,7 +591,7 @@ mod tests {
 
     fn temp_png() -> PathBuf {
         let path =
-            std::env::temp_dir().join(format!("omnifetch-image-test-{}.png", std::process::id()));
+            std::env::temp_dir().join(format!("omni-fetch-image-test-{}.png", std::process::id()));
         std::fs::write(&path, PNG_1X1).unwrap();
         path
     }
@@ -626,7 +626,7 @@ mod tests {
         // Missing file.
         assert!(matches!(
             prepare_with_env(
-                Path::new("/nonexistent/omnifetch-logo.png"),
+                Path::new("/nonexistent/omni-fetch-logo.png"),
                 None,
                 None,
                 ProtocolChoice::Auto,
@@ -667,7 +667,7 @@ mod tests {
     #[test]
     fn prepare_rejects_non_png_for_kitty() {
         let path =
-            std::env::temp_dir().join(format!("omnifetch-image-test-{}.jpg", std::process::id()));
+            std::env::temp_dir().join(format!("omni-fetch-image-test-{}.jpg", std::process::id()));
         std::fs::write(&path, [0xFF, 0xD8, 0xFF, 0xE0, 0, 0]).unwrap();
         let kitty = env(&[("TERM", "xterm-kitty")]);
         assert!(matches!(

@@ -438,8 +438,8 @@ mod tests {
 // --- User preset files ----------------------------------------------------
 //
 // A user preset is a file `<name>.toml` in
-// `$XDG_CONFIG_HOME/omnifetch/presets/` or
-// `~/.config/omnifetch/presets/`, written in the same TOML subset as
+// `$XDG_CONFIG_HOME/omni-fetch/presets/` or
+// `~/.config/omni-fetch/presets/`, written in the same TOML subset as
 // the main config (see CONFIG.md / PRESETS.md). It shadows a built-in
 // preset of the same name: the file is the user's explicit override,
 // and `--all` / `--fast` remain the escape hatch to the built-ins.
@@ -452,19 +452,19 @@ use std::path::{Path, PathBuf};
 use crate::config::{Config, explicit};
 
 /// Directories searched for user preset files, in priority order:
-/// `$XDG_CONFIG_HOME/omnifetch/presets`, then
-/// `~/.config/omnifetch/presets` (deduplicated).
+/// `$XDG_CONFIG_HOME/omni-fetch/presets`, then
+/// `~/.config/omni-fetch/presets` (deduplicated).
 pub fn user_preset_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::with_capacity(2);
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
         && !xdg.is_empty()
     {
-        dirs.push(PathBuf::from(xdg).join("omnifetch/presets"));
+        dirs.push(PathBuf::from(xdg).join("omni-fetch/presets"));
     }
     if let Ok(home) = std::env::var("HOME")
         && !home.is_empty()
     {
-        let dir = PathBuf::from(home).join(".config/omnifetch/presets");
+        let dir = PathBuf::from(home).join(".config/omni-fetch/presets");
         if !dirs.contains(&dir) {
             dirs.push(dir);
         }
@@ -473,7 +473,7 @@ pub fn user_preset_dirs() -> Vec<PathBuf> {
     if let Ok(appdata) = std::env::var("APPDATA")
         && !appdata.is_empty()
     {
-        let dir = PathBuf::from(appdata).join("omnifetch\\presets");
+        let dir = PathBuf::from(appdata).join("omni-fetch\\presets");
         if !dirs.contains(&dir) {
             dirs.push(dir);
         }
@@ -590,20 +590,20 @@ fn apply_preset_in(
 ) -> Result<AppliedPreset, PresetError> {
     let Some(stem) = normalize_preset_name(name) else {
         return Err(PresetError::Invalid(format!(
-            "omnifetch: invalid preset name `{name}` \
+            "omni-fetch: invalid preset name `{name}` \
              (expected a bare name like `modern`, no path separators)"
         )));
     };
     if let Some(path) = find_user_preset_file(stem, dirs, seen) {
         let content = std::fs::read_to_string(&path).map_err(|err| {
             PresetError::Invalid(format!(
-                "omnifetch: could not read preset file {}: {err}",
+                "omni-fetch: could not read preset file {}: {err}",
                 path.display()
             ))
         })?;
         let preset_cfg = Config::parse_named(&content, &path);
         if !preset_cfg.diagnostics.is_empty() {
-            let mut message = format!("omnifetch: invalid preset file {}:", path.display());
+            let mut message = format!("omni-fetch: invalid preset file {}:", path.display());
             for diagnostic in &preset_cfg.diagnostics {
                 message.push_str("\n  ");
                 message.push_str(diagnostic);
@@ -616,7 +616,7 @@ fn apply_preset_in(
             && preset_cfg.values.is_empty()
         {
             return Err(PresetError::Invalid(format!(
-                "omnifetch: preset file {} sets nothing \
+                "omni-fetch: preset file {} sets nothing \
                  (expected at least `modules = [...]` or another setting)",
                 path.display()
             )));
@@ -631,7 +631,7 @@ fn apply_preset_in(
         {
             if seen.len() >= 8 {
                 return Err(PresetError::Invalid(format!(
-                    "omnifetch: preset {}: `preset = {base}` chain is too deep \
+                    "omni-fetch: preset {}: `preset = {base}` chain is too deep \
                          (cycle?)",
                     path.display()
                 )));
@@ -641,7 +641,7 @@ fn apply_preset_in(
             seen.pop();
             let applied = applied.map_err(|err| match err {
                 PresetError::NotFound(base) => PresetError::Invalid(format!(
-                    "omnifetch: preset {}: unknown base preset `{base}`",
+                    "omni-fetch: preset {}: unknown base preset `{base}`",
                     path.display()
                 )),
                 invalid => invalid,
@@ -771,7 +771,7 @@ mod user_preset_tests {
         fn new(files: &[(&str, &str)]) -> Self {
             static COUNTER: AtomicUsize = AtomicUsize::new(0);
             let dir = std::env::temp_dir().join(format!(
-                "omnifetch-presets-{}-{}",
+                "omni-fetch-presets-{}-{}",
                 std::process::id(),
                 COUNTER.fetch_add(1, Ordering::Relaxed)
             ));

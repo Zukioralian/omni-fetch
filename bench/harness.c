@@ -1,5 +1,5 @@
 /*
- * Tiny spawn harness for omnifetch / microfetch timings.
+ * Tiny spawn harness for omni-fetch / microfetch timings.
  *
  * Why this exists: `--timing` starts its clock after process bring-up and
  * adds Instant::now() around every module; hyperfine still sits in its own
@@ -14,12 +14,12 @@
  *
  * Run:
  *   bench/harness --warmup 50 --runs 200 -- \
- *     target/.../omnifetch --logo none -- \
- *     /tmp/omnifetch-orig --logo none
+ *     target/.../omni-fetch --logo none -- \
+ *     /tmp/omni-fetch-orig --logo none
  *
  *   bench/harness --check -- \
- *     opt/omnifetch --logo none -- \
- *     orig/omnifetch --logo none
+ *     opt/omni-fetch --logo none -- \
+ *     orig/omni-fetch --logo none
  */
 
 #if defined(__linux__)

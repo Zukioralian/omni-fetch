@@ -20,8 +20,8 @@ clang -O2 -Wall -Wextra -o bench/harness bench/harness.c
 
 ```sh
 bench/harness --check -- \
-    ./target/x86_64-unknown-linux-musl/release/omnifetch --logo none -- \
-    /path/to/other/omnifetch --logo none
+    ./target/x86_64-unknown-linux-musl/release/omni-fetch --logo none -- \
+    /path/to/other/omni-fetch --logo none
 ```
 
 Команды разделяются `--`. Харнесс оболочку не запускает.
@@ -30,15 +30,15 @@ bench/harness --check -- \
 
 ```sh
 bench/harness --warmup 50 --runs 200 -- \
-    ./target/x86_64-unknown-linux-musl/release/omnifetch --logo none
+    ./target/x86_64-unknown-linux-musl/release/omni-fetch --logo none
 ```
 
 Несколько команд за один вызов:
 
 ```sh
 bench/harness --warmup 50 --runs 200 -- \
-    ./target/x86_64-unknown-linux-musl/release/omnifetch --logo none -- \
-    ./target/x86_64-unknown-linux-musl/release/omnifetch --logo none --no-cache
+    ./target/x86_64-unknown-linux-musl/release/omni-fetch --logo none -- \
+    ./target/x86_64-unknown-linux-musl/release/omni-fetch --logo none --no-cache
 ```
 
 По умолчанию стоят `--warmup 40`, `--runs 150` и `--cpu 0`. `--cpu N` сажает харнесс на этот процессор на Linux. `--cpu -1` affinity не трогает. На Darwin и Windows в этом харнессе нет `sched_setaffinity`, флаг игнорируется. Сам харнесс POSIX-ный; Windows-сборку замеряй через `--timing` или другие часы.
@@ -49,7 +49,7 @@ stdout и stderr измеряемой программы уходят в `/dev/n
 
 ## Что входит в цифры
 
-Wall включает создание процесса, динамический загрузчик, если он нужен бинарнику, работу сборщиков и выход. Статический musl-`omnifetch` и статический фетчер на 16 КиБ поэтому ближе к пустой статической программе, чем к `/bin/true`, который слинкован с glibc динамически.
+Wall включает создание процесса, динамический загрузчик, если он нужен бинарнику, работу сборщиков и выход. Статический musl-`omni-fetch` и статический фетчер на 16 КиБ поэтому ближе к пустой статической программе, чем к `/bin/true`, который слинкован с glibc динамически.
 
 `--timing` всё ещё годится, чтобы увидеть дорогой модуль внутри одного процесса. Два полных бинарника им сравнивать не стоит.
 
@@ -58,7 +58,7 @@ Wall включает создание процесса, динамически�
 ## `--timing`
 
 ```sh
-./target/release/omnifetch --timing --logo none
+./target/release/omni-fetch --timing --logo none
 ```
 
 Команда печатает время модулей и стадий в stderr после таблицы. Ею ищут медленный сборщик, а изменение полного запуска подтверждают харнессом. Если цифры прыгают от прогона к прогону, сначала убери лишнюю нагрузку с машины, потом уже сравнивай сборки.

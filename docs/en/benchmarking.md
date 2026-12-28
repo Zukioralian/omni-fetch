@@ -20,8 +20,8 @@ clang -O2 -Wall -Wextra -o bench/harness bench/harness.c
 
 ```sh
 bench/harness --check -- \
-    ./target/x86_64-unknown-linux-musl/release/omnifetch --logo none -- \
-    /path/to/other/omnifetch --logo none
+    ./target/x86_64-unknown-linux-musl/release/omni-fetch --logo none -- \
+    /path/to/other/omni-fetch --logo none
 ```
 
 Separate commands with `--`. The harness does not start a shell.
@@ -30,15 +30,15 @@ Separate commands with `--`. The harness does not start a shell.
 
 ```sh
 bench/harness --warmup 50 --runs 200 -- \
-    ./target/x86_64-unknown-linux-musl/release/omnifetch --logo none
+    ./target/x86_64-unknown-linux-musl/release/omni-fetch --logo none
 ```
 
 Several commands in one invocation:
 
 ```sh
 bench/harness --warmup 50 --runs 200 -- \
-    ./target/x86_64-unknown-linux-musl/release/omnifetch --logo none -- \
-    ./target/x86_64-unknown-linux-musl/release/omnifetch --logo none --no-cache
+    ./target/x86_64-unknown-linux-musl/release/omni-fetch --logo none -- \
+    ./target/x86_64-unknown-linux-musl/release/omni-fetch --logo none --no-cache
 ```
 
 Defaults are `--warmup 40`, `--runs 150`, and `--cpu 0`. `--cpu N` pins the harness to that CPU on Linux. Pass `--cpu -1` to leave affinity alone. Darwin and Windows have no `sched_setaffinity` in this harness, so the flag is ignored there. The harness itself is POSIX; time a Windows build with `--timing` or another stopwatch.
@@ -49,7 +49,7 @@ stdout and stderr of the measured binary go to `/dev/null`, so a terminal does n
 
 ## What the numbers include
 
-Wall time covers process creation, the dynamic loader when the binary needs one, the collector work, and exit. A static musl `omnifetch` and a 16 KiB static fetcher therefore sit closer to a statically linked empty program than to `/bin/true`, which is a dynamically linked glibc binary.
+Wall time covers process creation, the dynamic loader when the binary needs one, the collector work, and exit. A static musl `omni-fetch` and a 16 KiB static fetcher therefore sit closer to a statically linked empty program than to `/bin/true`, which is a dynamically linked glibc binary.
 
 `--timing` is still useful when you want the expensive module inside one process. It is the wrong tool for comparing two full binaries.
 
@@ -58,7 +58,7 @@ Times move with the CPU, the disk, the loaded modules, and cache state. A local 
 ## `--timing`
 
 ```sh
-./target/release/omnifetch --timing --logo none
+./target/release/omni-fetch --timing --logo none
 ```
 
 Per-module and stage times go to stderr after the table. Find a slow collector that way, then confirm the full process change with the harness.

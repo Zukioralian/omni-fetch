@@ -701,7 +701,7 @@ mod tests {
 
     #[test]
     fn flatpak_and_count_dirs_preserve_counting_semantics() {
-        let base = std::env::temp_dir().join(format!("omnifetch-pkg-test-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("omni-fetch-pkg-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let mk = |rel: &str| {
             let dir = base.join(rel);

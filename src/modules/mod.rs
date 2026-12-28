@@ -1,4 +1,4 @@
-//! Core registry for all 86 omnifetch modules.
+//! Core registry for all 86 omni-fetch modules.
 
 pub mod collectors;
 pub mod content;
@@ -99,7 +99,7 @@ pub const ALL_MODULES: &[ModuleInfo] = &[
         name: "Boot Manager",
         nerd_icon: "",
         category: ModuleCategory::System,
-        description: "Active bootloader / UEFI boot manager (OMNIFETCH_EFIVARS=1 for entry name)",
+        description: "Active bootloader / UEFI boot manager (OMNI_FETCH_EFIVARS=1 for entry name)",
         is_network: false,
         is_layout: false,
         default_key: "Boot Manager",
@@ -246,13 +246,13 @@ pub const ALL_MODULES: &[ModuleInfo] = &[
     },
     ModuleInfo {
         id: "version",
-        name: "Omnifetch Version",
+        name: "omni-fetch Version",
         nerd_icon: "󰋜",
         category: ModuleCategory::System,
-        description: "Version of omnifetch itself",
+        description: "Version of omni-fetch itself",
         is_network: false,
         is_layout: false,
-        default_key: "Omnifetch",
+        default_key: "omni-fetch",
     },
     // Visual / Shell (14)
     ModuleInfo {

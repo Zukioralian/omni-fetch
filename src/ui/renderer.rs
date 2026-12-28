@@ -705,7 +705,7 @@ impl<'a> Renderer<'a> {
             "\x1b[38;2;147;153;178m"
         };
 
-        let title_text = " omnifetch ";
+        let title_text = " omni-fetch ";
         let pad_total = max_width.saturating_sub(title_text.len());
         let (left_pad, right_pad) = match self.border_title_align {
             "center" => (pad_total / 2, pad_total - pad_total / 2),
