@@ -25,15 +25,42 @@ Modules read local kernel interfaces and system files. Only `publicip` and `weat
 
 ## Install
 
-Unpack a release archive and put `omni-fetch` (or `omni-fetch.exe`) on `PATH`:
+With Cargo:
 
-| Archive | Runs on |
-| --- | --- |
-| `omni-fetch-linux-x86_64-musl-stable.tar.gz` | Linux x86-64, static musl |
-| `omni-fetch-macos-aarch64.tar.gz` | macOS arm64 |
-| `omni-fetch-windows-x86_64-msvc.zip` | Windows x86-64 |
+```sh
+cargo install omni-fetch-rs
+```
 
-GNU and musl Linux builds, plus checksums, sit on the [releases](https://github.com/Zukioralian/omni-fetch/releases) page.
+The crate is called `omni-fetch-rs`, the binary it installs is `omni-fetch`.
+
+Homebrew:
+
+```sh
+brew install Zukioralian/tap/omni-fetch
+```
+
+mise:
+
+```sh
+mise use -g github:Zukioralian/omni-fetch
+```
+
+Scoop on Windows:
+
+```powershell
+scoop bucket add omni https://github.com/Zukioralian/scoop-bucket
+scoop install omni/omni-fetch
+```
+
+Ready-made archives are on the [releases page](https://github.com/Zukioralian/omni-fetch/releases).
+
+From source:
+
+```sh
+git clone https://github.com/Zukioralian/omni-fetch
+cd omni-fetch
+cargo build --release
+```
 
 ## Build and run
 
