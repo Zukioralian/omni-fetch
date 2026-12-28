@@ -25,15 +25,42 @@
 
 ## Установка
 
-Распакуй архив с релиза и положи `omni-fetch` (или `omni-fetch.exe`) в `PATH`:
+Через Cargo:
 
-| Архив | Где бежит |
-| --- | --- |
-| `omni-fetch-linux-x86_64-musl-stable.tar.gz` | Linux x86-64, статическая musl |
-| `omni-fetch-macos-aarch64.tar.gz` | macOS arm64 |
-| `omni-fetch-windows-x86_64-msvc.zip` | Windows x86-64 |
+```sh
+cargo install omni-fetch-rs
+```
 
-GNU- и musl-сборки Linux и суммы лежат на [странице релизов](https://github.com/Zukioralian/omni-fetch/releases).
+Крейт называется `omni-fetch-rs`, а ставится бинарник `omni-fetch`.
+
+Homebrew:
+
+```sh
+brew install Zukioralian/tap/omni-fetch
+```
+
+mise:
+
+```sh
+mise use -g github:Zukioralian/omni-fetch
+```
+
+Scoop на Windows:
+
+```powershell
+scoop bucket add omni https://github.com/Zukioralian/scoop-bucket
+scoop install omni/omni-fetch
+```
+
+Готовые архивы лежат на [странице релизов](https://github.com/Zukioralian/omni-fetch/releases).
+
+Из исходников:
+
+```sh
+git clone https://github.com/Zukioralian/omni-fetch
+cd omni-fetch
+cargo build --release
+```
 
 ## Сборка и запуск
 
