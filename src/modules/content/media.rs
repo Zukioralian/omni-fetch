@@ -20,7 +20,7 @@
 //! On non-Linux both collectors return `None`.
 
 use crate::utils::FastMap;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 use crate::utils::FastMapExt as _;
 
 /// Collect the current track.
