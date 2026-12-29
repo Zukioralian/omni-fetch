@@ -274,6 +274,9 @@ mod tests {
             }
             let _ = super::collect(module.id, &ctx);
         }
+        if let Some(netio) = super::collect("netio", &ctx) {
+            assert!(netio.0.starts_with("RX: "), "netio display was {}", netio.0);
+        }
     }
 
     #[test]

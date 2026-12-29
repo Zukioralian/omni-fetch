@@ -7,7 +7,7 @@ use super::ffi::*;
 use crate::utils;
 use crate::utils::{FastMap, FastMapExt as _};
 use std::ffi::c_void;
-use std::mem::MaybeUninit;
+use std::mem::{MaybeUninit, size_of};
 use std::ptr;
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -182,36 +182,58 @@ pub(super) fn wifi() -> Collected {
     })
 }
 
+/// `MIB_IF_ROW2` from netioapi.h. x64 size is 1352; GUID is 4-aligned,
+/// so `InterfaceGuid` sits at offset 12, not 16. A short buffer makes
+/// `GetIfEntry2` write past the stack frame.
+#[repr(C)]
+struct MibIfRow2 {
+    luid: u64,
+    index: u32,
+    guid: [u8; 16],
+    alias: [u16; 257],
+    description: [u16; 257],
+    phys_len: u32,
+    phys: [u8; 32],
+    perm_phys: [u8; 32],
+    mtu: u32,
+    if_type: u32,
+    tunnel_type: u32,
+    media_type: u32,
+    physical_medium: u32,
+    access_type: u32,
+    direction_type: u32,
+    flags: u8,
+    oper_status: u32,
+    admin_status: u32,
+    media_connect: u32,
+    network_guid: [u8; 16],
+    connection_type: u32,
+    transmit_link_speed: u64,
+    receive_link_speed: u64,
+    in_octets: u64,
+    in_ucast_pkts: u64,
+    in_nucast_pkts: u64,
+    in_discards: u64,
+    in_errors: u64,
+    in_unknown_protos: u64,
+    in_ucast_octets: u64,
+    in_multicast_octets: u64,
+    in_broadcast_octets: u64,
+    out_octets: u64,
+    out_ucast_pkts: u64,
+    out_nucast_pkts: u64,
+    out_discards: u64,
+    out_errors: u64,
+    out_ucast_octets: u64,
+    out_multicast_octets: u64,
+    out_broadcast_octets: u64,
+    out_qlen: u64,
+}
+
 pub(super) fn netio() -> Collected {
     let mut rx = 0u64;
     let mut tx = 0u64;
-    foreach_adapter(|a| {
-        if a.if_type == IF_TYPE_SOFTWARE_LOOPBACK {
-            return;
-        }
-        // GetAdaptersAddresses does not include counters; skip zeros.
-        let _ = a.receive_link_speed;
-        let _ = a.transmit_link_speed;
-    });
-    // Best-effort via GetIfEntry2 (lazy).
     type GetIf = unsafe extern "system" fn(*mut MibIfRow2) -> u32;
-    #[repr(C)]
-    struct MibIfRow2 {
-        luid: u64,
-        index: u32,
-        _pad: [u8; 4 + 16 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 4 + 257 * 2 + 257 * 2 + 4 + 4 + 4],
-        in_octets: u64,
-        in_ucast: u64,
-        in_nucast: u64,
-        in_discards: u64,
-        in_errors: u64,
-        in_unknown: u64,
-        in_ucast_pkts: u64,
-        in_mcast: u64,
-        in_bcast: u64,
-        out_octets: u64,
-        _rest: [u8; 64],
-    }
     static API: OnceLock<Option<GetIf>> = OnceLock::new();
     let get = API.get_or_init(|| {
         let h = load_lib("iphlpapi.dll")?;
@@ -436,5 +458,37 @@ pub(crate) fn weather(
         None
     } else {
         display_only(line)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::ffi::IpAdapterAddresses;
+    use std::mem::{offset_of, size_of};
+
+    #[test]
+    fn ip_adapter_addresses_matches_sdk_layout() {
+        assert_eq!(size_of::<IpAdapterAddresses>(), 448);
+        assert_eq!(offset_of!(IpAdapterAddresses, if_index), 4);
+        assert_eq!(offset_of!(IpAdapterAddresses, first_unicast), 24);
+        assert_eq!(offset_of!(IpAdapterAddresses, first_dns), 48);
+        assert_eq!(offset_of!(IpAdapterAddresses, friendly_name), 72);
+        assert_eq!(offset_of!(IpAdapterAddresses, if_type), 100);
+        assert_eq!(offset_of!(IpAdapterAddresses, oper_status), 104);
+        assert_eq!(offset_of!(IpAdapterAddresses, transmit_link_speed), 184);
+        assert_eq!(offset_of!(IpAdapterAddresses, receive_link_speed), 192);
+        assert_eq!(offset_of!(IpAdapterAddresses, luid), 224);
+        assert_eq!(offset_of!(IpAdapterAddresses, dhcpv6_server), 280);
+        assert_eq!(offset_of!(IpAdapterAddresses, first_dns_suffix), 440);
+    }
+
+    #[test]
+    fn mib_if_row2_matches_sdk_layout() {
+        assert_eq!(size_of::<super::MibIfRow2>(), 1352);
+        assert_eq!(offset_of!(super::MibIfRow2, guid), 12);
+        assert_eq!(offset_of!(super::MibIfRow2, alias), 28);
+        assert_eq!(offset_of!(super::MibIfRow2, in_octets), 1208);
+        assert_eq!(offset_of!(super::MibIfRow2, out_octets), 1280);
+        assert_eq!(offset_of!(super::MibIfRow2, out_qlen), 1344);
     }
 }

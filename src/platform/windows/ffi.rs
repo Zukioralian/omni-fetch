@@ -250,6 +250,13 @@ pub(super) struct Sockaddr {
     pub data: [u8; 14],
 }
 
+/// Win32 `SOCKET_ADDRESS`: pointer plus length, 8-aligned on x64.
+#[repr(C)]
+pub(super) struct SocketAddress {
+    pub addr: *mut Sockaddr,
+    pub length: i32,
+}
+
 #[repr(C)]
 pub(super) struct IpAdapterUnicast {
     pub length: u32,
@@ -302,12 +309,12 @@ pub(super) struct IpAdapterAddresses {
     pub ipv4_metric: u32,
     pub ipv6_metric: u32,
     pub luid: u64,
-    pub dhcpv4: [u8; size_of::<Sockaddr>()],
+    pub dhcpv4: SocketAddress,
     pub compartment_id: u32,
     pub network_guid: [u8; 16],
     pub connection_type: i32,
     pub tunnel_type: i32,
-    pub dhcpv6_server: [u8; size_of::<Sockaddr>()],
+    pub dhcpv6_server: SocketAddress,
     pub dhcpv6_client_duid: [u8; 130],
     pub dhcpv6_client_duid_length: u32,
     pub dhcpv6_iaid: u32,
