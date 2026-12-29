@@ -101,9 +101,9 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
 
         "keyboard" => hid::hid_class("{4d36e96b-e325-11ce-bfc1-08002be10318}"),
         "mouse" => hid::hid_class("{4d36e96f-e325-11ce-bfc1-08002be10318}"),
-        "touchpad" => hid::hid_class("{745a17a0-74d3-11d0-b6fe-00a0c90f57da}"),
+        "touchpad" => hid::touchpad(),
         "camera" => hid::hid_class("{ca3e7ab9-b4c3-4ae6-8251-579ef933890f}"),
-        "gamepad" => hid::hid_class("{745a17a0-74d3-11d0-b6fe-00a0c90f57da}"),
+        "gamepad" => hid::gamepad(),
         "bluetooth" => hid::bluetooth(),
         "bluetoothradio" => hid::bluetoothradio(),
         "monitor" => display::monitor(),
