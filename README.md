@@ -25,7 +25,46 @@ Modules read local kernel interfaces and system files. Only `publicip` and `weat
 
 ## Install
 
-Unpack a release archive and put `omni-fetch` (or `omni-fetch.exe`) on `PATH`:
+The install script asks how to install it, where to put it, and whether to add the `fetch` alias:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Zukioralian/omni-fetch/main/install.sh | sh
+```
+
+On Windows:
+
+```powershell
+irm https://raw.githubusercontent.com/Zukioralian/omni-fetch/main/install.ps1 | iex
+```
+
+With Cargo:
+
+```sh
+cargo install omni-fetch-rs
+```
+
+The crate is called `omni-fetch-rs`, the binary it installs is `omni-fetch`.
+
+Homebrew:
+
+```sh
+brew install Zukioralian/tap/omni-fetch
+```
+
+mise:
+
+```sh
+mise use -g github:Zukioralian/omni-fetch
+```
+
+Scoop on Windows:
+
+```powershell
+scoop bucket add omni https://github.com/Zukioralian/scoop-bucket
+scoop install omni/omni-fetch
+```
+
+Ready-made archives are on the [releases page](https://github.com/Zukioralian/omni-fetch/releases). Unpack one and put `omni-fetch` (or `omni-fetch.exe`) on `PATH`:
 
 | Archive | Runs on |
 | --- | --- |
@@ -35,7 +74,15 @@ Unpack a release archive and put `omni-fetch` (or `omni-fetch.exe`) on `PATH`:
 | `omni-fetch-macos-x86_64.tar.gz` | macOS x86-64 (Intel) |
 | `omni-fetch-windows-x86_64-msvc.zip` | Windows x86-64 |
 
-GNU and musl Linux builds, plus checksums, sit on the [releases](https://github.com/Zukioralian/omni-fetch/releases) page.
+GNU and musl Linux builds, plus checksums, sit on the same page.
+
+From source:
+
+```sh
+git clone https://github.com/Zukioralian/omni-fetch
+cd omni-fetch
+cargo build --release
+```
 
 ## Build and run
 
