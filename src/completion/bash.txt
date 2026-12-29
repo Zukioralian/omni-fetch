@@ -1,0 +1,57 @@
+_omni_fetch_completions() {
+    local cur prev opts
+    COMPREPLY=()
+    cur="${COMP_WORDS[COMP_CWORD]}"
+    prev="${COMP_WORDS[COMP_CWORD-1]}"
+
+    opts="-h --help -V --version -l --logo --logo-mini --logo-top --logo-file --border --border-title --nerd --nerd-only -j --json --export --no-color --privacy --no-privacy -T --timing --no-cache -t --theme --list-themes --gradient --completion -f --fast -a --all -p --preset --list-presets -m --modules --exclude --list-modules --list-logos --network --media --git --quotes-file -i --image --image-cols --image-rows --image-protocol -c --config --check-config --print-config-schema --gen-config --gen-config-force --show-errors --key-language"
+
+    case "$prev" in
+        -t|--theme)
+            COMPREPLY=( $(compgen -W "catppuccin tokyo-night nord gruvbox dracula rose-pine" -- "$cur") )
+            return 0
+            ;;
+        --gradient)
+            COMPREPLY=( $(compgen -W "rainbow sunset cyberpunk synthwave fire ice matrix dracula" -- "$cur") )
+            return 0
+            ;;
+        -p|--preset)
+            COMPREPLY=( $(compgen -W "minimal pfetch nitch paleofetch compact hardware catnap macchina sysprint neofetch modern fastfetch detailed all" -- "$cur") )
+            return 0
+            ;;
+        --completion)
+            COMPREPLY=( $(compgen -W "bash zsh fish powershell" -- "$cur") )
+            return 0
+            ;;
+        --border-title)
+            COMPREPLY=( $(compgen -W "left center right" -- "$cur") )
+            return 0
+            ;;
+        --export)
+            COMPREPLY=( $(compgen -W "svg html png jpg gif bmp ppm txt" -- "$cur") )
+            return 0
+            ;;
+        --logo-file)
+            COMPREPLY=( $(compgen -f -- "$cur") )
+            return 0
+            ;;
+        -i|--image)
+            COMPREPLY=( $(compgen -f -- "$cur") )
+            return 0
+            ;;
+        --image-protocol)
+            COMPREPLY=( $(compgen -W "auto kitty iterm2 sixel chafa none" -- "$cur") )
+            return 0
+            ;;
+        --key-language)
+            COMPREPLY=( $(compgen -W "en ru auto" -- "$cur") )
+            return 0
+            ;;
+    esac
+
+    if [[ "$cur" == -* ]]; then
+        COMPREPLY=( $(compgen -W "$opts" -- "$cur") )
+        return 0
+    fi
+}
+complete -F _omni_fetch_completions omni-fetch

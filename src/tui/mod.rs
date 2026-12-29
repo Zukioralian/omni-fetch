@@ -29,62 +29,20 @@ use crate::ui::renderer::{Renderer, string_cell_width};
 use crate::ui::themes::THEMES;
 
 /// The historical example config, printed/written in non-interactive
-/// mode. Kept verbatim: scripts may diff against it.
-const SAMPLE_CONFIG: &str = r##"#:schema https://raw.githubusercontent.com/Zukioralian/omni-fetch/main/omni-fetch.schema.json
-# omni-fetch example config (see docs/en/configuration.md)
-logo = "auto"
-# image = "~/logo.png"  # image logo: kitty/iTerm2/sixel graphics, chafa text elsewhere
-# image_cols = 32
-# image_rows = 16
-# image_protocol = "auto"  # auto, kitty, iterm2, sixel, chafa, none
-# logo_file = "~/art.txt"  # custom ASCII logo ($1..$7 colours)
-fast = false
-cache = true
-color = true
-
-modules = [
-    "title", "separator", "os", "host", "kernel", "uptime",
-    "packages", "shell", "terminal", "cpu", "gpu", "memory", "disk", "colors"
-]
-
-[bar]
-width = 16
-fill = "█"
-empty = "░"
-
-[keys]
-memory = "RAM"
-disk = "Storage"
-
-[style]
-theme = "dracula"
-key_color = "#89b4fa"
-title_color = "#cba6f7"
-bold_key = true
-
-[format]
-memory = "{used} / {total} {bar} {pct}%"
-disk = "{mount} {used} / {total} ({pct}%)"
-"##;
+/// mode. Kept verbatim in `src/sample_config.toml` (deflated with
+/// the help/completion blob): scripts may diff against it.
+fn sample_config() -> String {
+    crate::embedded_text::text(crate::embedded_text::SAMPLE_CONFIG)
+}
 
 /// Built-in module list used when no preset/modules are configured
 /// (mirrors `Config::default`).
-const DEFAULT_MODULES: &[&str] = &[
-    "title",
-    "separator",
-    "os",
-    "host",
-    "kernel",
-    "uptime",
-    "packages",
-    "shell",
-    "terminal",
-    "cpu",
-    "gpu",
-    "memory",
-    "disk",
-    "colors",
-];
+const DEFAULT_MODULES: &str =
+    "title,separator,os,host,kernel,uptime,packages,shell,terminal,cpu,gpu,memory,disk,colors";
+
+fn default_modules() -> Vec<&'static str> {
+    DEFAULT_MODULES.split(',').collect()
+}
 
 const LOGO_OPTIONS: &[(&str, &str)] = &[
     ("auto", "built-in ASCII logo for your distro"),
@@ -138,7 +96,7 @@ impl Default for Choices {
     fn default() -> Self {
         Self {
             preset: None,
-            modules: DEFAULT_MODULES.to_vec(),
+            modules: default_modules(),
             theme: None,
             no_color: false,
             bold_key: true,
@@ -153,12 +111,12 @@ impl Choices {
     fn apply_preset(&mut self, index: usize) {
         if index == 0 {
             self.preset = None;
-            self.modules = DEFAULT_MODULES.to_vec();
+            self.modules = default_modules();
         } else if let Some(preset) = PRESETS.get(index - 1) {
             self.preset = Some(preset.name);
             self.modules.clear();
-            for id in preset.modules {
-                if !self.modules.contains(id) {
+            for id in preset.module_ids() {
+                if !self.modules.contains(&id) {
                     self.modules.push(id);
                 }
             }
@@ -185,8 +143,8 @@ impl Choices {
             return false;
         };
         let mut deduped: Vec<&str> = Vec::new();
-        for id in preset.modules {
-            if !deduped.contains(id) {
+        for id in preset.module_ids() {
+            if !deduped.contains(&id) {
                 deduped.push(id);
             }
         }
@@ -606,7 +564,7 @@ impl Wizard {
                 let mut lines = vec![format!(
                     "{}default ({} modules) — built-in list",
                     mark(0),
-                    DEFAULT_MODULES.len()
+                    DEFAULT_MODULES.split(',').count()
                 )];
                 for (i, preset) in PRESETS.iter().enumerate() {
                     lines.push(format!(
@@ -1234,7 +1192,7 @@ fn write_config(path: &Path, content: &str) {
 /// asking (line prompt) only before overwriting without `force`.
 fn run_template(path: Option<&Path>, force: bool) {
     let Some(path) = path else {
-        print!("{SAMPLE_CONFIG}");
+        print!("{}", sample_config());
         return;
     };
     if path.exists() && !force {
@@ -1247,7 +1205,7 @@ fn run_template(path: Option<&Path>, force: bool) {
             return;
         }
     }
-    write_config(path, SAMPLE_CONFIG);
+    write_config(path, &sample_config());
 }
 
 fn interactive_possible() -> bool {
@@ -1322,7 +1280,7 @@ mod tests {
         let cfg = Config::parse(&text);
         assert!(cfg.diagnostics.is_empty(), "{text}\n{:?}", cfg.diagnostics);
         assert_eq!(cfg.logo, "auto");
-        assert_eq!(cfg.modules, DEFAULT_MODULES);
+        assert_eq!(cfg.modules, default_modules());
         assert!(cfg.theme.is_none() && cfg.color && !cfg.border);
     }
 
@@ -1529,9 +1487,9 @@ mod tests {
 
     #[test]
     fn sample_template_unchanged() {
-        assert!(SAMPLE_CONFIG.contains("theme = \"dracula\""));
-        assert!(SAMPLE_CONFIG.contains("[format]"));
-        let cfg = Config::parse(SAMPLE_CONFIG);
+        assert!(sample_config().contains("theme = \"dracula\""));
+        assert!(sample_config().contains("[format]"));
+        let cfg = Config::parse(&sample_config());
         assert!(cfg.diagnostics.is_empty(), "{:?}", cfg.diagnostics);
     }
 }

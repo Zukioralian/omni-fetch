@@ -166,137 +166,36 @@ pub fn valid_color_spec(spec: &str) -> bool {
     parse_color_spec(spec).is_some()
 }
 
-pub struct DistroLogo {
-    pub id: &'static str,
-    pub full: &'static [&'static str],
-    pub mini: &'static [&'static str],
-    pub default_color: &'static str,
-}
+/// Fallback art for an id the embedded table does not know: the
+/// generic Linux logo. The per-distro mini/full tables that used to
+/// live here were unreachable for known distros (the embedded
+/// 596-logo table wins first) and cost ~2 KiB of line pointers,
+/// relocations and duplicated art; only the default colour per
+/// distro is still consulted, for embedded logos too.
+pub const FALLBACK_LOGO_FULL: &str = "    .--.    \n   |o_o |   \n   |:_/ |   \n  //   \\ \\  \n (|     | ) \n/'\\_   _/`\\ \n\\___)=(___/ ";
+pub const FALLBACK_LOGO_MINI: &str = " .--. \n|o_o |\n|:_/ |";
 
-pub const LOGOS: &[DistroLogo] = &[
-    DistroLogo {
-        id: "void",
-        full: &[
-            "       _______      ",
-            "      /     _ \\     ",
-            "     /    /   \\\\    ",
-            "    /    /  |  \\\\   ",
-            "   /    /  /    \\\\  ",
-            "  /    /__/      \\\\ ",
-            " /_________________\\",
-        ],
-        mini: &[" __ ", "(_/\\", "    "],
-        default_color: "\x1b[32m",
-    },
-    DistroLogo {
-        id: "arch",
-        full: &[
-            "      /\\      ",
-            "     /  \\     ",
-            "    /\\   \\    ",
-            "   /      \\   ",
-            "  /   ,,   \\  ",
-            " /   |  |  -\\ ",
-            "/_-''    ''-_\\",
-        ],
-        mini: &["  /\\  ", " /  \\ ", "/_''\\"],
-        default_color: "\x1b[36m",
-    },
-    DistroLogo {
-        id: "ubuntu",
-        full: &[
-            "         _      ",
-            "     ---(_)     ",
-            " _/  ---  \\     ",
-            "(_) |   |       ",
-            "  \\  --- _/     ",
-            "     ---(_)     ",
-        ],
-        mini: &[" _ ", "(_)", "   "],
-        default_color: "\x1b[38;2;233;84;32m",
-    },
-    DistroLogo {
-        id: "debian",
-        full: &[
-            "  _____  ",
-            " / ____| ",
-            "| |  __  ",
-            "| | |_ | ",
-            "| |__| | ",
-            " \\_____| ",
-        ],
-        mini: &[" ___ ", "| . \\", "|___/"],
-        default_color: "\x1b[31m",
-    },
-    DistroLogo {
-        id: "fedora",
-        full: &[
-            "      _____   ",
-            "     /   __)\\ ",
-            "     |  /  \\ \\",
-            "  ___|  |__/ /",
-            " / (_|  ____/ ",
-            "| /  | |      ",
-            "\\ \\__/ |      ",
-            " \\____/       ",
-        ],
-        mini: &[" ___ ", "/ __)", "\\__/"],
-        default_color: "\x1b[34m",
-    },
-    DistroLogo {
-        id: "nixos",
-        full: &[
-            "  \\\\  \\\\ //  ",
-            " ==\\\\__\\\\/   ",
-            "   //   \\\\== ",
-            "  // //  \\\\  ",
-        ],
-        mini: &["\\\\ //", " //\\\\"],
-        default_color: "\x1b[34m",
-    },
-    DistroLogo {
-        id: "gentoo",
-        full: &[
-            " _-----_  ",
-            "(       \\ ",
-            "\\    0   \\",
-            " \\        )",
-            " /      _/ ",
-            "(     _-   ",
-            " ====      ",
-        ],
-        mini: &[" _- ", "(_  ", " =  "],
-        default_color: "\x1b[35m",
-    },
-    DistroLogo {
-        id: "linux",
-        full: &[
-            "    .--.    ",
-            "   |o_o |   ",
-            "   |:_/ |   ",
-            "  //   \\ \\  ",
-            " (|     | ) ",
-            "/'\\_   _/`\\ ",
-            "\\___)=(___/ ",
-        ],
-        mini: &[" .--. ", "|o_o |", "|:_/ |"],
-        default_color: "\x1b[33m",
-    },
-];
-
-pub fn get_logo(id: &str) -> &'static DistroLogo {
-    // ASCII case-insensitive substring search, no lowercased copy of `id`.
+/// Default logo colour for a distro id (substring match, as before).
+pub fn default_logo_color(id: &str) -> &'static str {
+    // ASCII case-insensitive substring search, no lowercased copy.
     let haystack = id.as_bytes();
-    for logo in LOGOS {
-        let needle = logo.id.as_bytes();
+    for (needle, color) in [
+        ("void", "\x1b[32m"),
+        ("arch", "\x1b[36m"),
+        ("ubuntu", "\x1b[38;2;233;84;32m"),
+        ("debian", "\x1b[31m"),
+        ("fedora", "\x1b[34m"),
+        ("nixos", "\x1b[34m"),
+        ("gentoo", "\x1b[35m"),
+    ] {
+        let needle = needle.as_bytes();
         if haystack.len() >= needle.len()
             && haystack
                 .windows(needle.len())
                 .any(|w| w.eq_ignore_ascii_case(needle))
         {
-            return logo;
+            return color;
         }
     }
-    // Default fallback to linux
-    &LOGOS[LOGOS.len() - 1]
+    "\x1b[33m"
 }

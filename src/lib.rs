@@ -1,6 +1,7 @@
 pub mod cache;
 pub mod completion;
 pub mod config;
+pub mod embedded_text;
 pub mod export;
 pub mod inflate;
 pub mod modules;

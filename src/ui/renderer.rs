@@ -10,7 +10,10 @@ use std::borrow::Cow;
 use crate::config::Config;
 use crate::modules::ModuleOutput;
 use crate::ui::logos::{self, Logo};
-use crate::ui::themes::{Gradient, Theme, find_gradient, find_theme, get_logo, parse_color_spec};
+use crate::ui::themes::{
+    FALLBACK_LOGO_FULL, FALLBACK_LOGO_MINI, Gradient, Theme, default_logo_color, find_gradient,
+    find_theme, parse_color_spec,
+};
 
 pub struct Renderer<'a> {
     pub border: bool,
@@ -642,13 +645,17 @@ impl<'a> Renderer<'a> {
 
     fn load_logo_variant(&self, distro_id: &str, mini: bool) -> (Logo, &'static str) {
         let id_for_logo = self.id_for_logo(distro_id);
-        let fallback = get_logo(id_for_logo);
         let logo = logos::load_logo(id_for_logo, mini).unwrap_or_else(|| {
-            Logo::from_static_lines(if mini { fallback.mini } else { fallback.full })
+            Logo::from_static_text(if mini {
+                FALLBACK_LOGO_MINI
+            } else {
+                FALLBACK_LOGO_FULL
+            })
         });
-        let color = self
-            .theme
-            .map_or(fallback.default_color, |theme| theme.accent_color);
+        let color = self.theme.map_or_else(
+            || default_logo_color(id_for_logo),
+            |theme| theme.accent_color,
+        );
         (logo, color)
     }
 

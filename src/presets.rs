@@ -4,14 +4,23 @@
 pub struct Preset {
     pub name: &'static str,
     pub description: &'static str,
-    pub modules: &'static [&'static str],
+    /// Comma-separated module IDs. One string per preset instead of a
+    /// slice of `&str`: 316 slice entries cost a pointer+length pair
+    /// plus a dynamic relocation each (~12 KiB), the joined strings
+    /// cost ~2 KiB of `.rodata` and no relocations. Presets are only
+    /// expanded on an explicit `-p`/`--all`/`--fast`/wizard run, so
+    /// the split never touches the default path.
+    pub modules: &'static str,
 }
 
 impl Preset {
+    pub fn module_ids(&self) -> impl Iterator<Item = &'static str> {
+        self.modules.split(',')
+    }
+
     pub fn module_count(&self) -> usize {
-        self.modules
-            .iter()
-            .filter(|&&id| !matches!(id, "title" | "separator" | "break"))
+        self.module_ids()
+            .filter(|id| !matches!(*id, "title" | "separator" | "break"))
             .count()
     }
 }
@@ -20,368 +29,72 @@ pub const PRESETS: &[Preset] = &[
     Preset {
         name: "minimal",
         description: "Just OS, kernel, uptime, memory",
-        modules: &["title", "separator", "os", "kernel", "uptime", "memory"],
+        modules: "title,separator,os,kernel,uptime,memory",
     },
     Preset {
         name: "pfetch",
         description: "Same as pfetch",
-        modules: &[
-            "title", "os", "host", "kernel", "uptime", "packages", "memory",
-        ],
+        modules: "title,os,host,kernel,uptime,packages,memory",
     },
     Preset {
         name: "nitch",
         description: "Same as nitch",
-        modules: &[
-            "title", "os", "host", "kernel", "uptime", "packages", "shell", "memory",
-        ],
+        modules: "title,os,host,kernel,uptime,packages,shell,memory",
     },
     Preset {
         name: "paleofetch",
         description: "Same as paleofetch",
-        modules: &[
-            "title",
-            "separator",
-            "os",
-            "host",
-            "kernel",
-            "uptime",
-            "packages",
-            "shell",
-            "terminal",
-            "cpu",
-            "gpu",
-            "memory",
-        ],
+        modules: "title,separator,os,host,kernel,uptime,packages,shell,terminal,cpu,gpu,memory",
     },
     Preset {
         name: "compact",
         description: "Dense, no blank lines",
-        modules: &[
-            "title",
-            "separator",
-            "os",
-            "host",
-            "kernel",
-            "uptime",
-            "packages",
-            "shell",
-            "wm",
-            "terminal",
-            "cpu",
-            "gpu",
-            "memory",
-            "disk",
-            "colors",
-        ],
+        modules: "title,separator,os,host,kernel,uptime,packages,shell,wm,terminal,cpu,gpu,memory,disk,colors",
     },
     Preset {
         name: "hardware",
         description: "Hardware audit",
-        modules: &[
-            "host",
-            "board",
-            "bios",
-            "chassis",
-            "cpu",
-            "cpucache",
-            "cputemp",
-            "gpu",
-            "memory",
-            "physicalmemory",
-            "swap",
-            "disk",
-            "physicaldisk",
-            "battery",
-            "display",
-        ],
+        modules: "host,board,bios,chassis,cpu,cpucache,cputemp,gpu,memory,physicalmemory,swap,disk,physicaldisk,battery,display",
     },
     Preset {
         name: "catnap",
         description: "Same as catnap",
-        modules: &[
-            "title",
-            "separator",
-            "os",
-            "kernel",
-            "uptime",
-            "packages",
-            "shell",
-            "terminal",
-            "wm",
-            "de",
-            "theme",
-            "icons",
-            "cpu",
-            "gpu",
-            "memory",
-        ],
+        modules: "title,separator,os,kernel,uptime,packages,shell,terminal,wm,de,theme,icons,cpu,gpu,memory",
     },
     Preset {
         name: "macchina",
         description: "Same as macchina",
-        modules: &[
-            "host", "os", "kernel", "uptime", "packages", "shell", "terminal", "wm", "de", "cpu",
-            "cputemp", "gpu", "memory", "swap", "disk", "battery",
-        ],
+        modules: "host,os,kernel,uptime,packages,shell,terminal,wm,de,cpu,cputemp,gpu,memory,swap,disk,battery",
     },
     Preset {
         name: "sysprint",
         description: "Same as sysprint, sectioned",
-        modules: &[
-            "title",
-            "separator",
-            "os",
-            "kernel",
-            "uptime",
-            "initsystem",
-            "break",
-            "wm",
-            "de",
-            "shell",
-            "terminal",
-            "editor",
-            "break",
-            "cpu",
-            "gpu",
-            "memory",
-            "disk",
-            "battery",
-            "colors",
-        ],
+        modules: "title,separator,os,kernel,uptime,initsystem,break,wm,de,shell,terminal,editor,break,cpu,gpu,memory,disk,battery,colors",
     },
     Preset {
         name: "neofetch",
         description: "Same as Neofetch 7.x",
-        modules: &[
-            "title",
-            "separator",
-            "os",
-            "host",
-            "kernel",
-            "uptime",
-            "packages",
-            "shell",
-            "resolution",
-            "de",
-            "wm",
-            "wmtheme",
-            "theme",
-            "icons",
-            "terminal",
-            "cpu",
-            "gpu",
-            "memory",
-            "break",
-            "colors",
-        ],
+        modules: "title,separator,os,host,kernel,uptime,packages,shell,resolution,de,wm,wmtheme,theme,icons,terminal,cpu,gpu,memory,break,colors",
     },
     Preset {
         name: "modern",
         description: "Temperatures, load, network",
-        modules: &[
-            "title",
-            "separator",
-            "os",
-            "host",
-            "kernel",
-            "uptime",
-            "loadavg",
-            "processes",
-            "packages",
-            "shell",
-            "terminal",
-            "wm",
-            "cpu",
-            "cputemp",
-            "cpuusage",
-            "gpu",
-            "memory",
-            "disk",
-            "localip",
-            "battery",
-            "colors",
-        ],
+        modules: "title,separator,os,host,kernel,uptime,loadavg,processes,packages,shell,terminal,wm,cpu,cputemp,cpuusage,gpu,memory,disk,localip,battery,colors",
     },
     Preset {
         name: "fastfetch",
         description: "Same as fastfetch",
-        modules: &[
-            "title",
-            "separator",
-            "os",
-            "host",
-            "kernel",
-            "uptime",
-            "packages",
-            "shell",
-            "display",
-            "de",
-            "wm",
-            "wmtheme",
-            "theme",
-            "icons",
-            "font",
-            "cursor",
-            "terminal",
-            "terminalfont",
-            "cpu",
-            "gpu",
-            "memory",
-            "swap",
-            "disk",
-            "localip",
-            "battery",
-            "poweradapter",
-            "locale",
-            "break",
-            "colors",
-        ],
+        modules: "title,separator,os,host,kernel,uptime,packages,shell,display,de,wm,wmtheme,theme,icons,font,cursor,terminal,terminalfont,cpu,gpu,memory,swap,disk,localip,battery,poweradapter,locale,break,colors",
     },
     Preset {
         name: "detailed",
         description: "Maximum information, no monitoring",
-        modules: &[
-            "title",
-            "separator",
-            "os",
-            "kernel",
-            "bootmgr",
-            "initsystem",
-            "security",
-            "host",
-            "board",
-            "bios",
-            "chassis",
-            "uptime",
-            "processes",
-            "packages",
-            "locale",
-            "break",
-            "shell",
-            "terminal",
-            "terminalfont",
-            "editor",
-            "wm",
-            "de",
-            "theme",
-            "icons",
-            "font",
-            "cursor",
-            "break",
-            "cpu",
-            "cpucache",
-            "gpu",
-            "gpudriver",
-            "memory",
-            "swap",
-            "disk",
-            "physicaldisk",
-            "display",
-            "resolution",
-            "battery",
-            "audioserver",
-            "localip",
-            "dns",
-            "break",
-            "colors",
-        ],
+        modules: "title,separator,os,kernel,bootmgr,initsystem,security,host,board,bios,chassis,uptime,processes,packages,locale,break,shell,terminal,terminalfont,editor,wm,de,theme,icons,font,cursor,break,cpu,cpucache,gpu,gpudriver,memory,swap,disk,physicaldisk,display,resolution,battery,audioserver,localip,dns,break,colors",
     },
     Preset {
         name: "all",
         description: "Every local module (--network adds the two others)",
-        modules: &[
-            "title",
-            "separator",
-            "os",
-            "kernel",
-            "bootmgr",
-            "initsystem",
-            "security",
-            "host",
-            "board",
-            "bios",
-            "tpm",
-            "chassis",
-            "uptime",
-            "loadavg",
-            "processes",
-            "packages",
-            "datetime",
-            "locale",
-            "users",
-            "version",
-            "break",
-            "shell",
-            "terminal",
-            "terminalfont",
-            "terminalsize",
-            "terminaltheme",
-            "editor",
-            "wm",
-            "wmtheme",
-            "de",
-            "theme",
-            "icons",
-            "font",
-            "cursor",
-            "wallpaper",
-            "break",
-            "cpu",
-            "cpucache",
-            "cputemp",
-            "cpuusage",
-            "powerprofile",
-            "poweradapter",
-            "gpu",
-            "gpudriver",
-            "vulkan",
-            "opengl",
-            "opencl",
-            "memory",
-            "swap",
-            "disk",
-            "physicaldisk",
-            "physicalmemory",
-            "diskio",
-            "brightness",
-            "battery",
-            "display",
-            "displayserver",
-            "resolution",
-            "break",
-            "keyboard",
-            "mouse",
-            "touchpad",
-            "camera",
-            "gamepad",
-            "bluetooth",
-            "bluetoothradio",
-            "monitor",
-            "audioserver",
-            "sound",
-            "break",
-            "netadapter",
-            "localip",
-            "dns",
-            "wifi",
-            "netio",
-            "break",
-            "btrfs",
-            "zpool",
-            "codec",
-            "lm",
-            "containers",
-            "top",
-            "break",
-            "quote",
-            "git",
-            "devenv",
-            "custom",
-            "command",
-            "break",
-            "colors",
-        ],
+        modules: "title,separator,os,kernel,bootmgr,initsystem,security,host,board,bios,tpm,chassis,uptime,loadavg,processes,packages,datetime,locale,users,version,break,shell,terminal,terminalfont,terminalsize,terminaltheme,editor,wm,wmtheme,de,theme,icons,font,cursor,wallpaper,break,cpu,cpucache,cputemp,cpuusage,powerprofile,poweradapter,gpu,gpudriver,vulkan,opengl,opencl,memory,swap,disk,physicaldisk,physicalmemory,diskio,brightness,battery,display,displayserver,resolution,break,keyboard,mouse,touchpad,camera,gamepad,bluetooth,bluetoothradio,monitor,audioserver,sound,break,netadapter,localip,dns,wifi,netio,break,btrfs,zpool,codec,lm,containers,top,break,quote,git,devenv,custom,command,break,colors",
     },
 ];
 
@@ -398,8 +111,8 @@ mod tests {
         // fastfetch 2.72.0 --gen-config default structure.
         let preset = find_preset("fastfetch").unwrap();
         assert_eq!(
-            preset.modules,
-            &[
+            preset.module_ids().collect::<Vec<_>>(),
+            vec![
                 "title",
                 "separator",
                 "os",
@@ -661,9 +374,8 @@ fn apply_preset_in(
             modules = Some(
                 find_preset("minimal")
                     .expect("built-in minimal")
-                    .modules
-                    .iter()
-                    .map(|&id| id.to_string())
+                    .module_ids()
+                    .map(str::to_string)
                     .collect(),
             );
         }
@@ -672,7 +384,7 @@ fn apply_preset_in(
     }
     if let Some(preset) = find_preset(stem) {
         return Ok(AppliedPreset {
-            modules: Some(preset.modules.iter().map(|&id| id.to_string()).collect()),
+            modules: Some(preset.module_ids().map(str::to_string).collect()),
             files: Vec::new(),
         });
     }
@@ -847,7 +559,10 @@ mod user_preset_tests {
         let applied = presets.apply(&mut cfg, "modern").ok().unwrap();
         assert_eq!(
             applied.modules.unwrap(),
-            find_preset("modern").unwrap().modules
+            find_preset("modern")
+                .unwrap()
+                .module_ids()
+                .collect::<Vec<_>>()
         );
         assert_eq!(cfg.theme.as_deref(), Some("dracula"));
         assert_eq!(cfg.keys["memory"], "RAM");
@@ -885,7 +600,10 @@ mod user_preset_tests {
         let applied = presets.apply(&mut cfg, "quick").ok().unwrap();
         assert_eq!(
             applied.modules.unwrap(),
-            find_preset("minimal").unwrap().modules
+            find_preset("minimal")
+                .unwrap()
+                .module_ids()
+                .collect::<Vec<_>>()
         );
     }
 

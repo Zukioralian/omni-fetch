@@ -13,57 +13,15 @@ fn sorted_files(dir: &Path) -> Vec<fs::DirEntry> {
     entries
 }
 
-/// Visible width of one logo line: character count with `$<digit>` colour
-/// placeholders removed (they render as ANSI sequences, not glyphs). Must
-/// stay in sync with `visible_width` in `src/ui/logos.rs`.
-fn visible_width(line: &str) -> usize {
-    let bytes = line.as_bytes();
-    let mut width = 0usize;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
-            i += 2;
-            continue;
-        }
-        // Count one character: skip UTF-8 continuation bytes.
-        if bytes[i] & 0xC0 != 0x80 {
-            width += 1;
-        }
-        i += 1;
-    }
-    width
-}
-
-/// `(line_count, max_visible_width, has_dollar)` for the lines that survive
-/// the runtime parse: `str::lines`, `\r` trimmed, trailing blank lines
-/// dropped. Precomputing this lets the renderer lay out a side logo in one
-/// pass without scanning the art first.
-fn logo_meta(content: &str) -> (usize, usize, bool) {
-    let mut line_count = 0usize;
-    let mut max_width = 0usize;
-    let mut has_dollar = false;
-    // Width/dollar state up to the last non-blank line; trailing blank
-    // lines are dropped, so their (space) width must not count.
-    let mut pending_width = 0usize;
-    let mut pending_dollar = false;
-    for (i, raw) in content.lines().enumerate() {
-        let line = raw.trim_end_matches('\r');
-        pending_width = pending_width.max(visible_width(line));
-        pending_dollar |= line.contains('$');
-        if !line.trim().is_empty() {
-            line_count = i + 1;
-            max_width = pending_width;
-            has_dollar = pending_dollar;
-        }
-    }
-    (line_count, max_width, has_dollar)
-}
-
 fn main() {
     println!("cargo:rerun-if-changed=assets");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=omni-fetch.schema.json");
     println!("cargo:rerun-if-changed=src/export/font.bin");
+    println!("cargo:rerun-if-changed=src/help.txt");
+    println!("cargo:rerun-if-changed=src/completion");
+    println!("cargo:rerun-if-changed=src/sample_config.toml");
+    println!("cargo:rerun-if-changed=src/modules/content/quotes.txt");
 
     let out_dir = env::var("OUT_DIR").expect("OUT_DIR not set");
     let mut entries: Vec<(u8, String, String)> = Vec::new();
@@ -98,13 +56,14 @@ fn main() {
     let mut stems = String::new();
     let mut blob: Vec<u8> = Vec::new();
     let mut seen: HashMap<&str, (u32, u16)> = HashMap::new();
-    // Packed index row (12 bytes):
-    // (content_off, content_len, stem_off, stem_len, line_count,
-    //  max_visible_width, flags) with flags bit0 = mini, bit1 = has_dollar.
-    let mut index =
-        String::from("pub static LOGO_INDEX: &[(u32, u16, u16, u8, u8, u8, u8)] = &[\n");
+    // Packed index rows, 7 bytes each: content_off u24 LE,
+    // content_len u16 LE, stem_len u8, flags u8 (bit0 = mini).
+    // Stem offsets are cumulative stem_len sums (the runtime scan
+    // tracks them), and line_count / max_width / has_dollar are
+    // recomputed from the inflated art, so none of those need
+    // storing: 596 rows x 12 B of tuples become 596 x 7 B.
+    let mut index: Vec<u8> = Vec::with_capacity(entries.len() * 7);
     for (kind_id, stem, content) in &entries {
-        let stem_off = u16::try_from(stems.len()).expect("logo stems blob exceeds u16 offsets");
         let stem_len = u8::try_from(stem.len()).expect("logo stem exceeds u8 length");
         stems.push_str(stem);
 
@@ -127,20 +86,16 @@ fn main() {
             }
         };
 
-        let (line_count, max_width, has_dollar) = logo_meta(content);
-        let line_count = u8::try_from(line_count).expect("logo exceeds u8 line count");
-        let max_width = u8::try_from(max_width).expect("logo exceeds u8 visible width");
-        let flags = kind_id | if has_dollar { 2 } else { 0 };
-        writeln!(
-            index,
-            "    ({}, {}, {}, {}, {}, {}, {}),",
-            content_off, content_len, stem_off, stem_len, line_count, max_width, flags
-        )
-        .expect("failed to write logo index");
+        assert!(content_off < 1 << 24, "logo blob exceeds u24 offsets");
+        index.extend_from_slice(&content_off.to_le_bytes()[..3]);
+        index.extend_from_slice(&content_len.to_le_bytes());
+        index.push(stem_len);
+        index.push(*kind_id);
     }
-    index.push_str("];\n");
 
     fs::write(Path::new(&out_dir).join("logos_blob.z"), &blob).expect("failed to write logo blob");
+    fs::write(Path::new(&out_dir).join("logos_index.bin"), &index)
+        .expect("failed to write logo index");
     // Same treatment for the two other big embedded blobs: the config
     // schema (only read for --print-config-schema) and the raster
     // export font (only read for PNG/JPG/GIF/BMP/PPM export). Neither
@@ -153,14 +108,45 @@ fn main() {
         fs::write(Path::new(&out_dir).join(dst), compress_zlib(&data))
             .expect("failed to write compressed asset");
     }
+    // Help text + shell completion scripts as one deflated blob:
+    // ~14.6 KiB of text sharing one vocabulary compress to ~4.6 KiB,
+    // inflated only on --help / --completion. Ranges are in
+    // embedded_text::{HELP,BASH,ZSH,FISH,POWERSHELL} order.
+    {
+        let mut raw: Vec<u8> = Vec::new();
+        let mut ranges = String::from("pub static TEXT_RANGES: &[(u32, u32)] = &[");
+        for src in [
+            "src/help.txt",
+            "src/completion/bash.txt",
+            "src/completion/zsh.txt",
+            "src/completion/fish.txt",
+            "src/completion/powershell.txt",
+            "src/sample_config.toml",
+            "src/modules/content/quotes.txt",
+        ] {
+            let data = fs::read(src).expect("failed to read embedded text");
+            let _ = write!(ranges, "({}, {}),", raw.len(), data.len());
+            raw.extend_from_slice(&data);
+        }
+        ranges.push_str("];\n");
+        fs::write(Path::new(&out_dir).join("texts.z"), compress_zlib(&raw))
+            .expect("failed to write texts blob");
+        let code = format!(
+            "pub static TEXT_BLOB: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/texts.z\"));\n\
+             pub static TEXT_RAW_LEN: usize = {};\n{ranges}",
+            raw.len()
+        );
+        fs::write(Path::new(&out_dir).join("texts_generated.rs"), code)
+            .expect("failed to write generated text table");
+    }
     fs::write(Path::new(&out_dir).join("logos_stems.txt"), &stems)
         .expect("failed to write logo stems");
 
-    let mut code = String::from(
+    let code = String::from(
         "pub static LOGO_BLOB: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/logos_blob.z\"));\n\
-         pub static LOGO_STEMS: &str = include_str!(concat!(env!(\"OUT_DIR\"), \"/logos_stems.txt\"));\n",
+         pub static LOGO_STEMS: &str = include_str!(concat!(env!(\"OUT_DIR\"), \"/logos_stems.txt\"));\n\
+         pub static LOGO_INDEX: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/logos_index.bin\"));\n",
     );
-    code.push_str(&index);
     fs::write(Path::new(&out_dir).join("logos_generated.rs"), code)
         .expect("failed to write generated logo table");
 }

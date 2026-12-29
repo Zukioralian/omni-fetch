@@ -2,6 +2,7 @@ mod allocator;
 mod cache;
 mod completion;
 mod config;
+mod embedded_text;
 mod export;
 mod inflate;
 mod modules;
@@ -833,82 +834,9 @@ fn flush_timing() {
 }
 
 fn print_help() {
-    // One write instead of a locked, line-buffered println! per line.
-    print!(
-        r#"omni-fetch - Fast system information fetcher
-
-USAGE:
-    omni-fetch [OPTIONS]
-
-OPTIONS:
-    -h, --help               Print this help
-    -V, --version            Print version
-    -l, --logo <NAME>        Logo: auto, none, mini, or distro ID
-        --logo-mini          Use the mini ASCII logo
-        --logo-file <PATH>   Custom ASCII logo from a text file
-                             ($1..$7 colour placeholders, $0 reset;
-                             also `logo_file` in the config)
-        --logo-top           Render logo above table
-    -i, --image <PATH>       Image logo (kitty/Ghostty/WezTerm/iTerm2/sixel
-                             terminals, chafa text cells elsewhere; PNG/GIF/APNG,
-                             animated on kitty/iTerm2, first frame on
-                             sixel/chafa; JPEG only on iTerm2; ASCII logo
-                             in pipes and with --no-color/NO_COLOR)
-        --image-cols <N>     Image width in terminal cells (1..=200)
-        --image-rows <N>     Image height in terminal cells (1..=100)
-        --image-protocol <P> Image protocol: auto, kitty, iterm2, sixel, chafa, none
-        --border             Wrap output in unicode border
-        --border-title <AL>  Border title alignment: left, center, right
-        --nerd               Prefix module keys with Nerd Font icons
-        --nerd-only          Show only icons, hide text keys
-        --key-language <L>   Module key label language: en (default), ru,
-                             or auto (Russian on a ru locale); overrides
-                             [style] key_language. JSON is not translated
-    -j, --json               Print raw JSON instead of table
-        --export <PATH>      Export to PATH; format by extension:
-                             svg, html, png, jpg, gif, bmp, ppm, txt
-                             (a bare format name prints to stdout)
-        --no-color           Disable colors
-        --privacy            Mask user/host, IPs, serials and home paths
-                             (for screenshots; also `privacy = true` in config)
-        --no-privacy         Override `privacy = true` from the config
-    -T, --timing             Print module and stage timings to stderr
-        --no-cache           Disable module data caching
-        --show-errors        Explain on stderr why requested modules are
-                             empty or skipped (config: show_errors = true)
-    -t, --theme <NAME>       Apply theme: catppuccin, tokyo-night, nord, etc.
-        --list-themes        List built-in themes and exit
-        --list-logos         List embedded distro logos (mini marked) and exit
-        --completion <SHELL> Print shell completions: bash, zsh, fish,
-                             powershell
-        --gradient <NAME>    Apply gradient to logo
-    -f, --fast               Minimal module set, maximum speed
-    -a, --all                Every module available on this OS
-    -p, --preset <NAME>      Layout preset: built-in, or a user preset file
-                             ~/.config/omni-fetch/presets/<NAME>.toml (user
-                             files shadow built-ins of the same name)
-        --list-presets       List presets with descriptions and sources
-    -m, --modules <LIST>     Comma- or space-separated module IDs
-        --exclude <LIST>     Skip module IDs after selection (repeatable)
-        --list-modules       Print every module ID and exit
-        --network            Enable network modules: publicip, weather (cached values
-                             print instantly and refresh in the background; only
-                             --network --no-cache waits for the network)
-        --media              Enable media/player modules: now playing via MPRIS
-                             (Linux; short timeout, never in the default set)
-        --quotes-file <PATH> Use a custom quotes file (text|author per line)
-        --git                Git statistics for current repository
-    -c, --config <PATH>      Load config file (TOML subset, see CONFIG.md)
-        --check-config       Validate configuration without collecting data
-        --print-config-schema
-                             Print the JSON Schema for the config file
-                             (editor completion/validation, e.g. Taplo)
-        --gen-config [PATH]  Interactive config wizard on a terminal
-                             (example template when piped, with `-`, or
-                             with --gen-config-force)
-        --gen-config-force   Write the example template without asking
-"#
-    );
+    // Deflated with the completion scripts (see embedded_text);
+    // inflated only here, never on the default path.
+    print!("{}", embedded_text::text(embedded_text::HELP));
 }
 
 /// One module's resolved outcome, held until every earlier slot has
@@ -1220,8 +1148,7 @@ fn select_modules(
 /// `--all` / `--fast` aliases, which always mean the built-ins even
 /// when a user file shadows the name).
 fn builtin_preset_modules(name: &str) -> Option<Vec<String>> {
-    presets::find_preset(name)
-        .map(|preset| preset.modules.iter().map(|&id| id.to_string()).collect())
+    presets::find_preset(name).map(|preset| preset.module_ids().map(str::to_string).collect())
 }
 
 fn main() {

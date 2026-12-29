@@ -1,0 +1,52 @@
+#compdef omni-fetch
+
+_omni_fetch() {
+    local -a opts
+    opts=(
+        '(-h --help)'{-h,--help}'[Print help]'
+        '(-V --version)'{-V,--version}'[Print version]'
+        '(-l --logo)'{-l,--logo}'[Logo kind]:logo:(auto none mini)'
+        '--logo-mini[Use mini logo]'
+        '--logo-top[Render logo on top]'
+        '--logo-file[Custom ASCII logo file]:file:_files'
+        '(-i --image)'{-i,--image}'[Image logo]:image file:_files'
+        '--image-cols[Image width in cells]:cols:'
+        '--image-rows[Image height in cells]:rows:'
+        '--image-protocol[Image protocol]:protocol:(auto kitty iterm2 sixel chafa none)'
+        '--border[Unicode box border]'
+        '--border-title[Align border title]:align:(left center right)'
+        '--nerd[Nerd Font icons]'
+        '--nerd-only[Nerd Font icons only]'
+        '--key-language[Key label language]:language:(en ru auto)'
+        '(-j --json)'{-j,--json}'[JSON output]'
+        '--export[Export by extension]:format:(svg html png jpg gif bmp ppm txt)'
+        '--no-color[Disable colors]'
+        '--privacy[Mask user/host, IPs, serials and home paths]'
+        '--no-privacy[Override privacy from config]'
+        '(-T --timing)'{-T,--timing}'[Print timings]'
+        '--no-cache[Bypass /dev/shm cache]'
+        '--show-errors[Explain empty or skipped modules on stderr]'
+        '(-t --theme)'{-t,--theme}'[Theme]:theme:(catppuccin tokyo-night nord gruvbox dracula rose-pine)'
+        '--list-themes[List themes]'
+        '--gradient[Gradient logo]:gradient:(rainbow sunset cyberpunk synthwave fire ice matrix dracula)'
+        '--completion[Generate shell completions]:shell:(bash zsh fish powershell)'
+        '--list-logos[List embedded logos]'
+        '(-f --fast)'{-f,--fast}'[Minimal module set]'
+        '(-a --all)'{-a,--all}'[All modules]'
+        '(-p --preset)'{-p,--preset}'[Preset layout]:preset:(minimal pfetch nitch paleofetch compact hardware catnap macchina sysprint neofetch modern fastfetch detailed all)'
+        '--list-presets[List presets]'
+        '(-m --modules)'{-m,--modules}'[Comma-separated module IDs]'
+        '--exclude[Skip selected modules]:module IDs:'
+        '--list-modules[List all module IDs]'
+        '--network[Enable network modules]'
+        '--media[Enable media/player modules]'
+        '--git[Git status]'
+        '(-c --config)'{-c,--config}'[Config path]:file:_files'
+        '--check-config[Validate configuration without collecting data]'
+        '--print-config-schema[Print config JSON Schema]'
+        '--gen-config[Interactive config wizard]:file:_files'
+    )
+    _arguments -s $opts
+}
+
+_omni_fetch "$@"

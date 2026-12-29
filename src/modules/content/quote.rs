@@ -1,39 +1,13 @@
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const QUOTES: &[(&str, &str)] = &[
-    (
-        "Simplicity is prerequisite for reliability.",
-        "Edsger W. Dijkstra",
-    ),
-    (
-        "Premature optimization is the root of all evil.",
-        "Donald Knuth",
-    ),
-    ("Talk is cheap. Show me the code.", "Linus Torvalds"),
-    ("Make it work, make it right, make it fast.", "Kent Beck"),
-    (
-        "Programs must be written for people to read.",
-        "Harold Abelson",
-    ),
-    (
-        "Simplicity is the ultimate sophistication.",
-        "Leonardo da Vinci",
-    ),
-    (
-        "The best way to predict the future is to invent it.",
-        "Alan Kay",
-    ),
-    (
-        "Any sufficiently advanced technology is indistinguishable from magic.",
-        "Arthur C. Clarke",
-    ),
-    (
-        "First, solve the problem. Then, write the code.",
-        "John Johnson",
-    ),
-    ("Deleted code is debugged code.", "Jeff Sickel"),
-];
+/// Built-in quotes, one `text|author` per line in `quotes.txt`,
+/// deflated with the help/completion blob (see `embedded_text`):
+/// a table of string pairs cost ~800 B of pointers and relocations
+/// for ~400 B of text. Only inflated when the quote module runs.
+fn builtin_quotes() -> String {
+    crate::embedded_text::text(crate::embedded_text::QUOTES)
+}
 
 fn pick_index(len: usize) -> usize {
     let nanos = SystemTime::now()
@@ -44,7 +18,9 @@ fn pick_index(len: usize) -> usize {
 }
 
 pub fn collect() -> Option<(String, HashMap<String, String>)> {
-    let (text, author) = QUOTES[pick_index(QUOTES.len())];
+    let quotes = builtin_quotes();
+    let lines: Vec<&str> = quotes.lines().collect();
+    let (text, author) = lines[pick_index(lines.len())].split_once('|')?;
     Some(build(text, author))
 }
 

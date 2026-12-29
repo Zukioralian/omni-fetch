@@ -1,0 +1,10 @@
+Simplicity is prerequisite for reliability.|Edsger W. Dijkstra
+Premature optimization is the root of all evil.|Donald Knuth
+Talk is cheap. Show me the code.|Linus Torvalds
+Make it work, make it right, make it fast.|Kent Beck
+Programs must be written for people to read.|Harold Abelson
+Simplicity is the ultimate sophistication.|Leonardo da Vinci
+The best way to predict the future is to invent it.|Alan Kay
+Any sufficiently advanced technology is indistinguishable from magic.|Arthur C. Clarke
+First, solve the problem. Then, write the code.|John Johnson
+Deleted code is debugged code.|Jeff Sickel

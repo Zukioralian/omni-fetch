@@ -1,0 +1,35 @@
+#:schema https://raw.githubusercontent.com/Zukioralian/omni-fetch/main/omni-fetch.schema.json
+# omni-fetch example config (see docs/en/configuration.md)
+logo = "auto"
+# image = "~/logo.png"  # image logo: kitty/iTerm2/sixel graphics, chafa text elsewhere
+# image_cols = 32
+# image_rows = 16
+# image_protocol = "auto"  # auto, kitty, iterm2, sixel, chafa, none
+# logo_file = "~/art.txt"  # custom ASCII logo ($1..$7 colours)
+fast = false
+cache = true
+color = true
+
+modules = [
+    "title", "separator", "os", "host", "kernel", "uptime",
+    "packages", "shell", "terminal", "cpu", "gpu", "memory", "disk", "colors"
+]
+
+[bar]
+width = 16
+fill = "█"
+empty = "░"
+
+[keys]
+memory = "RAM"
+disk = "Storage"
+
+[style]
+theme = "dracula"
+key_color = "#89b4fa"
+title_color = "#cba6f7"
+bold_key = true
+
+[format]
+memory = "{used} / {total} {bar} {pct}%"
+disk = "{mount} {used} / {total} ({pct}%)"

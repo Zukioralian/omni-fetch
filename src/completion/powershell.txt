@@ -1,0 +1,34 @@
+Register-ArgumentCompleter -CommandName omni-fetch -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
+    $opts = @(
+        '-h', '--help', '-V', '--version', '-l', '--logo', '--logo-mini',
+        '--logo-top', '--logo-file', '--border', '--border-title', '--nerd', '--nerd-only',
+        '-j', '--json', '--export', '--no-color', '--privacy', '--no-privacy',
+        '-T', '--timing', '--no-cache', '-t', '--theme', '--list-themes',
+        '--list-logos', '--gradient', '--completion', '-f', '--fast', '-a',
+        '--all', '-p', '--preset', '--list-presets', '-m', '--modules',
+        '--exclude', '--list-modules', '--network', '--media', '--git', '--quotes-file',
+        '-i', '--image', '--image-cols', '--image-rows', '--image-protocol',
+        '-c', '--config', '--check-config', '--print-config-schema', '--gen-config',
+        '--gen-config-force', '--show-errors', '--key-language'
+    )
+    $values = @{
+        '--theme' = @('catppuccin', 'tokyo-night', 'nord', 'gruvbox', 'dracula', 'rose-pine')
+        '--gradient' = @('rainbow', 'sunset', 'cyberpunk', 'synthwave', 'fire', 'ice', 'matrix', 'dracula')
+        '--preset' = @('minimal', 'pfetch', 'nitch', 'paleofetch', 'compact', 'hardware', 'catnap', 'macchina', 'sysprint', 'neofetch', 'modern', 'fastfetch', 'detailed', 'all')
+        '--completion' = @('bash', 'zsh', 'fish', 'powershell')
+        '--export' = @('svg', 'html', 'png', 'jpg', 'gif', 'bmp', 'ppm', 'txt')
+        '--image-protocol' = @('auto', 'kitty', 'iterm2', 'sixel', 'chafa', 'none')
+        '--key-language' = @('en', 'ru', 'auto')
+        '--border-title' = @('left', 'center', 'right')
+        '--logo' = @('auto', 'none', 'mini')
+    }
+    $tokens = $commandAst.CommandElements
+    $prev = if ($tokens.Count -ge 2) { $tokens[$tokens.Count - 2].Value } else { '' }
+    $candidates = if ($values.ContainsKey($prev)) { $values[$prev] } else { $opts }
+    $candidates |
+        Where-Object { $_ -like "$wordToComplete*" } |
+        ForEach-Object {
+            [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
+        }
+}
