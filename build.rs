@@ -16,6 +16,50 @@ fn sorted_files(dir: &Path) -> Vec<fs::DirEntry> {
 fn main() {
     println!("cargo:rerun-if-changed=assets");
     println!("cargo:rerun-if-changed=build.rs");
+
+    // macOS: embed an Info.plist whose CFBundleIdentifier carries the
+    // com.apple. prefix. Since macOS 15.4 mediaremoted only serves
+    // now-playing data to entitled or com.apple.*-signed clients, and
+    // it derives the client's identity from the code signature, so the
+    // embedded identifier and the ad-hoc signing identifier in CI
+    // (.github/workflows/ci.yml, macos job) must match. This is the
+    // same arrangement fastfetch uses. The plist alone is not enough:
+    // ld derives the linker-signed identifier from the output file
+    // name, so release archives are re-signed with codesign in CI.
+    // A from-source build keeps the embedded plist but stays
+    // linker-signed as omni_fetch-<hash>, so --media there needs the
+    // media-control/nowplaying-cli fallback or a manual re-sign:
+    //   codesign --force --sign - --identifier com.apple.omni-fetch omni-fetch
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        let out_dir = env::var("OUT_DIR").expect("OUT_DIR not set");
+        let version = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into());
+        let plist = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.apple.omni-fetch</string>
+    <key>CFBundleName</key>
+    <string>omni-fetch</string>
+    <key>CFBundleShortVersionString</key>
+    <string>{version}</string>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>English</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>For detecting Bluetooth devices</string>
+  </dict>
+</plist>
+"#
+        );
+        let plist_path = Path::new(&out_dir).join("Info.plist");
+        fs::write(&plist_path, plist).expect("failed to write Info.plist");
+        println!(
+            "cargo:rustc-link-arg-bins=-Wl,-sectcreate,__TEXT,__info_plist,{}",
+            plist_path.display()
+        );
+    }
+
     println!("cargo:rerun-if-changed=omni-fetch.schema.json");
     println!("cargo:rerun-if-changed=src/export/font.bin");
     println!("cargo:rerun-if-changed=src/help.txt");
