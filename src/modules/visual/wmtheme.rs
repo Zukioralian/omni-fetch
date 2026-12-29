@@ -1,5 +1,5 @@
-use std::collections::HashMap;
+use crate::utils::FastMap;
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     None
 }

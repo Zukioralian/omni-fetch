@@ -13,13 +13,13 @@ use super::system;
 #[cfg(target_os = "linux")]
 use super::visual;
 
+use crate::utils::{FastMap, FastMapExt as _};
 use std::cell::Cell;
-use std::collections::HashMap;
 
 thread_local! {
     /// Default `true` so unit tests that call `collect()` still see
     /// template variables. `main` clears it for modules whose output
-    /// is printed as-is, skipping HashMap fills on the hot path.
+    /// is printed as-is, skipping FastMap fills on the hot path.
     static COLLECT_NEEDS_VARS: Cell<bool> = const { Cell::new(true) };
 }
 
@@ -71,16 +71,16 @@ pub fn collect_module_data_with_input_devices(
     // /proc/bus/input/devices snapshot now lives in utils (OnceLock),
     // shared by keyboard/mouse/touchpad without dispatcher state.
     _input_devices: &mut Option<Option<String>>,
-) -> Option<(String, HashMap<String, String>)> {
+) -> Option<(String, FastMap<String, String>)> {
     collect_module_data(id, ctx)
 }
 
 pub fn collect_module_data(
     id: &str,
     ctx: &CollectContext,
-) -> Option<(String, HashMap<String, String>)> {
+) -> Option<(String, FastMap<String, String>)> {
     if let Some(val) = ctx.values_override.get(id) {
-        let mut vars = HashMap::with_capacity(2);
+        let mut vars = FastMap::with_capacity(2);
         vars.insert("val".to_string(), val.clone());
         vars.insert("value".to_string(), val.clone());
         return Some((val.clone(), vars));

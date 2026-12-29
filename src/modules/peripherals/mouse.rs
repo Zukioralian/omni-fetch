@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // The parsed input/devices snapshot is only touched when sysfs
     // found no mouse, preserving the previous lazy proc read.
     collect_with_proc(crate::utils::input_devices)
@@ -8,7 +8,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
 
 pub fn collect_with_proc(
     read_proc: impl FnOnce() -> Option<&'static [crate::utils::InputDevice]>,
-) -> Option<(String, HashMap<String, String>)> {
+) -> Option<(String, FastMap<String, String>)> {
     let mut mice = Vec::new();
     let mut serials = Vec::new();
 
@@ -59,7 +59,7 @@ pub fn collect_with_proc(
 
 // Kept as a testable entry point over explicit content.
 #[allow(dead_code)]
-pub fn collect_from_content(content: &str) -> Option<(String, HashMap<String, String>)> {
+pub fn collect_from_content(content: &str) -> Option<(String, FastMap<String, String>)> {
     let mut mice = Vec::new();
     let mut serials = Vec::new();
     add_proc_mice(
@@ -98,12 +98,12 @@ fn add_proc_mice(
     }
 }
 
-fn finish(mice: Vec<String>, serials: Vec<String>) -> Option<(String, HashMap<String, String>)> {
+fn finish(mice: Vec<String>, serials: Vec<String>) -> Option<(String, FastMap<String, String>)> {
     if mice.is_empty() {
         None
     } else {
         let display = mice.join(", ");
-        let mut vars = HashMap::with_capacity(2);
+        let mut vars = FastMap::with_capacity(2);
         vars.insert("mouse".into(), display.clone());
         if !serials.is_empty() {
             vars.insert("serial".into(), serials.join(", "));

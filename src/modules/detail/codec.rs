@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::io::{BufRead, BufReader};
 use std::os::unix::io::FromRawFd;
 
@@ -78,7 +78,7 @@ fn number_after<'a>(name: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
     (!number.is_empty() && number.iter().all(|b| b.is_ascii_digit())).then_some(number)
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut codecs = Vec::new();
     let mut first_card: Option<String> = None;
     let hdaudio_fd = crate::utils::open_dir_bytes(b"/sys/bus/hdaudio/devices").unwrap_or(-1);
@@ -110,7 +110,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         return None;
     }
     let display = codecs.join(", ");
-    let mut vars = HashMap::with_capacity(3);
+    let mut vars = FastMap::with_capacity(3);
     vars.insert("c".into(), display.clone());
     vars.insert("codec".into(), display.clone());
     if let Some(card) = first_card {

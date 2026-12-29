@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut container = String::new();
     // Marker-file stats shared with bootmgr via the utils snapshot.
     if let Some(marker) = crate::utils::container_marker() {
@@ -24,7 +24,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     if container.is_empty() {
         return None;
     }
-    let mut vars = HashMap::with_capacity(2);
+    let mut vars = FastMap::with_capacity(2);
     vars.insert("name".into(), container.clone());
     vars.insert("container".into(), container.clone());
     Some((container, vars))

@@ -4,7 +4,7 @@
 
 use super::ffi::*;
 use crate::utils;
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::mem::{MaybeUninit, size_of};
 use std::ptr;
 use std::sync::OnceLock;
@@ -32,7 +32,7 @@ pub(super) fn cpu() -> Collected {
     if !needs_vars() {
         return display_only(display);
     }
-    let mut vars = HashMap::with_capacity(12);
+    let mut vars = FastMap::with_capacity(12);
     vars.insert("name".into(), name.clone());
     vars.insert("n".into(), name);
     vars.insert("cores".into(), threads.to_string());

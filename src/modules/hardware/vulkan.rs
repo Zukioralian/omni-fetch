@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 fn vendor_from_name(name: &[u8]) -> Option<&'static str> {
     use crate::utils::contains_ignore_ascii_case as contains;
@@ -59,7 +59,7 @@ fn process_icd(
     }
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut vendors: Vec<String> = Vec::new();
     let mut max_api: Option<String> = None;
 
@@ -111,7 +111,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     if let Some(ref api) = max_api {
         display = format!("{} (Vulkan {})", display, api);
     }
-    let mut vars = HashMap::with_capacity(3);
+    let mut vars = FastMap::with_capacity(3);
     vars.insert("drivers".into(), vendors.join(", "));
     vars.insert("count".into(), vendors.len().to_string());
     if let Some(api) = max_api {

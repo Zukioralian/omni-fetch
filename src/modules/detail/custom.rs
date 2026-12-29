@@ -8,13 +8,13 @@
 //! into the usual collector shape; passing a raw template to it would
 //! show the placeholders verbatim.
 
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::time::Duration;
 
 /// Collector stub: without a configured spec there is nothing to show.
 /// Kept for the generic collector dispatch; use [`collect_with`] when
 /// the configured text is available.
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     None
 }
 
@@ -25,12 +25,12 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
 /// `None`. `timeout` is accepted for signature symmetry and ignored,
 /// since nothing runs.
 #[allow(dead_code)] // Public library API; the binary passes an explicit timeout.
-pub fn collect_with(spec: &str, _timeout: Duration) -> Option<(String, HashMap<String, String>)> {
+pub fn collect_with(spec: &str, _timeout: Duration) -> Option<(String, FastMap<String, String>)> {
     if spec.trim().is_empty() {
         return None;
     }
     let value = spec.to_string();
-    let vars = HashMap::from([
+    let vars = FastMap::from_array([
         ("val".to_string(), value.clone()),
         ("value".to_string(), value.clone()),
     ]);

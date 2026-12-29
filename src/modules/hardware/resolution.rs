@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // Shared DRM connector snapshot with display/monitor.
     let mut modes = Vec::new();
     for entry in crate::utils::drm_entries() {
@@ -18,7 +18,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         return None;
     }
     let res = modes.join(", ");
-    let mut vars = HashMap::with_capacity(1);
+    let mut vars = FastMap::with_capacity(1);
     vars.insert("res".into(), res.clone());
     Some((res, vars))
 }

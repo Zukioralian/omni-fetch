@@ -659,13 +659,13 @@ pub fn stdout_is_tty() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
+    use crate::utils::FastMap;
 
     /// A real 1x1 transparent PNG.
     const PNG_1X1: &[u8] = include_bytes!("../../tests/fixtures/pixel.png");
 
     fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
-        let map: HashMap<String, String> = pairs
+        let map: FastMap<String, String> = pairs
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();

@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use crate::utils::{FastMap, FastMapExt as _, FastSet, FastSetExt as _};
 
 fn format_kib(kib: u64) -> String {
     if kib >= 1024 && kib.is_multiple_of(1024) {
@@ -22,7 +22,7 @@ fn parse_size_kib(s: &str) -> Option<u64> {
 }
 
 #[cfg(target_arch = "x86_64")]
-fn collect_cpuid() -> Option<(String, HashMap<String, String>)> {
+fn collect_cpuid() -> Option<(String, FastMap<String, String>)> {
     let (max_leaf, ..) = crate::utils::cpuid(0, 0);
     if max_leaf < 4 {
         return None;
@@ -63,7 +63,7 @@ fn collect_cpuid() -> Option<(String, HashMap<String, String>)> {
     }
 
     let mut parts = Vec::new();
-    let mut raw = HashMap::with_capacity(3);
+    let mut raw = FastMap::with_capacity(3);
     if l1d > 0 || l1i > 0 {
         let l1 = format_kib(l1d + l1i);
         parts.push(format!("L1: {}", l1));
@@ -93,7 +93,7 @@ fn collect_cpuid() -> Option<(String, HashMap<String, String>)> {
 /// the key and can be retried from another CPU sharing the cache.
 #[inline]
 fn add_cache(
-    seen: &mut HashSet<(u8, String, String)>,
+    seen: &mut FastSet<(u8, String, String)>,
     totals: &mut [u64; 4],
     level: u8,
     ctype: String,
@@ -112,8 +112,8 @@ fn add_cache(
     totals[level as usize] += size_kib;
 }
 
-fn collect_sysfs() -> Option<(String, HashMap<String, String>)> {
-    let mut seen: HashSet<(u8, String, String)> = HashSet::new();
+fn collect_sysfs() -> Option<(String, FastMap<String, String>)> {
+    let mut seen: FastSet<(u8, String, String)> = FastSet::new();
     let mut totals: [u64; 4] = [0; 4];
     let mut line = [0u8; 256];
     let read_at = |dirfd: i32, name: &[u8], suffix: &[u8], line: &mut [u8; 256]| {
@@ -156,7 +156,7 @@ fn collect_sysfs() -> Option<(String, HashMap<String, String>)> {
     }
 
     let mut parts = Vec::new();
-    let mut raw = HashMap::with_capacity(3);
+    let mut raw = FastMap::with_capacity(3);
     for (lvl, &total) in totals.iter().enumerate().skip(1).take(3) {
         if total > 0 {
             let formatted = format_kib(total);
@@ -201,7 +201,7 @@ fn cpu_list_count(list: &str) -> Option<u64> {
 /// by online / shared_cpu_list from cpu0 only (9 small files instead of
 /// 4 per index per CPU). Any inconsistency falls back to the sysfs scan.
 #[cfg(target_arch = "x86_64")]
-fn collect_cpuid_amd() -> Option<(String, HashMap<String, String>)> {
+fn collect_cpuid_amd() -> Option<(String, FastMap<String, String>)> {
     let (max_ext, ..) = crate::utils::cpuid(0x8000_0000, 0);
     if max_ext < 0x8000_001d {
         return None;
@@ -270,7 +270,7 @@ fn collect_cpuid_amd() -> Option<(String, HashMap<String, String>)> {
     }
 
     let mut parts = Vec::new();
-    let mut raw = HashMap::with_capacity(3);
+    let mut raw = FastMap::with_capacity(3);
     for level in 1..=3 {
         if per_domain[level] == 0 {
             continue;
@@ -289,7 +289,7 @@ fn collect_cpuid_amd() -> Option<(String, HashMap<String, String>)> {
     }
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     #[cfg(target_arch = "x86_64")]
     if let Some(res) = collect_cpuid().or_else(collect_cpuid_amd) {
         return Some(res);
@@ -304,7 +304,7 @@ mod tests {
     use std::cell::Cell;
 
     fn add(
-        seen: &mut HashSet<(u8, String, String)>,
+        seen: &mut FastSet<(u8, String, String)>,
         totals: &mut [u64; 4],
         level: u8,
         ctype: &str,
@@ -327,7 +327,7 @@ mod tests {
 
     #[test]
     fn duplicate_cache_skips_size_read_and_counts_once() {
-        let mut seen = HashSet::new();
+        let mut seen = FastSet::new();
         let mut totals = [0u64; 4];
         let reads = Cell::new(0);
         // Same L3 shared by cpu0..cpu3: size read once, counted once,
@@ -341,7 +341,7 @@ mod tests {
 
     #[test]
     fn zero_size_does_not_poison_key() {
-        let mut seen = HashSet::new();
+        let mut seen = FastSet::new();
         let mut totals = [0u64; 4];
         let reads = Cell::new(0);
         // Failed/zero first read: the key stays unseen, so the same
@@ -356,7 +356,7 @@ mod tests {
 
     #[test]
     fn distinct_caches_all_count() {
-        let mut seen = HashSet::new();
+        let mut seen = FastSet::new();
         let mut totals = [0u64; 4];
         let reads = Cell::new(0);
         // Differing in any key component means a different cache.

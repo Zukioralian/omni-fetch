@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::fs;
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // /proc/1/exe is a magic link to the executed file itself (not to
     // a symlink that was used to launch it), so the basename of its
     // readlink target is the init binary name -- the same name
@@ -53,5 +53,5 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
             }
         }
     };
-    Some((name, HashMap::new()))
+    Some((name, FastMap::new()))
 }

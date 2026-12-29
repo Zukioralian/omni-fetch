@@ -1,5 +1,5 @@
 use super::raw_net::{http_get_ipv4, resolve_ipv4_deadline};
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
@@ -59,7 +59,7 @@ pub fn collect_with_deadline(
     format: &str,
     imperial: bool,
     deadline: Instant,
-) -> Option<(String, HashMap<String, String>)> {
+) -> Option<(String, FastMap<String, String>)> {
     collect_at(
         weather_ip,
         80,
@@ -81,7 +81,7 @@ fn collect_at(
     format: &str,
     imperial: bool,
     deadline: Instant,
-) -> Option<(String, HashMap<String, String>)> {
+) -> Option<(String, FastMap<String, String>)> {
     let ip = if !weather_ip.trim().is_empty() {
         weather_ip.trim().parse::<Ipv4Addr>().ok()
     } else {
@@ -91,13 +91,13 @@ fn collect_at(
 
     let path = build_path(location, format, imperial);
     let weather = http_get_ipv4(ip, port, weather_host, &path, deadline)?;
-    let mut vars = HashMap::with_capacity(1);
+    let mut vars = FastMap::with_capacity(1);
     vars.insert("weather".into(), weather.clone());
     Some((weather, vars))
 }
 
 #[allow(dead_code)]
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     collect_with_deadline(
         "5.9.243.187",
         "wttr.in",

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Built-in quotes, one `text|author` per line in `quotes.txt`,
@@ -17,14 +17,14 @@ fn pick_index(len: usize) -> usize {
     nanos % len.max(1)
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let quotes = builtin_quotes();
     let lines: Vec<&str> = quotes.lines().collect();
     let (text, author) = lines[pick_index(lines.len())].split_once('|')?;
     Some(build(text, author))
 }
 
-pub fn collect_with_file(path: Option<&str>) -> Option<(String, HashMap<String, String>)> {
+pub fn collect_with_file(path: Option<&str>) -> Option<(String, FastMap<String, String>)> {
     let path = match path {
         Some(p) => p,
         None => return collect(),
@@ -52,8 +52,8 @@ pub fn collect_with_file(path: Option<&str>) -> Option<(String, HashMap<String, 
     Some(build(text, author))
 }
 
-fn build(text: &str, author: &str) -> (String, HashMap<String, String>) {
-    let mut vars = HashMap::with_capacity(4);
+fn build(text: &str, author: &str) -> (String, FastMap<String, String>) {
+    let mut vars = FastMap::with_capacity(4);
     vars.insert("quote".to_string(), text.to_string());
     vars.insert("q".to_string(), text.to_string());
     vars.insert("author".to_string(), author.to_string());

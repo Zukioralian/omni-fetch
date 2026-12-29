@@ -434,7 +434,7 @@ fn push_variable(out: &mut Vec<String>, name: &str) {
 #[cfg(test)]
 mod tests {
     use crate::template::{TemplateEngine, validate};
-    use std::collections::HashMap;
+    use crate::utils::{FastMap, FastMapExt as _};
 
     #[test]
     fn accepts_documented_forms_and_does_not_render() {
@@ -455,7 +455,7 @@ mod tests {
 
     #[test]
     fn quoted_delimiters_reach_the_renderer_as_arguments() {
-        let vars = HashMap::from([("name".to_string(), "Intel(R),+".to_string())]);
+        let vars = FastMap::from_array([("name".to_string(), "Intel(R),+".to_string())]);
         let template = "{name:remove('('):replace('),', '}:|,')} {trunc(upper(name), 5)}";
         assert_eq!(validate(template), Ok(()));
         assert_eq!(
@@ -466,7 +466,7 @@ mod tests {
 
     #[test]
     fn title_filter_normalizes_whitespace_and_uppercases_unicode_initials() {
-        let vars = HashMap::from([("name".to_string(), "  café\télan   ßeta  ".to_string())]);
+        let vars = FastMap::from_array([("name".to_string(), "  café\télan   ßeta  ".to_string())]);
         assert_eq!(
             TemplateEngine::default().render("{name:title}", &vars),
             "Café Élan SSeta"

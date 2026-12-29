@@ -1,11 +1,11 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let profile = crate::utils::read_first_line("/sys/firmware/acpi/platform_profile")?;
     if profile.is_empty() {
         return None;
     }
-    let mut vars = HashMap::with_capacity(2);
+    let mut vars = FastMap::with_capacity(2);
     vars.insert("profile".into(), profile.clone());
     vars.insert("p".into(), profile.clone());
     Some((profile, vars))

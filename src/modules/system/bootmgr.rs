@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::fs;
 use std::path::Path;
 
@@ -33,7 +33,7 @@ fn decode_efi_load_option_desc(data: &[u8]) -> Option<String> {
 /// a thread stuck in that uninterruptible call still delays process exit.
 /// So the detailed payloads are opt-in and the default path only reports the
 /// UEFI mode from a cheap `stat`.
-fn read_efi_boot_info(efivars: &Path, vars: &mut HashMap<String, String>) -> Option<String> {
+fn read_efi_boot_info(efivars: &Path, vars: &mut FastMap<String, String>) -> Option<String> {
     if let Ok(sb) = fs::read(efivars.join(format!("SecureBoot-{}", EFI_GLOBAL_GUID)))
         && sb.len() >= 5
     {
@@ -52,8 +52,8 @@ fn read_efi_boot_info(efivars: &Path, vars: &mut HashMap<String, String>) -> Opt
     None
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
-    let mut vars = HashMap::with_capacity(3);
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
+    let mut vars = FastMap::with_capacity(3);
     if !crate::utils::efi_present() {
         if crate::utils::container_marker().is_some() {
             return None;

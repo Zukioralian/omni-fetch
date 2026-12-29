@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let fgbg = crate::utils::env_bytes(c"COLORFGBG")?;
     let bg = fgbg.rsplit(|&b| b == b';').next()?;
     let bg = trim_ascii(bg);
@@ -13,7 +13,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     } else {
         "light"
     };
-    let mut vars = HashMap::with_capacity(2);
+    let mut vars = FastMap::with_capacity(2);
     vars.insert("theme".into(), theme.to_string());
     vars.insert("t".into(), theme.to_string());
     Some((theme.to_string(), vars))

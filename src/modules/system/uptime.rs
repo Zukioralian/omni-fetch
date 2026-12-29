@@ -1,5 +1,5 @@
 use crate::utils;
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 /// Boot instant as Unix epoch seconds: `CLOCK_REALTIME` minus
 /// `CLOCK_BOOTTIME`, both vDSO (no syscall, no file reads). The
@@ -48,7 +48,7 @@ fn format_boot_time(epoch_secs: i64) -> String {
     )
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let secs = utils::get_uptime()?;
     let days = secs / 86400;
     let hours = (secs % 86400) / 3600;
@@ -88,13 +88,13 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     }
 
     if !crate::modules::collect_needs_vars() {
-        return Some((display, HashMap::new()));
+        return Some((display, FastMap::new()));
     }
 
     // Component variables: {days} unbounded, {hours} 0-23,
     // {minutes} 0-59, {seconds} 0-59 (plus the historical short
     // aliases {d}/{h}/{mins}/{m}/{secs}/{s}).
-    let mut vars = HashMap::with_capacity(13);
+    let mut vars = FastMap::with_capacity(13);
     vars.insert("uptime".into(), display.clone());
     vars.insert("days".into(), days_s.to_owned());
     vars.insert("d".into(), days_s.to_owned());

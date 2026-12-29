@@ -1,6 +1,6 @@
 use super::read_smbios_value;
 use crate::utils::read_first_line;
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 fn read_dt_string(path: &str) -> Option<String> {
     read_first_line(path)
@@ -11,7 +11,7 @@ fn read_dt_string(path: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut name = read_smbios_value("product_name")
         .or_else(|| read_dt_string("/sys/firmware/devicetree/base/model"))
         .or_else(|| read_dt_string("/sys/firmware/devicetree/base/banner-name"));
@@ -42,10 +42,10 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     };
 
     if !crate::modules::collect_needs_vars() {
-        return Some((display, HashMap::new()));
+        return Some((display, FastMap::new()));
     }
 
-    let mut vars = HashMap::with_capacity(6);
+    let mut vars = FastMap::with_capacity(6);
     vars.insert("name".into(), name);
     vars.insert("version".into(), version);
     if let Some(v) = read_smbios_value("sys_vendor") {

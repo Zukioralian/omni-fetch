@@ -1,7 +1,7 @@
 use crate::utils::{self, read_small_file};
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut buf = [0u8; 4096];
     let bytes = read_small_file(c"/proc/net/dev", &mut buf)?;
     let content = std::str::from_utf8(bytes).ok()?;
@@ -45,7 +45,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         display.push_str(&rx_fmt);
         display.push_str(" | TX: ");
         display.push_str(&tx_fmt);
-        let mut vars = HashMap::with_capacity(3);
+        let mut vars = FastMap::with_capacity(3);
         vars.insert("rx".into(), rx_fmt);
         vars.insert("tx".into(), tx_fmt);
         vars.insert("total".into(), utils::format_bytes(total_rx + total_tx));

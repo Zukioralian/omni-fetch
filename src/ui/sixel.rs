@@ -50,7 +50,7 @@
 //! produces one byte too many.
 
 use crate::inflate::zlib_inflate;
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::fmt::Write as _;
 
 const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
@@ -244,7 +244,7 @@ pub fn encode_sixel(image: &RgbaImage, cols: usize, rows: usize) -> Option<Strin
     // Map every resized pixel to a palette index (u16::MAX =
     // transparent). The cache keeps the nearest-color search in the
     // quantized case proportional to distinct colors, not pixels.
-    let mut cache: HashMap<[u8; 3], u16> = HashMap::new();
+    let mut cache: FastMap<[u8; 3], u16> = FastMap::new();
     let mut grid: Vec<u16> = vec![u16::MAX; tw * th];
     for ty in 0..th {
         for tx in 0..tw {
@@ -351,7 +351,7 @@ fn push_sixel_run(out: &mut String, columns: &[u8]) {
 /// Exact palette (first-seen order, so output is deterministic) when
 /// the image uses at most 256 opaque colors; median-cut otherwise.
 fn build_palette(opaque: Vec<[u8; 3]>) -> Vec<[u8; 3]> {
-    let mut seen: HashMap<[u8; 3], ()> = HashMap::new();
+    let mut seen: FastMap<[u8; 3], ()> = FastMap::new();
     let mut exact: Vec<[u8; 3]> = Vec::new();
     for c in &opaque {
         if seen.insert(*c, ()).is_none() {

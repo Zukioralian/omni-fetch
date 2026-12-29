@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 fn is_rfkill_blocked() -> bool {
     let mut found_bt = false;
@@ -28,14 +28,14 @@ fn is_rfkill_blocked() -> bool {
     opened && found_bt && blocked
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     if is_rfkill_blocked() {
         return None;
     }
     // Shared /sys/class/bluetooth scan with bluetoothradio: any entry
     // is either an adapter (no ':') or a device (with ':').
     if !crate::utils::bluetooth_names().is_empty() {
-        let mut vars = HashMap::with_capacity(1);
+        let mut vars = FastMap::with_capacity(1);
         vars.insert("bluetooth".into(), "Enabled".into());
         return Some(("Enabled".into(), vars));
     }

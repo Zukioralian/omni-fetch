@@ -55,7 +55,7 @@
 //! Empty-value records are negative (unavailable-module) entries, as in
 //! v2. Positive entries are never empty because `set` rejects them.
 
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 #[cfg(unix)]
@@ -442,12 +442,12 @@ fn parse_record(buf: &[u8], base: usize) -> Option<(RecordLoc, &[u8])> {
 
 /// Decode metadata from a record's meta section (starting at the
 /// meta_count field). Only called when variables are actually needed.
-fn decode_meta(buf: &[u8]) -> Option<HashMap<String, String>> {
+fn decode_meta(buf: &[u8]) -> Option<FastMap<String, String>> {
     if buf.len() < 2 {
         return None;
     }
     let meta_count = u16::from_le_bytes(buf[0..2].try_into().ok()?) as usize;
-    let mut meta = HashMap::with_capacity(meta_count);
+    let mut meta = FastMap::with_capacity(meta_count);
     let mut p = 2usize;
     for _ in 0..meta_count {
         if p + 2 > buf.len() {
@@ -487,7 +487,7 @@ struct OverlayEntry {
     id: String,
     ts: u64,
     value: String,
-    meta: HashMap<String, String>,
+    meta: FastMap<String, String>,
 }
 
 impl OverlayEntry {
@@ -841,7 +841,7 @@ impl CacheManager {
         slot: Option<usize>,
         module_id: &str,
         ttl_secs: Option<u64>,
-    ) -> Option<(String, HashMap<String, String>)> {
+    ) -> Option<(String, FastMap<String, String>)> {
         let view = self.view(slot, module_id)?;
         if !self.fresh(view.ts(), ttl_secs) {
             return None;
@@ -891,7 +891,7 @@ impl CacheManager {
         &self,
         slot: Option<usize>,
         module_id: &str,
-    ) -> Option<(String, HashMap<String, String>, u64)> {
+    ) -> Option<(String, FastMap<String, String>, u64)> {
         let view = self.view(slot, module_id)?;
         let value = self.view_value(&view);
         if value.is_empty() {
@@ -910,7 +910,7 @@ impl CacheManager {
         ))
     }
 
-    pub fn set(&mut self, module_id: &str, value: String, raw_data: HashMap<String, String>) {
+    pub fn set(&mut self, module_id: &str, value: String, raw_data: FastMap<String, String>) {
         if !self.enabled || value.is_empty() {
             return;
         }
@@ -935,7 +935,7 @@ impl CacheManager {
             id: module_id.to_string(),
             ts: now_secs(),
             value: String::new(),
-            meta: HashMap::new(),
+            meta: FastMap::new(),
         });
     }
 
@@ -946,7 +946,7 @@ impl CacheManager {
         &mut self,
         module_id: &str,
         value: String,
-        raw_data: HashMap<String, String>,
+        raw_data: FastMap<String, String>,
         ts_secs: u64,
     ) {
         if !self.enabled || value.is_empty() {
@@ -970,7 +970,7 @@ impl CacheManager {
             id: module_id.to_string(),
             ts: 0,
             value: String::new(),
-            meta: HashMap::new(),
+            meta: FastMap::new(),
         });
     }
 
@@ -1563,19 +1563,19 @@ mod tests {
         let raw = build_file(&[("gpu", "", &[]), ("os", "Old", &[])], &Header::default());
         let mut mgr = manager_with(raw, &["gpu", "os"]);
         assert!(mgr.negative_fresh_at(Some(0), "gpu", 60));
-        let mut meta = HashMap::new();
+        let mut meta = FastMap::new();
         meta.insert("id".to_string(), "new".to_string());
         mgr.set("os", "New".to_string(), meta);
         assert_eq!(mgr.get_value_at(Some(1), "os", None), Some("New"));
         // A positive set replaces a negative entry and vice versa.
-        mgr.set("gpu", "RTX".to_string(), HashMap::new());
+        mgr.set("gpu", "RTX".to_string(), FastMap::new());
         assert_eq!(mgr.get_value_at(Some(0), "gpu", None), Some("RTX"));
         assert!(!mgr.negative_fresh_at(Some(0), "gpu", 60));
         mgr.set_negative("gpu");
         assert_eq!(mgr.get_value_at(Some(0), "gpu", None), None);
         assert!(mgr.negative_fresh_at(Some(0), "gpu", 60));
         // Empty positive values are rejected, as before.
-        mgr.set("os", String::new(), HashMap::new());
+        mgr.set("os", String::new(), FastMap::new());
         assert_eq!(mgr.get_value_at(Some(1), "os", None), Some("New"));
     }
 
@@ -1678,7 +1678,7 @@ mod tests {
         let mut fg = manager_with(raw.clone(), &["os"]);
         fg.cache_file = file.to_string_lossy().into_owned();
         fg.now_secs = 1_700_000_100;
-        fg.set_at("os", "Void2".to_string(), HashMap::new(), 1_700_000_100);
+        fg.set_at("os", "Void2".to_string(), FastMap::new(), 1_700_000_100);
         fg.save();
 
         // Background refresh with the pre-foreground snapshot:
@@ -1686,7 +1686,7 @@ mod tests {
         let mut bg = manager_with(raw, &["weather"]);
         bg.cache_file = file.to_string_lossy().into_owned();
         bg.now_secs = 1_700_000_100;
-        bg.set_at("weather", "new".to_string(), HashMap::new(), 1_700_000_090);
+        bg.set_at("weather", "new".to_string(), FastMap::new(), 1_700_000_090);
         bg.set_negative("weather#neg");
         bg.save_retry();
 

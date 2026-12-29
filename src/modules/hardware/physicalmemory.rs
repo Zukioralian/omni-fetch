@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::fs::File;
 use std::io::Read;
 
@@ -30,7 +30,7 @@ fn meminfo_total() -> Option<u64> {
     if total == 0 { None } else { Some(total) }
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut slots = 0u32;
     let mut total_mb = 0u64;
     let mut speed = 0u16;
@@ -126,7 +126,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         }
     }
 
-    let mut vars = HashMap::with_capacity(6);
+    let mut vars = FastMap::with_capacity(6);
     if slots > 0 && total_mb > 0 {
         let bytes = total_mb * 1024 * 1024;
         let freed = crate::utils::format_bytes(bytes);

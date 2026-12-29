@@ -1414,6 +1414,37 @@ impl std::hash::Hasher for FastHasher {
 }
 
 pub type FastMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDefault<FastHasher>>;
+pub type FastSet<T> = std::collections::HashSet<T, std::hash::BuildHasherDefault<FastHasher>>;
+
+/// `HashMap::new`/`with_capacity` only exist for the default SipHash
+/// hasher; these give FastMap/FastSet the same constructors so call
+/// sites stay identical. Keys here are internal names or local data,
+/// so SipHash's DoS resistance buys nothing and its code (plus the
+/// RandomState key generation) only costs binary size.
+#[allow(clippy::new_ret_no_self)]
+pub trait FastMapExt<K, V> {
+    fn new() -> FastMap<K, V> {
+        FastMap::default()
+    }
+    fn with_capacity(capacity: usize) -> FastMap<K, V> {
+        FastMap::with_capacity_and_hasher(capacity, std::hash::BuildHasherDefault::default())
+    }
+    fn from_array<const N: usize>(items: [(K, V); N]) -> FastMap<K, V>
+    where
+        K: Eq + std::hash::Hash,
+    {
+        items.into_iter().collect()
+    }
+}
+impl<K, V> FastMapExt<K, V> for FastMap<K, V> {}
+
+#[allow(clippy::new_ret_no_self)]
+pub trait FastSetExt<T> {
+    fn new() -> FastSet<T> {
+        FastSet::default()
+    }
+}
+impl<T> FastSetExt<T> for FastSet<T> {}
 
 /// Untrimmed `getenv` value as an owned String (None when unset/non-UTF-8).
 pub fn env_string(name: &CStr) -> Option<String> {

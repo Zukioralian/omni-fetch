@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 struct Toolchain {
     binary: &'static str,
@@ -55,10 +55,10 @@ const TOOLCHAINS: &[Toolchain] = &[
 ];
 
 #[cfg(windows)]
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let path = std::env::var_os("PATH")?;
     let mut found: Vec<Option<String>> = vec![None; TOOLCHAINS.len()];
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = crate::utils::FastSet::default();
     for dir in std::env::split_paths(&path) {
         if !seen.insert(dir.clone()) {
             continue;
@@ -90,7 +90,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
 }
 
 #[cfg(unix)]
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let path = crate::utils::env_bytes(c"PATH")?;
     let mut found: Vec<Option<String>> = vec![None; TOOLCHAINS.len()];
     // Probe with a stack-built path and a bare stat instead of allocating
@@ -154,8 +154,8 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     finish(found)
 }
 
-fn finish(found: Vec<Option<String>>) -> Option<(String, HashMap<String, String>)> {
-    let mut vars = HashMap::with_capacity(TOOLCHAINS.len() + 1);
+fn finish(found: Vec<Option<String>>) -> Option<(String, FastMap<String, String>)> {
+    let mut vars = FastMap::with_capacity(TOOLCHAINS.len() + 1);
     let mut names: Vec<&str> = Vec::new();
     for (tool, found) in TOOLCHAINS.iter().zip(found) {
         if let Some(found) = found {

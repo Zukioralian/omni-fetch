@@ -1,7 +1,7 @@
 use crate::utils::env_trimmed_str;
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let term = env_trimmed_str(c"TERM_PROGRAM")
         .map(str::to_owned)
         .or_else(|| env_trimmed_str(c"KITTY_PID").map(|_| "kitty".to_string()))
@@ -16,5 +16,5 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         .or_else(|| env_trimmed_str(c"TERM").map(str::to_owned))
         .or_else(|| env_trimmed_str(c"SSH_TTY").map(|_| "ssh".to_string()))
         .unwrap_or_else(|| "terminal".to_string());
-    Some((term, HashMap::new()))
+    Some((term, FastMap::new()))
 }

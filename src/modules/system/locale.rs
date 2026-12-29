@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let loc = [c"LC_ALL", c"LC_MESSAGES", c"LANG"]
         .iter()
         .find_map(|name| {
@@ -11,7 +11,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         // No locale variables: POSIX default, as fastfetch shows.
         .unwrap_or("C")
         .to_string();
-    let mut vars = HashMap::with_capacity(1);
+    let mut vars = FastMap::with_capacity(1);
     vars.insert("locale".into(), loc.clone());
     Some((loc, vars))
 }

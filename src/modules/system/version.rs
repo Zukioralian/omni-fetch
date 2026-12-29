@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let v = env!("CARGO_PKG_VERSION").to_string();
-    let mut vars = HashMap::with_capacity(1);
+    let mut vars = FastMap::with_capacity(1);
     vars.insert("version".into(), v.clone());
     Some((v, vars))
 }

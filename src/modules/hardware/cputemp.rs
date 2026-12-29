@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-fn format_temp(raw_millic: f64) -> Option<(String, HashMap<String, String>)> {
+fn format_temp(raw_millic: f64) -> Option<(String, FastMap<String, String>)> {
     let c_f = raw_millic / 1000.0;
     if !(-50.0..=150.0).contains(&c_f) {
         return None;
@@ -8,7 +8,7 @@ fn format_temp(raw_millic: f64) -> Option<(String, HashMap<String, String>)> {
     let c = c_f.round() as i64;
     let f = ((c as f64 * 9.0 / 5.0) + 32.0).round() as i64;
     let display = format!("{}°C", c);
-    let mut vars = HashMap::with_capacity(8);
+    let mut vars = FastMap::with_capacity(8);
     vars.insert("temp".into(), display.clone());
     vars.insert("t".into(), display.clone());
     vars.insert("celsius".into(), c.to_string());
@@ -43,7 +43,7 @@ fn read_valid_temp_at(dirfd: i32, name: &[u8], suffix: &[u8]) -> Option<f64> {
     }
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut result = None;
     let mut line = [0u8; 128];
 

@@ -8,7 +8,7 @@
     unsafe_op_in_unsafe_fn
 )]
 
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::ffi::c_void;
 use std::mem::{MaybeUninit, size_of};
 use std::ptr;
@@ -28,7 +28,7 @@ impl LibHandle {
     }
 }
 
-pub(super) type Collected = Option<(String, HashMap<String, String>)>;
+pub(super) type Collected = Option<(String, FastMap<String, String>)>;
 pub(super) type Handle = *mut c_void;
 pub(super) type Hkey = *mut c_void;
 
@@ -523,14 +523,14 @@ pub(super) fn needs_vars() -> bool {
 }
 
 pub(super) fn display_only(s: String) -> Collected {
-    Some((s, HashMap::new()))
+    Some((s, FastMap::new()))
 }
 
 pub(super) fn with_vars(display: String, pairs: &[(&str, String)]) -> Collected {
     if !needs_vars() {
         return display_only(display);
     }
-    let mut vars = HashMap::with_capacity(pairs.len() + 2);
+    let mut vars = FastMap::with_capacity(pairs.len() + 2);
     for (k, v) in pairs {
         vars.insert((*k).into(), v.clone());
     }

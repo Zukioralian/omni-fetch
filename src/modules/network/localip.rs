@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::ffi::CStr;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     unsafe {
         let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
         if libc::getifaddrs(&mut ifap) != 0 || ifap.is_null() {
@@ -47,7 +47,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
 
         if let Some((ip, ifname)) = ipv4_result.or(ipv6_result) {
             let ip_str = format!("{} ({})", ip, ifname);
-            let mut vars = HashMap::with_capacity(2);
+            let mut vars = FastMap::with_capacity(2);
             vars.insert("ip".into(), ip_str.clone());
             vars.insert("ifname".into(), ifname);
             return Some((ip_str, vars));

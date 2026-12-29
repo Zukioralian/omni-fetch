@@ -1,5 +1,5 @@
 use super::read_smbios_value;
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::fs;
 
 fn chassis_type_to_string(code: u32) -> &'static str {
@@ -44,7 +44,7 @@ fn chassis_type_to_string(code: u32) -> &'static str {
     }
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let code = if let Some(s) = read_smbios_value("chassis_type") {
         s.parse::<u32>().ok()?
     } else if let Ok(bytes) = fs::read("/sys/firmware/devicetree/base/chassis-type")
@@ -60,7 +60,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     };
 
     let name = chassis_type_to_string(code);
-    let mut vars = HashMap::with_capacity(4);
+    let mut vars = FastMap::with_capacity(4);
     vars.insert("type".into(), name.to_string());
     if let Some(vendor) = read_smbios_value("chassis_vendor") {
         vars.insert("vendor".into(), vendor);

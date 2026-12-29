@@ -21,7 +21,7 @@
 - Custom ASCII logo from a file: `--logo-file PATH` or `logo_file` in the config, `$1`..`$7` colour placeholders, raw escapes stripped, never downgraded to a mini variant.
 - Config editor hints: `omni-fetch.schema.json` plus `--print-config-schema`; `--gen-config` writes a `#:schema` comment and quoted strings so Taplo-based editors complete module IDs, themes and value ranges.
 - Documentation: new Export and logos page in English and Russian, configuration pages gained the schema section and the missing `[command]`/`[media]` section names.
-- Smaller binary: embedded logos are deflated per logo at build time (only the shown one is inflated), the config schema and raster export font are embedded deflated too, and so are the help text, shell completion scripts, sample config and built-in quotes (one shared blob, inflated only on demand). Preset module lists are stored as joined strings and the logo index is packed to 7 bytes per row. The nightly musl release variant builds std with `panic=immediate-abort`, and a separate `-upx` archive is published next to the musl stable one.
+- Smaller binary: embedded logos are deflated per logo at build time (only the shown one is inflated), the config schema and raster export font are embedded deflated too, and so are the help text, shell completion scripts, sample config and built-in quotes (one shared blob, inflated only on demand). Preset module lists are stored as joined strings and the logo index is packed to 7 bytes per row. All hash maps use the built-in fast hasher instead of SipHash, so the SipHash and random-key code is gone. The nightly musl release variant builds std with `panic=immediate-abort`, and a separate `-upx` archive is published next to the musl stable one.
 
 ### Русский
 
@@ -42,7 +42,7 @@
 - Свой ASCII-логотип из файла: `--logo-file PATH` или `logo_file` в конфиге, плейсхолдеры цвета `$1`..`$7`, сырые escape-последовательности вырезаются, на mini-вариант не меняется.
 - Подсказки редактора для конфига: `omni-fetch.schema.json` и `--print-config-schema`; `--gen-config` пишет комментарий `#:schema` и строки в кавычках, чтобы редакторы на Taplo дополняли идентификаторы модулей, темы и диапазоны значений.
 - Документация: новая страница про экспорт и логотипы на английском и русском, в конфигурацию добавлены раздел про схему и недостающие имена секций `[command]`/`[media]`.
-- Меньше бинарник: встроенные логотипы сжимаются по одному при сборке (распаковывается только показанный), схема конфига и шрифт растрового экспорта тоже встроены сжатыми, как и текст помощи, скрипты completion, пример конфига и встроенные цитаты (один общий блоб, распаковка только по требованию). Списки модулей пресетов хранятся склеенными строками, индекс логотипов упакован до 7 байт на строку. Nightly musl-вариант релиза собирает std с `panic=immediate-abort`, рядом с musl stable публикуется отдельный `-upx` архив.
+- Меньше бинарник: встроенные логотипы сжимаются по одному при сборке (распаковывается только показанный), схема конфига и шрифт растрового экспорта тоже встроены сжатыми, как и текст помощи, скрипты completion, пример конфига и встроенные цитаты (один общий блоб, распаковка только по требованию). Списки модулей пресетов хранятся склеенными строками, индекс логотипов упакован до 7 байт на строку. Все хэш-карты используют встроенный быстрый хэшер вместо SipHash, код SipHash и генерации случайных ключей ушёл из бинарника. Nightly musl-вариант релиза собирает std с `panic=immediate-abort`, рядом с musl stable публикуется отдельный `-upx` архив.
 
 ## Unreleased
 

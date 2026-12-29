@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 /// Seconds until empty (discharging) or full (charging) from a
 /// capacity/rate pair in matching units: `energy_*`/`power_now`
@@ -63,12 +63,12 @@ fn format_health(pct: f64) -> String {
     text.strip_suffix(".0").map(str::to_string).unwrap_or(text)
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // Shared power_supply snapshot with poweradapter (scan + type);
     // the remaining attributes are read relative to the snapshot dirfd.
     let dirfd = crate::utils::power_supply_dirfd();
     let mut displays = Vec::new();
-    let mut vars = HashMap::with_capacity(16);
+    let mut vars = FastMap::with_capacity(16);
     let mut line = [0u8; 128];
     let read = |name: &[u8], suffix: &[u8], line: &mut [u8; 128]| -> Option<String> {
         crate::utils::read_line_at(dirfd, name, suffix, line)

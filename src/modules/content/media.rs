@@ -19,7 +19,9 @@
 //!
 //! On non-Linux both collectors return `None`.
 
-use std::collections::HashMap;
+use crate::utils::FastMap;
+#[cfg(target_os = "linux")]
+use crate::utils::FastMapExt as _;
 
 /// Collect the current track.
 ///
@@ -31,14 +33,14 @@ use std::collections::HashMap;
 /// (`xesam:url`) and `length_us` (`mpris:length`, microseconds, decimal).
 /// Returns `None` when no player reports a title.
 #[allow(dead_code)] // Public library API; the binary passes an explicit timeout.
-pub fn collect_media() -> Option<(String, HashMap<String, String>)> {
+pub fn collect_media() -> Option<(String, FastMap<String, String>)> {
     collect_media_with_timeout(std::time::Duration::from_millis(250))
 }
 
 #[cfg(target_os = "linux")]
 pub fn collect_media_with_timeout(
     timeout: std::time::Duration,
-) -> Option<(String, HashMap<String, String>)> {
+) -> Option<(String, FastMap<String, String>)> {
     let infos = imp::collect_cached(timeout);
     pick_candidate(&infos, true).map(format_media)
 }
@@ -46,7 +48,7 @@ pub fn collect_media_with_timeout(
 #[cfg(not(target_os = "linux"))]
 pub fn collect_media_with_timeout(
     _timeout: std::time::Duration,
-) -> Option<(String, HashMap<String, String>)> {
+) -> Option<(String, FastMap<String, String>)> {
     None
 }
 
@@ -57,14 +59,14 @@ pub fn collect_media_with_timeout(
 /// Returns `None` when no MPRIS player exists. Unlike [`collect_media`]
 /// this does not require a track title.
 #[allow(dead_code)] // Public library API; the binary passes an explicit timeout.
-pub fn collect_player() -> Option<(String, HashMap<String, String>)> {
+pub fn collect_player() -> Option<(String, FastMap<String, String>)> {
     collect_player_with_timeout(std::time::Duration::from_millis(250))
 }
 
 #[cfg(target_os = "linux")]
 pub fn collect_player_with_timeout(
     timeout: std::time::Duration,
-) -> Option<(String, HashMap<String, String>)> {
+) -> Option<(String, FastMap<String, String>)> {
     let infos = imp::collect_cached(timeout);
     pick_candidate(&infos, false).map(format_player)
 }
@@ -72,7 +74,7 @@ pub fn collect_player_with_timeout(
 #[cfg(not(target_os = "linux"))]
 pub fn collect_player_with_timeout(
     _timeout: std::time::Duration,
-) -> Option<(String, HashMap<String, String>)> {
+) -> Option<(String, FastMap<String, String>)> {
     None
 }
 
@@ -152,7 +154,7 @@ fn pick_candidate(infos: &[MediaInfo], require_title: bool) -> Option<&MediaInfo
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn format_media(info: &MediaInfo) -> (String, HashMap<String, String>) {
+fn format_media(info: &MediaInfo) -> (String, FastMap<String, String>) {
     let title = clean(&info.title);
     let artist = clean(&info.artist);
     let album = clean(&info.album);
@@ -167,7 +169,7 @@ fn format_media(info: &MediaInfo) -> (String, HashMap<String, String>) {
         (true, true) => title.clone(),
     };
 
-    let mut vars = HashMap::with_capacity(7);
+    let mut vars = FastMap::with_capacity(7);
     vars.insert("title".to_string(), title);
     if !artist.is_empty() {
         vars.insert("artist".to_string(), artist);
@@ -191,7 +193,7 @@ fn format_media(info: &MediaInfo) -> (String, HashMap<String, String>) {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn format_player(info: &MediaInfo) -> (String, HashMap<String, String>) {
+fn format_player(info: &MediaInfo) -> (String, FastMap<String, String>) {
     let player = clean(&info.player);
     let status = normalize_status(&info.status);
     let value = if status.is_empty() {
@@ -199,7 +201,7 @@ fn format_player(info: &MediaInfo) -> (String, HashMap<String, String>) {
     } else {
         format!("{player} ({status})")
     };
-    let mut vars = HashMap::with_capacity(2);
+    let mut vars = FastMap::with_capacity(2);
     if !player.is_empty() {
         vars.insert("player".to_string(), player);
     }

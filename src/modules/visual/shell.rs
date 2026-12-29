@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::path::Path;
 
 fn shell_from_passwd() -> Option<String> {
@@ -24,7 +24,7 @@ fn shell_from_passwd() -> Option<String> {
     None
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let shell = crate::utils::env_trimmed(c"SHELL")
         .or_else(shell_from_passwd)
         // Shared getpwuid snapshot with users.
@@ -34,6 +34,6 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     if name.is_empty() {
         None
     } else {
-        Some((name, HashMap::new()))
+        Some((name, FastMap::new()))
     }
 }

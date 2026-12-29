@@ -1,8 +1,8 @@
 //! Template engine supporting filters, pipelines, arithmetic, random ranges and progress bars.
 //! Compliant with FUNCTIONS.md specification.
 
+use crate::utils::FastMap;
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 mod validate;
 
@@ -388,7 +388,7 @@ impl<'e> TemplateEngine<'e> {
     /// `--check-config` reports the syntax error. That keeps old
     /// templates with a lone `{?` or a literal `{/path}` byte-stable
     /// at runtime instead of silently swallowing text.
-    pub fn render(&self, template: &str, vars: &HashMap<String, String>) -> String {
+    pub fn render(&self, template: &str, vars: &FastMap<String, String>) -> String {
         if has_conditional_marker(template)
             && let Some(rendered) = self.render_conditional(template, vars)
         {
@@ -399,7 +399,7 @@ impl<'e> TemplateEngine<'e> {
 
     /// The original renderer, unchanged: every `{...}` is an
     /// expression, everything else is literal text.
-    fn render_plain(&self, template: &str, vars: &HashMap<String, String>) -> String {
+    fn render_plain(&self, template: &str, vars: &FastMap<String, String>) -> String {
         let bytes = template.as_bytes();
         let len = bytes.len();
         let mut result = String::with_capacity(len + 64);
@@ -424,7 +424,7 @@ impl<'e> TemplateEngine<'e> {
     /// malformed conditional structure; the caller then re-renders
     /// with the legacy path. Frames live in a fixed stack array, so
     /// a conditional template allocates nothing beyond the result.
-    fn render_conditional(&self, template: &str, vars: &HashMap<String, String>) -> Option<String> {
+    fn render_conditional(&self, template: &str, vars: &FastMap<String, String>) -> Option<String> {
         let bytes = template.as_bytes();
         let len = bytes.len();
         let mut result = String::with_capacity(len + 64);
@@ -484,7 +484,7 @@ impl<'e> TemplateEngine<'e> {
         Some(result)
     }
 
-    fn eval_expr<'a>(&self, expr: &'a str, vars: &'a HashMap<String, String>) -> Cow<'a, str> {
+    fn eval_expr<'a>(&self, expr: &'a str, vars: &'a FastMap<String, String>) -> Cow<'a, str> {
         // 1. Color codes and attributes
         match expr {
             "red" => return Cow::Borrowed("\x1b[31m"),
@@ -542,7 +542,7 @@ impl<'e> TemplateEngine<'e> {
         current_val
     }
 
-    fn eval_primary<'a>(&self, expr: &'a str, vars: &'a HashMap<String, String>) -> Cow<'a, str> {
+    fn eval_primary<'a>(&self, expr: &'a str, vars: &'a FastMap<String, String>) -> Cow<'a, str> {
         if let Some((name, rest)) = call_head(expr)
             && let Some(inner) = rest.strip_suffix(')')
         {
@@ -623,7 +623,7 @@ impl<'e> TemplateEngine<'e> {
         val: Cow<'a, str>,
         name: &str,
         args: Option<&'a str>,
-        vars: &HashMap<String, String>,
+        vars: &FastMap<String, String>,
     ) -> Cow<'a, str> {
         use Filter::*;
         let Some(filter) = Filter::named(name) else {
@@ -791,7 +791,7 @@ impl<'e> TemplateEngine<'e> {
         min + (max - min) * frac
     }
 
-    fn eval_arithmetic(&self, expr: &str, vars: &HashMap<String, String>) -> Option<String> {
+    fn eval_arithmetic(&self, expr: &str, vars: &FastMap<String, String>) -> Option<String> {
         let i = arithmetic_operator(expr)?;
         let op = expr.as_bytes()[i] as char;
         let left = expr[..i].trim();
@@ -1053,7 +1053,7 @@ impl<'e> TemplateEngine<'e> {
         }
     }
 
-    fn percent_of(vars: &HashMap<String, String>) -> f64 {
+    fn percent_of(vars: &FastMap<String, String>) -> f64 {
         vars.get("pct")
             .and_then(|s| s.trim().trim_end_matches('%').parse::<f64>().ok())
             .unwrap_or(0.0)
@@ -1146,9 +1146,10 @@ impl<'e> TemplateEngine<'e> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::utils::FastMapExt as _;
 
     fn render(template: &str, vars: &[(&str, &str)]) -> String {
-        let vars: HashMap<String, String> = vars
+        let vars: FastMap<String, String> = vars
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
@@ -1159,7 +1160,7 @@ mod tests {
     fn bar_thresholds_and_mono() {
         let bar = |pct: &str, yellow: usize, red: usize, mono: bool| {
             let engine = TemplateEngine::default().with_bar_options(yellow, red, mono, false);
-            let vars: HashMap<String, String> =
+            let vars: FastMap<String, String> =
                 [("pct".to_string(), pct.to_string())].into_iter().collect();
             engine.render("{bar_color}", &vars)
         };
@@ -1183,7 +1184,7 @@ mod tests {
     #[test]
     fn privacy_masks_env_identity() {
         let engine = TemplateEngine::default().with_bar_options(60, 85, false, true);
-        let vars = HashMap::new();
+        let vars = FastMap::new();
         assert_eq!(
             engine.render("{env(USER)}@{env(HOSTNAME)} {env(HOME)}", &vars),
             "***@*** ~"

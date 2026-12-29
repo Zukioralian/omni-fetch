@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // Shared /proc/loadavg snapshot with cpuusage.
     let snapshot = crate::utils::loadavg_bytes().and_then(|bytes| std::str::from_utf8(bytes).ok());
     let (l1, l5, l15) = match snapshot {
@@ -34,7 +34,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     };
 
     let display = format!("{}, {}, {}", l1, l5, l15);
-    let mut vars = HashMap::with_capacity(3);
+    let mut vars = FastMap::with_capacity(3);
     vars.insert("1m".into(), l1);
     vars.insert("5m".into(), l5);
     vars.insert("15m".into(), l15);

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 fn online_cpu_count(list: &str) -> Option<u64> {
     list.trim().split(',').try_fold(0u64, |count, range| {
@@ -26,7 +26,7 @@ fn estimate(loadavg: &str, cpus: u64) -> Option<u64> {
     Some((100.0 * load / cpus as f64).min(100.0).round() as u64)
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // Shared loadavg + cpu/online snapshots with loadavg/cpucache.
     let loadavg = std::str::from_utf8(crate::utils::loadavg_bytes()?).ok()?;
     // Match the system-wide load, not the affinity of this process. Fall back
@@ -37,7 +37,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         .or_else(|| u64::try_from(unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }).ok())?;
     let pct = estimate(loadavg, cpus)?.to_string();
     let display = format!("~{pct}%");
-    let vars = HashMap::from([
+    let vars = FastMap::from_array([
         ("pct".into(), pct.clone()),
         ("p".into(), pct.clone()),
         ("usage".into(), pct),

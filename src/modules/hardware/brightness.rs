@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut panels = Vec::new();
     let mut first_pct = None;
     let mut line = [0u8; 64];
@@ -40,7 +40,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
             .join(", ")
     };
 
-    let mut vars = HashMap::with_capacity(1);
+    let mut vars = FastMap::with_capacity(1);
     vars.insert("pct".into(), pct.to_string());
     Some((display, vars))
 }

@@ -1,19 +1,19 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // Shared parsed /proc/bus/input/devices snapshot with keyboard/mouse.
     collect_from_devices(crate::utils::input_devices()?)
 }
 
 // Kept as a testable entry point over explicit content.
 #[allow(dead_code)]
-pub fn collect_from_content(content: &str) -> Option<(String, HashMap<String, String>)> {
+pub fn collect_from_content(content: &str) -> Option<(String, FastMap<String, String>)> {
     collect_from_devices(&crate::utils::parse_input_devices(content))
 }
 
 fn collect_from_devices(
     devices: &[crate::utils::InputDevice],
-) -> Option<(String, HashMap<String, String>)> {
+) -> Option<(String, FastMap<String, String>)> {
     for device in devices {
         if device.has_handlers && (device.block_contains_mouse || device.block_contains_event) {
             for line in &device.name_lines {
@@ -28,7 +28,7 @@ fn collect_from_devices(
                     || lower.contains("pnp0c50")
                     || lower.contains("alps")
                 {
-                    let mut vars = HashMap::with_capacity(1);
+                    let mut vars = FastMap::with_capacity(1);
                     vars.insert("touchpad".into(), name.to_string());
                     return Some((name.to_string(), vars));
                 }

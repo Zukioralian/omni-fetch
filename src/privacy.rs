@@ -5,7 +5,7 @@
 //! and HTML/SVG export. See CONFIG.md ("Privacy") for the exact
 //! list of what is and is not masked.
 
-use std::collections::HashMap;
+use crate::utils::FastMap;
 use std::sync::OnceLock;
 
 pub const MASK: &str = "***";
@@ -27,14 +27,14 @@ fn is_secret_var(name: &str) -> bool {
 
 /// Mask one collected module result in place: the display value and
 /// every template variable. `id` is the module ID.
-pub fn mask_module(id: &str, value: &mut String, vars: &mut HashMap<String, String>) {
+pub fn mask_module(id: &str, value: &mut String, vars: &mut FastMap<String, String>) {
     mask_module_with_home(id, value, vars, home_dir());
 }
 
 fn mask_module_with_home(
     id: &str,
     value: &mut String,
-    vars: &mut HashMap<String, String>,
+    vars: &mut FastMap<String, String>,
     home: Option<&str>,
 ) {
     // Whole-value masks for modules whose display *is* the identity.
@@ -289,9 +289,9 @@ fn hex_groups_or_ipv4_tail(groups: &[&str]) -> bool {
 mod tests {
     use super::*;
 
-    fn masked(id: &str, value: &str, vars: &[(&str, &str)]) -> (String, HashMap<String, String>) {
+    fn masked(id: &str, value: &str, vars: &[(&str, &str)]) -> (String, FastMap<String, String>) {
         let mut value = value.to_string();
-        let mut vars: HashMap<String, String> = vars
+        let mut vars: FastMap<String, String> = vars
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();

@@ -2,11 +2,11 @@
 //! LZW-compressed indices. One still frame, no transparency.
 
 use super::Image;
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 pub fn encode(img: &Image) -> Vec<u8> {
     let palette = median_cut(img);
-    let mut cache: HashMap<[u8; 3], u8> = HashMap::new();
+    let mut cache: FastMap<[u8; 3], u8> = FastMap::new();
     let indices: Vec<u8> = img
         .px
         .as_chunks::<3>()
@@ -65,7 +65,7 @@ fn sq(a: u8, b: u8) -> u32 {
 /// Median cut over a colour histogram. Text screenshots have few
 /// distinct colours, so the exact palette usually fits untouched.
 fn median_cut(img: &Image) -> Vec<[u8; 3]> {
-    let mut hist: HashMap<[u8; 3], u32> = HashMap::new();
+    let mut hist: FastMap<[u8; 3], u32> = FastMap::new();
     for p in img.px.as_chunks::<3>().0 {
         *hist.entry([p[0], p[1], p[2]]).or_insert(0) += 1;
     }
@@ -141,7 +141,7 @@ fn lzw(indices: &[u8]) -> Vec<u8> {
         }
     };
 
-    let mut table: HashMap<(u16, u8), u16> = HashMap::new();
+    let mut table: FastMap<(u16, u8), u16> = FastMap::new();
     let mut next: u16 = 258;
     let mut size: u32 = 9;
     emit(&mut out, &mut acc, &mut bits, CLEAR, size);

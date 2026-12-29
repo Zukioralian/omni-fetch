@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // getenv bytes with trimmed &str views; only the winning value
     // is allocated. Presence-only probes do not allocate at all.
     let de = crate::utils::env_trimmed_str(c"XDG_CURRENT_DESKTOP")
@@ -24,5 +24,5 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         .or_else(|| {
             crate::utils::env_trimmed_str(c"COSMIC_VERSION").map(|_| "COSMIC".to_string())
         })?;
-    Some((de, HashMap::new()))
+    Some((de, FastMap::new()))
 }

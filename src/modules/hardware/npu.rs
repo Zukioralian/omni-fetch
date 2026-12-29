@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 /// NPU / accel devices from `/sys/class/accel` (DRM accel subsystem):
 /// AMD XDNA (`amdxdna`), Intel AI Boost (`intel_vpu`/`ivpu`), Qualcomm
@@ -74,7 +74,7 @@ fn read_u64_at(dirfd: i32, name: &[u8], suffix: &[u8]) -> u64 {
     crate::utils::parse_u64_bytes(&buf[..n]).unwrap_or(0)
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut devices: Vec<String> = Vec::new();
     let mut first_driver = String::new();
     let mut first_cores = 0u64;
@@ -154,7 +154,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         return None;
     }
     let display = devices.join(", ");
-    let mut vars = HashMap::with_capacity(4);
+    let mut vars = FastMap::with_capacity(4);
     vars.insert("name".into(), display.clone());
     if !first_driver.is_empty() {
         vars.insert("driver".into(), first_driver);

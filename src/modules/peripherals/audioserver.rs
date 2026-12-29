@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let uid = unsafe { libc::getuid() };
     // getenv bytes; invalid UTF-8 is treated as unset, as env::var did.
     let xdg_runtime = crate::utils::env_bytes(c"XDG_RUNTIME_DIR")
@@ -43,7 +43,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     pipewire_candidates.push(b"/run/pipewire-0".to_vec());
     pipewire_candidates.push(b"/run/pipewire/pipewire-0".to_vec());
     if exists_any(&pipewire_candidates) {
-        return Some(("PipeWire".into(), HashMap::new()));
+        return Some(("PipeWire".into(), FastMap::new()));
     }
 
     let pulse_env = crate::utils::env_bytes(c"PULSE_SERVER")
@@ -54,7 +54,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     }
     pulse_candidates.push(join(run_user.as_bytes(), b"pulse/native"));
     if pulse_env || exists_any(&pulse_candidates) {
-        Some(("PulseAudio".into(), HashMap::new()))
+        Some(("PulseAudio".into(), FastMap::new()))
     } else {
         None
     }

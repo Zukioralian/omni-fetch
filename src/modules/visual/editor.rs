@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::path::Path;
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let ed = crate::utils::env_trimmed_str(c"VISUAL")
         .or_else(|| crate::utils::env_trimmed_str(c"EDITOR"))?;
     let bin = ed.split_whitespace().next()?;
@@ -9,6 +9,6 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     if name.is_empty() {
         None
     } else {
-        Some((name, HashMap::new()))
+        Some((name, FastMap::new()))
     }
 }

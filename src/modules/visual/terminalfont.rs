@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 fn read_config(path: &[u8]) -> Option<String> {
     let mut buf = [0u8; 8192];
@@ -35,7 +35,7 @@ fn find_line(path: &[u8], prefix: &str) -> Option<String> {
     None
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let home = crate::utils::env_bytes(c"HOME")?;
 
     let kitty = join_home(home, b".config/kitty/kitty.conf");
@@ -78,8 +78,8 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     None
 }
 
-fn build(font: String) -> (String, HashMap<String, String>) {
-    let mut vars = HashMap::with_capacity(3);
+fn build(font: String) -> (String, FastMap<String, String>) {
+    let mut vars = FastMap::with_capacity(3);
     vars.insert("name".into(), font.clone());
     vars.insert("n".into(), font.clone());
     vars.insert("font".into(), font.clone());

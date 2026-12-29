@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 // Honest WM/compositor detection without external commands or D-Bus.
 //
@@ -309,7 +309,7 @@ fn detect(env: &EnvHints, scan: impl FnOnce(Option<Session>) -> Option<String>) 
     scan(session)
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let env = EnvHints {
         current_desktop: crate::utils::env_trimmed_str(c"XDG_CURRENT_DESKTOP"),
         session_desktop: crate::utils::env_trimmed_str(c"XDG_SESSION_DESKTOP"),
@@ -323,7 +323,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     };
     let session = env.session();
     let name = detect(&env, scan_proc)?;
-    let mut vars = HashMap::with_capacity(3);
+    let mut vars = FastMap::with_capacity(3);
     vars.insert("name".into(), name.clone());
     vars.insert("n".into(), name.clone());
     if let Some(session) = session {

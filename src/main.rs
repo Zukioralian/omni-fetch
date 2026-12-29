@@ -29,18 +29,18 @@ use template::TemplateEngine;
 use ui::renderer::Renderer;
 use ui::themes::THEMES;
 
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::env;
 use std::path::PathBuf;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-type Collected = Option<(String, HashMap<String, String>)>;
+type Collected = Option<(String, FastMap<String, String>)>;
 
 /// Cached data is either the full record or just the display value when no
 /// `[format]` template needs the raw variables.
 enum Fetched {
-    Full(String, HashMap<String, String>),
+    Full(String, FastMap<String, String>),
     Value(String),
 }
 
@@ -845,7 +845,7 @@ fn print_help() {
 /// prefetched module finishes after later inline modules.
 struct Slot<'a> {
     output: Option<ModuleOutput>,
-    cache_set: Option<(&'a str, String, HashMap<String, String>)>,
+    cache_set: Option<(&'a str, String, FastMap<String, String>)>,
     cache_negative: Option<&'a str>,
     timing: Option<(&'a str, Duration)>,
     unavailable: Option<&'static str>,
@@ -1069,7 +1069,7 @@ fn resolve_slot<'a>(
     if let Some(fetched) = collected {
         let (mut raw_val, mut vars) = match fetched {
             Fetched::Full(val, vars) => (val, vars),
-            Fetched::Value(val) => (val, HashMap::new()),
+            Fetched::Value(val) => (val, FastMap::new()),
         };
         // Privacy masking happens here, after the cache write above
         // captured the real value: the cache always stores real
@@ -1912,7 +1912,7 @@ fn main() {
                     id: "break",
                     key: String::new(),
                     value: String::new(),
-                    raw_data: HashMap::new(),
+                    raw_data: FastMap::new(),
                 }),
                 &mut cache,
                 cache_enabled,
@@ -1925,7 +1925,7 @@ fn main() {
                     id: "separator",
                     key: String::new(),
                     value: "─".repeat(24),
-                    raw_data: HashMap::new(),
+                    raw_data: FastMap::new(),
                 }),
                 &mut cache,
                 cache_enabled,
@@ -1939,7 +1939,7 @@ fn main() {
                     id: "colors",
                     key: key_label,
                     value: color_blocks.to_string(),
-                    raw_data: HashMap::new(),
+                    raw_data: FastMap::new(),
                 }),
                 &mut cache,
                 cache_enabled,
@@ -1966,7 +1966,7 @@ fn main() {
             let host_display = if cfg.title_fqdn { &fqdn } else { &host };
             // Vars exist for [format] templates and privacy masking;
             // the plain default title needs none of them.
-            let mut vars = HashMap::new();
+            let mut vars = FastMap::new();
             if fmt.is_some() || cfg.privacy {
                 vars.insert("user".to_string(), user.clone());
                 vars.insert("username".to_string(), user.clone());
@@ -2046,7 +2046,7 @@ fn main() {
                 collection.place(index, slot, &mut cache, cache_enabled);
                 continue;
             }
-            let mut vars = HashMap::new();
+            let mut vars = FastMap::new();
             let value = if mod_id == "custom" {
                 template_engine.render(&spec, &vars)
             } else {
@@ -2651,7 +2651,7 @@ mod tests {
     fn privacy_masks_output_but_cache_keeps_real_values() {
         let cfg = config("privacy = true\n[format]\nhost = \"{name} S/N {serial}\"\n");
         let engine = TemplateEngine::default().with_bar_options(60, 85, false, true);
-        let vars: HashMap<String, String> = [
+        let vars: FastMap<String, String> = [
             ("name".to_string(), "Latitude".to_string()),
             ("serial".to_string(), "ABC123XYZ".to_string()),
         ]

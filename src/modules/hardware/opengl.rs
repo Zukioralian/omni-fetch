@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 fn vendor_from_str(s: &[u8]) -> Option<&'static str> {
     use crate::utils::contains_ignore_ascii_case as contains;
@@ -37,7 +37,7 @@ fn process_manifest(dirfd: i32, name: &[u8], file_name: &[u8], vendors: &mut Vec
     }
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut vendors: Vec<String> = Vec::new();
 
     if let Some(files) = crate::utils::env_bytes(c"__EGL_VENDOR_LIBRARY_FILENAMES")
@@ -81,7 +81,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     }
     vendors.sort();
     let display = vendors.join(", ");
-    let mut vars = HashMap::with_capacity(2);
+    let mut vars = FastMap::with_capacity(2);
     vars.insert("drivers".into(), display.clone());
     vars.insert("count".into(), vendors.len().to_string());
     Some((display, vars))

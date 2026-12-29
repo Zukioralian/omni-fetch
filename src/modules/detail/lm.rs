@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     if !crate::utils::hwmon_dir_present() {
         return None;
     }
@@ -69,7 +69,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     if max_temp.is_none() && fan_count == 0 {
         return None;
     }
-    let mut vars = HashMap::with_capacity(4);
+    let mut vars = FastMap::with_capacity(4);
     let mut parts = Vec::new();
     if let Some(t) = max_temp {
         parts.push(format!("max {:.0}°C", t));

@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // getenv bytes; to_lowercase on the trimmed view only when set.
     // Note: the previous env::var value was not trimmed, so compare
     // the untrimmed lowercased value exactly as before.
@@ -32,7 +32,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     if server.is_empty() {
         return None;
     }
-    let mut vars = HashMap::with_capacity(2);
+    let mut vars = FastMap::with_capacity(2);
     vars.insert("server".to_string(), server.clone());
     vars.insert("s".to_string(), server.clone());
     Some((server, vars))

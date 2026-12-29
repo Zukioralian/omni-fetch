@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::fs;
 use std::fs::File;
 use std::io::Read;
@@ -1296,7 +1296,7 @@ struct SqliteDb<'a> {
     page_size: usize,
     usable: usize,
     /// Page number -> offset of the page image inside the WAL.
-    wal_pages: HashMap<u32, usize>,
+    wal_pages: FastMap<u32, usize>,
 }
 
 impl<'a> SqliteDb<'a> {
@@ -1323,7 +1323,7 @@ impl<'a> SqliteDb<'a> {
             wal: None,
             page_size,
             usable: page_size - reserved,
-            wal_pages: HashMap::new(),
+            wal_pages: FastMap::new(),
         };
         if let Some(wal) = wal {
             db.apply_wal(wal);
@@ -1762,7 +1762,7 @@ fn count_soar(home: &[u8]) -> usize {
         let id_column = sqlite_column_index(&sql, "pkg_id")?;
         let name_column = sqlite_column_index(&sql, "pkg_name")?;
         let installed_column = sqlite_column_index(&sql, "is_installed")?;
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = crate::utils::FastSet::default();
         db.for_each_row(root, &mut |row| {
             let installed = match row.get(installed_column) {
                 Some(SqlValue::Int(value)) => *value != 0,
@@ -2119,7 +2119,7 @@ fn count_nix(home: Option<&[u8]>) -> usize {
     count
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut display = String::new();
     // xbps (Void Linux)
     crate::utils::scan_dir_while(c"/var/db/xbps", |name, dirfd| {
@@ -2417,7 +2417,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     if display.is_empty() {
         None
     } else {
-        let mut vars = HashMap::with_capacity(1);
+        let mut vars = FastMap::with_capacity(1);
         vars.insert("count".into(), display.clone());
         Some((display, vars))
     }

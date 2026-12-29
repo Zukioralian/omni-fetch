@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::path::Path;
 
 /// Second whitespace-separated field of `/proc/<pid>/statm` (resident
@@ -239,7 +239,7 @@ fn rss_leader_with_budget(proc_dir: &Path, budget: usize) -> Option<(Leader, usi
 }
 
 #[allow(dead_code)] // kept as the module's standard collect() entry point
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     collect_with_budget(crate::utils::local_worker_budget())
 }
 
@@ -247,13 +247,13 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
 /// calling thread, from the process-wide affinity budget (see
 /// `utils::local_worker_budget`); main charges prefetch threads
 /// against the same budget before handing the remainder here.
-pub fn collect_with_budget(budget: usize) -> Option<(String, HashMap<String, String>)> {
+pub fn collect_with_budget(budget: usize) -> Option<(String, FastMap<String, String>)> {
     let page_size = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).ok()?;
     let (leader, count) = rss_leader_with_budget(Path::new("/proc"), budget)?;
     let rss = leader.pages.checked_mul(page_size)?;
     let formatted = crate::utils::format_bytes(rss);
     let display = format!("{} (PID {}) — {}", leader.name, leader.pid, formatted);
-    let vars = HashMap::from([
+    let vars = FastMap::from_array([
         ("name".into(), leader.name),
         ("pid".into(), leader.pid.to_string()),
         ("rss".into(), formatted),

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 fn parse_resolv(path: &str, servers: &mut Vec<String>) {
     // Stack buffer first, heap fallback only for oversized files;
@@ -25,7 +25,7 @@ fn parse_resolv(path: &str, servers: &mut Vec<String>) {
     }
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut servers = Vec::new();
     parse_resolv("/etc/resolv.conf", &mut servers);
 
@@ -52,7 +52,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         None
     } else {
         let display = servers.join(", ");
-        let mut vars = HashMap::with_capacity(1);
+        let mut vars = FastMap::with_capacity(1);
         vars.insert("dns".into(), display.clone());
         Some((display, vars))
     }

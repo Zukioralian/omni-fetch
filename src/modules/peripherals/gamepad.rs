@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut gamepads = Vec::new();
     let mut serials = Vec::new();
     let mut batteries = Vec::new();
@@ -73,7 +73,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     }
 
     let display = gamepads.join(", ");
-    let mut vars = HashMap::with_capacity(3);
+    let mut vars = FastMap::with_capacity(3);
     vars.insert("gamepad".into(), display.clone());
     if !serials.is_empty() {
         vars.insert("serial".into(), serials.join(", "));

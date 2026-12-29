@@ -1,10 +1,10 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // Shared power_supply snapshot with battery (scan + type).
     let dirfd = crate::utils::power_supply_dirfd();
     let mut displays = Vec::new();
-    let mut vars = HashMap::with_capacity(6);
+    let mut vars = FastMap::with_capacity(6);
     let mut line = [0u8; 128];
     let read = |name: &[u8], suffix: &[u8], line: &mut [u8; 128]| -> Option<String> {
         crate::utils::read_line_at(dirfd, name, suffix, line)

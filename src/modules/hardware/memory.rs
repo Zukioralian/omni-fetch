@@ -1,7 +1,7 @@
 use crate::utils;
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // Parsed meminfo snapshot shared with swap/physicalmemory.
     let info = utils::meminfo()?;
     let total = info.total;
@@ -32,12 +32,12 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     display.push_str("%)");
 
     if !crate::modules::collect_needs_vars() {
-        return Some((display, HashMap::new()));
+        return Some((display, FastMap::new()));
     }
 
     let free_fmt = utils::format_bytes(available);
     let pct_s = pct_s.to_owned();
-    let mut vars = HashMap::with_capacity(10);
+    let mut vars = FastMap::with_capacity(10);
     vars.insert("u".into(), used_fmt.clone());
     vars.insert("used".into(), used_fmt);
     vars.insert("t".into(), total_fmt.clone());

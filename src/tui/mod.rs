@@ -15,7 +15,7 @@
 //! logo/theme/border look exactly like a normal run without collecting
 //! any data (and never touching the network).
 
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -264,7 +264,7 @@ fn preview_lines(choices: &Choices, distro_id: &str) -> Vec<String> {
                 id,
                 key: info.map_or_else(|| id.to_string(), |m| m.default_key.to_string()),
                 value: placeholder_value(id, choices.no_color),
-                raw_data: HashMap::new(),
+                raw_data: FastMap::new(),
             }
         })
         .collect();

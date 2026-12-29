@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 fn read_gpu_file(path: &str) -> Option<String> {
     let mut buf = [0u8; 8192];
@@ -91,16 +91,16 @@ fn gpu_hidden(kind: GpuKind, hide_integrated: bool, hide_discrete: bool) -> bool
 }
 
 #[allow(dead_code)] // default-options entry point (AGENTS.md module contract)
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     collect_with_options(false, false)
 }
 
 pub fn collect_with_options(
     hide_integrated: bool,
     hide_discrete: bool,
-) -> Option<(String, HashMap<String, String>)> {
+) -> Option<(String, FastMap<String, String>)> {
     let mut gpus = Vec::new();
-    let mut vars = HashMap::with_capacity(3);
+    let mut vars = FastMap::with_capacity(3);
     let mut saw_pci_gpu = false;
     let dirfd = crate::utils::pci_dirfd();
 
@@ -174,7 +174,7 @@ pub fn collect_with_options(
     if gpus.is_empty() {
         None
     } else if !crate::modules::collect_needs_vars() {
-        Some((gpus.join(", "), HashMap::new()))
+        Some((gpus.join(", "), FastMap::new()))
     } else {
         Some((gpus.join(", "), vars))
     }

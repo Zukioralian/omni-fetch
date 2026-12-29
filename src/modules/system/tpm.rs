@@ -1,8 +1,8 @@
 use crate::utils::read_first_line;
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::fs;
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     if fs::metadata("/sys/class/tpm/tpm0").is_ok() {
         let major = read_first_line("/sys/class/tpm/tpm0/tpm_version_major");
         let version = match major.as_deref() {
@@ -14,7 +14,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         let desc = read_first_line("/sys/class/tpm/tpm0/device/description")
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| format!("TPM {}", version));
-        let mut vars = HashMap::with_capacity(1);
+        let mut vars = FastMap::with_capacity(1);
         vars.insert("version".into(), version);
         Some((desc, vars))
     } else {

@@ -1,8 +1,8 @@
 use super::read_smbios_value;
 use crate::utils::read_first_line;
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut vendor = read_smbios_value("bios_vendor").unwrap_or_default();
     let version = if let Some(v) = read_smbios_value("bios_version") {
         v
@@ -36,7 +36,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
             .trim()
             .to_string()
     };
-    let mut vars = HashMap::with_capacity(5);
+    let mut vars = FastMap::with_capacity(5);
     vars.insert("vendor".into(), vendor);
     vars.insert("version".into(), version);
     vars.insert("date".into(), date);

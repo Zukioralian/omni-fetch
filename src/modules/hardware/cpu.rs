@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 /// Reads CPU brand string directly via x86 CPUID instruction in pure inline assembly (~50 ns, 0 syscalls).
 #[cfg(target_arch = "x86_64")]
@@ -231,7 +231,7 @@ fn cpuid_physical_cores() -> Option<usize> {
     None
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut cpuinfo_cache: Option<CpuInfo> = None;
     let model = get_cpu_model_cpuid().or_else(|| {
         let info = read_cpuinfo()?;
@@ -277,9 +277,9 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     display.push_str(cores_s);
     display.push_str(" threads)");
     if !crate::modules::collect_needs_vars() {
-        return Some((display, HashMap::new()));
+        return Some((display, FastMap::new()));
     }
-    let mut vars = HashMap::with_capacity(12);
+    let mut vars = FastMap::with_capacity(12);
     vars.insert("name".into(), model.clone());
     vars.insert("n".into(), model);
     vars.insert("cores".into(), cores_s.to_owned());

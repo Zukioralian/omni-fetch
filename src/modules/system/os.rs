@@ -1,5 +1,5 @@
 use crate::utils;
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 #[allow(clippy::too_many_arguments)] // Output fields are independent and reused by fallback parsers.
 fn parse_os_release_into(
@@ -61,7 +61,7 @@ fn read_release(path: &std::ffi::CStr) -> Option<String> {
     }
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut name = String::new();
     let mut version = String::new();
     let mut version_id = String::new();
@@ -154,7 +154,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         base
     };
 
-    let mut vars = HashMap::with_capacity(12);
+    let mut vars = FastMap::with_capacity(12);
     vars.insert("n".into(), name.clone());
     vars.insert("name".into(), name);
     vars.insert("v".into(), version.clone());

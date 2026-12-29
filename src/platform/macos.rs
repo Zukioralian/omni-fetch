@@ -4,14 +4,14 @@
 
 use crate::modules::CollectContext;
 use crate::utils;
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::ffi::CStr;
 use std::mem::MaybeUninit;
 use std::ptr;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-type Collected = Option<(String, HashMap<String, String>)>;
+type Collected = Option<(String, FastMap<String, String>)>;
 
 // ---------------------------------------------------------------------------
 // FFI
@@ -599,7 +599,7 @@ fn dict_f64(dict: CfDictRef, key: &CStr) -> Option<f64> {
     }
 }
 
-fn iokit_props(class: &CStr, keys: &[&CStr]) -> Vec<HashMap<String, String>> {
+fn iokit_props(class: &CStr, keys: &[&CStr]) -> Vec<FastMap<String, String>> {
     iokit_scan(class, keys, false, false)
 }
 
@@ -608,7 +608,7 @@ fn iokit_scan(
     keys: &[&CStr],
     whole_only: bool,
     first_only: bool,
-) -> Vec<HashMap<String, String>> {
+) -> Vec<FastMap<String, String>> {
     let Some(cf) = cf_api() else {
         return Vec::new();
     };
@@ -638,7 +638,7 @@ fn iokit_scan(
         if obj == 0 {
             break;
         }
-        let mut row = HashMap::new();
+        let mut row = FastMap::new();
         let mut class_buf = [0u8; 128];
         if unsafe { IOObjectGetClass(obj, class_buf.as_mut_ptr().cast()) } == KERN_SUCCESS
             && let Some(n) = class_buf.iter().position(|&b| b == 0)
@@ -767,14 +767,14 @@ fn needs_vars() -> bool {
 }
 
 fn display_only(s: String) -> Collected {
-    Some((s, HashMap::new()))
+    Some((s, FastMap::new()))
 }
 
 fn with_vars(display: String, pairs: &[(&str, String)]) -> Collected {
     if !needs_vars() {
         return display_only(display);
     }
-    let mut vars = HashMap::with_capacity(pairs.len() + 2);
+    let mut vars = FastMap::with_capacity(pairs.len() + 2);
     for (k, v) in pairs {
         vars.insert((*k).into(), v.clone());
     }
@@ -1223,7 +1223,7 @@ fn cpu() -> Collected {
     if !needs_vars() {
         return display_only(display);
     }
-    let mut vars = HashMap::with_capacity(12);
+    let mut vars = FastMap::with_capacity(12);
     vars.insert("name".into(), model.clone());
     vars.insert("n".into(), model);
     vars.insert("cores".into(), cores_s.to_owned());
@@ -1887,7 +1887,7 @@ fn battery() -> Collected {
     let _list = CfRet(list);
     let n = unsafe { CFArrayGetCount(list) };
     let mut displays = Vec::new();
-    let mut vars = HashMap::new();
+    let mut vars = FastMap::new();
     for i in 0..n {
         let ps = unsafe { CFArrayGetValueAtIndex(list, i) };
         if ps.is_null() {
@@ -2169,7 +2169,7 @@ fn wifi() -> Collected {
         }
         libc::freeifaddrs(ifap);
         found.filter(|n| n == "en0").map(|n| {
-            let mut vars = HashMap::new();
+            let mut vars = FastMap::new();
             vars.insert("ssid".into(), n.clone());
             (n, vars)
         })

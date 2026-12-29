@@ -6,7 +6,7 @@
 //! [`collect_with`] / [`run_command`] instead of spawning a shell themselves,
 //! so the timeout and output cap below always apply.
 
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -32,7 +32,7 @@ const EXIT_DRAIN_GRACE: Duration = Duration::from_millis(100);
 /// Kept for the generic collector dispatch; use [`collect_with`] when the
 /// configured command text is available.
 #[allow(dead_code)] // Collector stub for generic dispatch.
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     None
 }
 
@@ -40,9 +40,9 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
 /// collectors do: the display value plus `val`/`value` template variables
 /// holding the same string.
 #[allow(dead_code)] // Public library API; the binary passes an explicit timeout.
-pub fn collect_with(spec: &str, timeout: Duration) -> Option<(String, HashMap<String, String>)> {
+pub fn collect_with(spec: &str, timeout: Duration) -> Option<(String, FastMap<String, String>)> {
     let value = run_command(spec, timeout)?;
-    let vars = HashMap::from([
+    let vars = FastMap::from_array([
         ("val".to_string(), value.clone()),
         ("value".to_string(), value.clone()),
     ]);

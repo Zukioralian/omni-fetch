@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::fmt::Write as _;
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut pools: Vec<(String, String)> = Vec::new();
     let mut line = [0u8; 128];
     let opened = crate::utils::scan_dir(c"/proc/spl/kstat/zfs", |name, dirfd| {
@@ -18,7 +18,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         return None;
     }
     pools.sort();
-    let mut vars = HashMap::with_capacity(2 + pools.len());
+    let mut vars = FastMap::with_capacity(2 + pools.len());
     let mut display = String::new();
     for (index, (name, state)) in pools.iter().enumerate() {
         if index > 0 {

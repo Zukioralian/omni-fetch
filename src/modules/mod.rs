@@ -24,7 +24,7 @@ pub mod system;
 pub mod visual;
 pub use collectors::*;
 
-use std::collections::HashMap;
+use crate::utils::FastMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModuleCategory {
@@ -72,7 +72,7 @@ pub struct ModuleOutput {
     pub id: &'static str,
     pub key: String,
     pub value: String,
-    pub raw_data: HashMap<String, String>,
+    pub raw_data: FastMap<String, String>,
 }
 
 pub const ALL_MODULES: &[ModuleInfo] = &[

@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut buf = [0u8; 4096];
     let content =
         crate::utils::read_file_at_cow(libc::AT_FDCWD, b"/proc/net/wireless", b"", &mut buf)?;
@@ -18,7 +18,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
                 quality,
                 signal
             );
-            let mut vars = HashMap::with_capacity(4);
+            let mut vars = FastMap::with_capacity(4);
             vars.insert("interface".into(), iface.trim().to_string());
             vars.insert("quality".into(), quality.to_string());
             vars.insert("signal".into(), signal.to_string());

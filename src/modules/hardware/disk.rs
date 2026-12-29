@@ -1,6 +1,6 @@
 use crate::utils;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 /// Device-selection options for `disk` (config `disk_folders`,
 /// `disk_show_removable`, `disk_show_btrfs_subvolumes`). The default
@@ -241,11 +241,11 @@ struct Entry {
 }
 
 #[allow(dead_code)] // default-options entry point (AGENTS.md module contract)
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     collect_with_options(DiskOptions::default())
 }
 
-pub fn collect_with_options(options: DiskOptions<'_>) -> Option<(String, HashMap<String, String>)> {
+pub fn collect_with_options(options: DiskOptions<'_>) -> Option<(String, FastMap<String, String>)> {
     // Shared /proc/mounts snapshot with btrfs.
     let mounts_str: &str = std::str::from_utf8(crate::utils::mounts_bytes()?).ok()?;
     // Only a handful of mounts pass the filters; linear Vec scans beat
@@ -398,7 +398,7 @@ pub fn collect_with_options(options: DiskOptions<'_>) -> Option<(String, HashMap
         .unwrap_or(&entries[0]);
     if !crate::modules::collect_needs_vars() && !options.age_vars {
         let displays: Vec<&str> = entries.iter().map(|entry| entry.display.as_str()).collect();
-        return Some((displays.join(", "), HashMap::new()));
+        return Some((displays.join(", "), FastMap::new()));
     }
     let mut vars = disk_vars(primary);
 
@@ -424,8 +424,8 @@ pub fn collect_with_options(options: DiskOptions<'_>) -> Option<(String, HashMap
     Some((displays.join(", "), vars))
 }
 
-fn disk_vars(primary: &Entry) -> HashMap<String, String> {
-    let mut vars = HashMap::with_capacity(10);
+fn disk_vars(primary: &Entry) -> FastMap<String, String> {
+    let mut vars = FastMap::with_capacity(10);
     vars.insert("m".into(), primary.mount.clone());
     vars.insert("mount".into(), primary.mount.clone());
     vars.insert("u".into(), primary.used_fmt.clone());

@@ -1,6 +1,6 @@
 use super::read_smbios_value;
 use crate::utils::read_first_line;
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 fn read_dt(path: &str) -> Option<String> {
     read_first_line(path)
@@ -11,7 +11,7 @@ fn read_dt(path: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut vendor = read_smbios_value("board_vendor").unwrap_or_default();
     let name = read_smbios_value("board_name")
         .or_else(|| read_dt("/sys/firmware/devicetree/base/smbios/smbios/baseboard/product"))
@@ -37,7 +37,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     } else {
         format!("{} {}", vendor, name)
     };
-    let mut vars = HashMap::with_capacity(4);
+    let mut vars = FastMap::with_capacity(4);
     vars.insert("name".into(), name);
     vars.insert("vendor".into(), vendor);
     if let Some(v) = read_smbios_value("board_version") {

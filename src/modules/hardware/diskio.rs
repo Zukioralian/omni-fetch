@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut dbuf = std::mem::MaybeUninit::<[u8; 16384]>::uninit();
     let heap_content;
     let content: &str = match crate::utils::read_small_file_uninit(c"/proc/diskstats", &mut dbuf) {
@@ -51,7 +51,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     display.push_str(&read_fmt);
     display.push_str(" / W: ");
     display.push_str(&write_fmt);
-    let mut vars = HashMap::with_capacity(5);
+    let mut vars = FastMap::with_capacity(5);
     vars.insert("read".into(), read_fmt);
     vars.insert("write".into(), write_fmt);
     vars.insert("total".into(), crate::utils::format_bytes(total));

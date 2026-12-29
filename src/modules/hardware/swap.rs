@@ -1,5 +1,5 @@
 use crate::utils::{self, parse_u64_bytes, read_small_file};
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 fn collect_proc_swaps() -> Option<(u64, u64)> {
     let mut buf = [0u8; 4096];
@@ -45,7 +45,7 @@ fn collect_meminfo() -> Option<(u64, u64)> {
     }
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let (used, total) = collect_proc_swaps().or_else(collect_meminfo)?;
     let pct = ((used as f64 / total as f64) * 100.0).round() as u64;
 
@@ -60,7 +60,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     display.push_str(utils::u64_to_ascii(pct, &mut pct_buf));
     display.push_str("%)");
 
-    let mut vars = HashMap::with_capacity(3);
+    let mut vars = FastMap::with_capacity(3);
     vars.insert("used".into(), used_fmt);
     vars.insert("total".into(), total_fmt);
     vars.insert("pct".into(), pct.to_string());

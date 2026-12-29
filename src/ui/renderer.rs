@@ -1064,7 +1064,7 @@ impl<'a> Renderer<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
+    use crate::utils::{FastMap, FastMapExt as _};
 
     fn render(config: &str) -> String {
         let cfg = Config::parse(config);
@@ -1074,13 +1074,13 @@ mod tests {
                 id: "title",
                 key: String::new(),
                 value: "user@host".into(),
-                raw_data: HashMap::new(),
+                raw_data: FastMap::new(),
             },
             ModuleOutput {
                 id: "os",
                 key: "OS".into(),
                 value: "TestOS".into(),
-                raw_data: HashMap::new(),
+                raw_data: FastMap::new(),
             },
         ];
         let mut out = String::new();
@@ -1176,13 +1176,13 @@ mod tests {
                 id: "os",
                 key: "OS".into(),
                 value: "TestOS".into(),
-                raw_data: HashMap::new(),
+                raw_data: FastMap::new(),
             },
             ModuleOutput {
                 id: "colors",
                 key: "Colors".into(),
                 value: "\x1b[30m██\x1b[31m██\x1b[0m".into(),
-                raw_data: HashMap::new(),
+                raw_data: FastMap::new(),
             },
         ];
         let mut out = String::new();
@@ -1211,7 +1211,7 @@ mod tests {
                 id: "os",
                 key: "OS".into(),
                 value: format!("v{i}"),
-                raw_data: HashMap::new(),
+                raw_data: FastMap::new(),
             })
             .collect();
         let mut out = String::new();
@@ -1275,7 +1275,7 @@ mod tests {
                 id: "os",
                 key: "OS".into(),
                 value: format!("v{i}"),
-                raw_data: HashMap::new(),
+                raw_data: FastMap::new(),
             })
             .collect();
         let mut out = String::new();
@@ -1308,13 +1308,13 @@ mod tests {
                 id: "title",
                 key: String::new(),
                 value: "user@host".into(),
-                raw_data: HashMap::new(),
+                raw_data: FastMap::new(),
             },
             ModuleOutput {
                 id: "os",
                 key: "OS".into(),
                 value: "TestOS".into(),
-                raw_data: HashMap::new(),
+                raw_data: FastMap::new(),
             },
         ];
         let mut out = String::new();
@@ -1531,7 +1531,7 @@ mod tests {
                 id: "os",
                 key: hidden.into(),
                 value: "TestOS".into(),
-                raw_data: HashMap::new(),
+                raw_data: FastMap::new(),
             }];
             let mut out = String::new();
             renderer.write_table(&mut out, "ubuntu", &items);

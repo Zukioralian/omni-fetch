@@ -5,7 +5,7 @@
 
 use super::ffi::*;
 use crate::utils;
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
 use std::ptr;
@@ -176,7 +176,7 @@ pub(super) fn wifi() -> Collected {
         }
     });
     ssid.map(|s| {
-        let mut vars = HashMap::new();
+        let mut vars = FastMap::new();
         vars.insert("ssid".into(), s.clone());
         (s, vars)
     })

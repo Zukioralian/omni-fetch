@@ -1,11 +1,11 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 fn non_empty_env(key: &std::ffi::CStr) -> String {
     crate::utils::env_trimmed_str(key)
         .map(str::to_string)
         .unwrap_or_default()
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut name = non_empty_env(c"XCURSOR_THEME");
     let mut size = non_empty_env(c"XCURSOR_SIZE");
 
@@ -76,7 +76,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         size.clone()
     };
 
-    let mut vars = HashMap::with_capacity(4);
+    let mut vars = FastMap::with_capacity(4);
     vars.insert("name".into(), name.clone());
     vars.insert("n".into(), name);
     vars.insert("size".into(), size.clone());

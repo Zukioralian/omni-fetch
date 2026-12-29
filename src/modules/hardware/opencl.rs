@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 fn process_icd(dirfd: i32, name: &[u8], file_name: &[u8], vendors: &mut Vec<String>) {
     let mut buf = [0u8; 4096];
@@ -45,7 +45,7 @@ fn process_icd(dirfd: i32, name: &[u8], file_name: &[u8], vendors: &mut Vec<Stri
     }
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut vendors: Vec<String> = Vec::new();
     let mut dirs: Vec<Vec<u8>> = vec![
         b"/etc/OpenCL/vendors".to_vec(),
@@ -81,7 +81,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     }
     vendors.sort();
     let display = vendors.join(", ");
-    let mut vars = HashMap::with_capacity(2);
+    let mut vars = FastMap::with_capacity(2);
     vars.insert("drivers".into(), display.clone());
     vars.insert("count".into(), vendors.len().to_string());
     Some((display, vars))

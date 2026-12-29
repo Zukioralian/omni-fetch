@@ -5,7 +5,7 @@
 use super::ffi::*;
 use super::process::process_rows;
 use super::smbios::parse_smbios;
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::fs;
 use std::mem::MaybeUninit;
 use std::path::{Path, PathBuf};
@@ -214,7 +214,7 @@ pub(super) fn uptime() -> Collected {
     if !needs_vars() {
         return display_only(display);
     }
-    let mut vars = HashMap::with_capacity(13);
+    let mut vars = FastMap::with_capacity(13);
     vars.insert("uptime".into(), display.clone());
     vars.insert("days".into(), days.to_string());
     vars.insert("d".into(), days.to_string());

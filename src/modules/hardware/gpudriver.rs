@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut drivers: Vec<String> = Vec::new();
     let dirfd = crate::utils::pci_dirfd();
 
@@ -43,7 +43,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     }
 
     let display = drivers.join(", ");
-    let mut vars = HashMap::with_capacity(1);
+    let mut vars = FastMap::with_capacity(1);
     vars.insert("driver".into(), display.clone());
     Some((display, vars))
 }

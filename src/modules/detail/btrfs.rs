@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 use std::ffi::CString;
 use std::mem::MaybeUninit;
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // Shared /proc/mounts snapshot with disk (/proc/self/mounts is
     // the same file).
     let mounts: &str = std::str::from_utf8(crate::utils::mounts_bytes()?).ok()?;
@@ -45,7 +45,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         let pct = used as f64 * 100.0 / total as f64;
         let used_fmt = crate::utils::format_bytes(used);
         let total_fmt = crate::utils::format_bytes(total);
-        let mut vars = HashMap::with_capacity(8);
+        let mut vars = FastMap::with_capacity(8);
         vars.insert("used".into(), used_fmt.clone());
         vars.insert("total".into(), total_fmt.clone());
         vars.insert("free".into(), crate::utils::format_bytes(avail));

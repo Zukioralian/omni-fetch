@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 fn first_existing(candidates: &[Vec<u8>]) -> Option<(String, String)> {
     // (path, file content)
@@ -29,7 +29,7 @@ fn join_home(home: &[u8], rel: &[u8]) -> Vec<u8> {
     path
 }
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let home = crate::utils::env_bytes(c"HOME")?;
     let candidates = [
         join_home(home, b".config/hypr/hyprpaper.conf"),
@@ -90,8 +90,8 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     None
 }
 
-fn build(path: String, source: &str) -> (String, HashMap<String, String>) {
-    let mut vars = HashMap::with_capacity(3);
+fn build(path: String, source: &str) -> (String, FastMap<String, String>) {
+    let mut vars = FastMap::with_capacity(3);
     vars.insert("wallpaper".into(), path.clone());
     vars.insert("path".into(), path.clone());
     vars.insert("source".into(), source.to_string());

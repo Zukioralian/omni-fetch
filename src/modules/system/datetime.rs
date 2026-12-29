@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     unsafe {
         let t = libc::time(std::ptr::null_mut());
         let tm = libc::localtime(&t);
@@ -19,7 +19,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
             return None;
         }
         let s = String::from_utf8_lossy(&buf[..len]).to_string();
-        let mut vars = HashMap::with_capacity(1);
+        let mut vars = FastMap::with_capacity(1);
         vars.insert("datetime".into(), s.clone());
         Some((s, vars))
     }

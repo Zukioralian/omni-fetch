@@ -1,7 +1,7 @@
 use crate::utils;
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
+pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // Shared physical-disk snapshot with diskio (scan + device check).
     let dirfd = utils::block_dirfd();
     let mut disks = Vec::new();
@@ -32,7 +32,7 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
         None
     } else {
         let display = disks.join(", ");
-        let mut vars = HashMap::with_capacity(1);
+        let mut vars = FastMap::with_capacity(1);
         vars.insert("disks".into(), display.clone());
         Some((display, vars))
     }
