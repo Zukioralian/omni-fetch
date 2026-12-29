@@ -38,7 +38,7 @@ fn mask_module_with_home(
     home: Option<&str>,
 ) {
     // Whole-value masks for modules whose display *is* the identity.
-    if id == "users" {
+    if id == "users" || id == "media" {
         *value = MASK.to_string();
     }
     // Collect exact secret strings first so they can also be scrubbed
@@ -60,7 +60,12 @@ fn mask_module_with_home(
                         | "full_user_name"
                         | "user_id"
                 ))
-            || (id == "users" && name == "user");
+            || (id == "users" && name == "user")
+            || (id == "media"
+                && matches!(
+                    name.as_str(),
+                    "title" | "artist" | "album" | "url" | "val" | "value"
+                ));
         if secret && val.len() >= 4 {
             secrets.push(val.clone());
         }
@@ -81,6 +86,11 @@ fn mask_module_with_home(
                         | "user_id"
                 ))
             || (id == "users" && name == "user")
+            || (id == "media"
+                && matches!(
+                    name.as_str(),
+                    "title" | "artist" | "album" | "url" | "val" | "value"
+                ))
         {
             *val = MASK.to_string();
         } else {
@@ -92,7 +102,7 @@ fn mask_module_with_home(
             }
         }
     }
-    if id != "users" {
+    if id != "users" && id != "media" {
         *value = scrub_with_home(value, home);
         for secret in &secrets {
             if value.contains(secret.as_str()) {

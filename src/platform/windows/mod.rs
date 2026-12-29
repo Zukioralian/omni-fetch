@@ -1,8 +1,11 @@
 //! Windows collectors: kernel32/ntdll/advapi32 plus lazy LoadLibrary
-//! for DXGI/SetupAPI/PDH/iphlpapi/ws2_32. No extra crates. The default
-//! table stays on RtlGetVersion, registry, GetTickCount64,
-//! GlobalMemoryStatusEx, Toolhelp32, SMBIOS, and drive letters — no
-//! COM, WMI, DXGI, SetupAPI, or PDH unless those modules are selected.
+//! for DXGI/SetupAPI/iphlpapi/ws2_32, and — only when their modules
+//! are selected — combase (SMTC media), dxva2 (DDC/CI brightness),
+//! and advapi32 PerfLib/WMI-block entry points (cputemp/brightness).
+//! No extra crates. The default table stays on RtlGetVersion,
+//! registry, GetTickCount64, GlobalMemoryStatusEx, Toolhelp32,
+//! SMBIOS, and drive letters — no COM, WMI, DXGI, SetupAPI, or
+//! PerfLib unless those modules are selected.
 
 mod cpu;
 mod detail;
@@ -11,6 +14,7 @@ mod display;
 mod ffi;
 mod gpu;
 mod hid;
+mod media;
 mod memory;
 mod network;
 mod power;
@@ -39,6 +43,13 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
         "chassis" => system::chassis(),
         "tpm" => system::tpm(),
         "uptime" => system::uptime(),
+        // No honest Windows analogue: fastfetch is nosupport here
+        // too. The PDH "Processor Queue Length" counter is an
+        // instantaneous ready-queue length, not the 1/5/15-minute
+        // exponentially damped runnable+uninterruptible average
+        // loadavg means on Unix, and synthesizing the three windows
+        // would need a resident sampler this one-shot fetch is not.
+        // The registry already marks loadavg unix-only.
         "loadavg" => None,
         "processes" => system::processes(),
         "packages" => system::packages(),
@@ -67,7 +78,7 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
 
         "cpu" => cpu::cpu(),
         "cpucache" => cpu::cpucache(),
-        "cputemp" => None,
+        "cputemp" => cpu::cputemp(),
         "cpuusage" => cpu::cpuusage(),
         "gpu" => gpu::gpu(ctx.gpu_hide_integrated, ctx.gpu_hide_discrete),
         "gpudriver" => gpu::gpudriver(),
@@ -79,8 +90,8 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
         "disk" => disk::disk(ctx),
         "physicaldisk" => disk::physicaldisk(),
         "physicalmemory" => memory::physicalmemory(),
-        "diskio" => None,
-        "brightness" => None,
+        "diskio" => disk::diskio(),
+        "brightness" => display::brightness(),
         "battery" => power::battery(),
         "poweradapter" => power::poweradapter(),
         "powerprofile" => power::powerprofile(),
@@ -136,6 +147,22 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
         "top" => detail::top(),
         "command" => None,
         "custom" => None,
+        // SMTC via combase, only when media is enabled (mirrors the
+        // Linux MPRIS dispatcher and its timeout budget).
+        "media" => {
+            if ctx.is_media_enabled {
+                media::media(ctx.media_timeout_ms)
+            } else {
+                None
+            }
+        }
+        "player" => {
+            if ctx.is_media_enabled {
+                media::player(ctx.media_timeout_ms)
+            } else {
+                None
+            }
+        }
         "quote" => detail::quote(ctx.quotes_file),
         "git" => detail::git(),
         "devenv" => detail::devenv(),
@@ -151,6 +178,8 @@ mod tests {
     ) -> crate::modules::CollectContext<'a> {
         crate::modules::CollectContext {
             is_network_enabled: false,
+            is_media_enabled: false,
+            media_timeout_ms: 250,
             values_override: values,
             weather_ip: "",
             weather_host: "",
@@ -219,7 +248,16 @@ mod tests {
         assert!(super::collect("btrfs", &ctx).is_none());
         assert!(super::collect("zpool", &ctx).is_none());
         assert!(super::collect("lm", &ctx).is_none());
+        // loadavg has no Windows analogue (see collect()); cputemp,
+        // diskio, and brightness are hardware-dependent (no thermal
+        // zone / virtual-only disks / no DDC panel on many hosts),
+        // so only their absence of panics is exercised by the
+        // all-modules sweep below.
         assert!(super::collect("loadavg", &ctx).is_none());
+        // Media is gated: with is_media_enabled=false neither module
+        // may touch SMTC/combase.
+        assert!(super::collect("media", &ctx).is_none());
+        assert!(super::collect("player", &ctx).is_none());
         for id in ["btrfs", "zpool", "lm"] {
             assert!(
                 !crate::modules::available_on_host(id),

@@ -18,24 +18,25 @@ pub fn collect() -> Option<(String, HashMap<String, String>)> {
     let used = total.saturating_sub(available);
     let pct = ((used as u128 * 100 + (total as u128 / 2)) / total as u128) as u64;
     let mut pct_buf = [0u8; 24];
-    let pct_s = utils::u64_to_ascii(pct, &mut pct_buf).to_owned();
+    let pct_s = utils::u64_to_ascii(pct, &mut pct_buf);
 
     let used_fmt = utils::format_bytes(used);
     let total_fmt = utils::format_bytes(total);
-    let free_fmt = utils::format_bytes(available);
     let mut display =
         String::with_capacity(used_fmt.len() + 3 + total_fmt.len() + 2 + pct_s.len() + 2);
     display.push_str(&used_fmt);
     display.push_str(" / ");
     display.push_str(&total_fmt);
     display.push_str(" (");
-    display.push_str(&pct_s);
+    display.push_str(pct_s);
     display.push_str("%)");
 
     if !crate::modules::collect_needs_vars() {
         return Some((display, HashMap::new()));
     }
 
+    let free_fmt = utils::format_bytes(available);
+    let pct_s = pct_s.to_owned();
     let mut vars = HashMap::with_capacity(10);
     vars.insert("u".into(), used_fmt.clone());
     vars.insert("used".into(), used_fmt);

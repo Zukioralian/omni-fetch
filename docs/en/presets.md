@@ -35,7 +35,7 @@ Names are case-insensitive. An optional `.toml` or `.TOML` suffix is accepted. `
 
 These names describe module selections, not compatibility modes or byte-for-byte copies of other tools. A selected module may have nothing to report on the current machine. On macOS, `--all` also drops `btrfs`, `zpool`, and `lm`, which have no Darwin collector. Windows drops those three plus `loadavg`.
 
-`--all` always selects the built-in `all`; `--fast` always selects the built-in `minimal`. Neither resolves user files. `all` doesn't include `publicip` or `weather`. `--network` enables network requests and adds those two modules when the selection doesn't come from `-m`:
+`--all` always selects the built-in `all`; `--fast` always selects the built-in `minimal`. Neither resolves user files. `all` doesn't include `publicip`, `weather`, `media`, or `player`, on purpose. `--all` means every *local* module: counting network modules in it would be silly — they aren't local system information, they generate traffic to external services and depend on them answering. Media is excluded for a different reason: now-playing requires a D-Bus call to another process, which doesn't fit the project philosophy of reading local kernel interfaces and system files directly. Both pairs stay behind their explicit flags, `--network` and `--media`. `--network` enables network requests and adds those two modules when the selection doesn't come from `-m`:
 
 ```sh
 omni-fetch --all --network

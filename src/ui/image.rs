@@ -1,7 +1,10 @@
-//! Image logos: hand the image file to the terminal, no decoder.
+//! Image logos: hand the image file to the terminal, or render it
+//! as text when the terminal has no graphics protocol.
 //!
-//! Two protocols are supported, both of which let the terminal decode
-//! the image itself:
+//! Four protocols are supported. Kitty and iTerm2 let the terminal
+//! decode the image itself; sixel and chafa need pixels, so they
+//! use the built-in PNG decoder in [`super::sixel`] and the GIF/APNG
+//! decoders in [`super::animation`]:
 //!
 //! * kitty graphics protocol (kitty, Ghostty, WezTerm): APC `_G`
 //!   sequences, PNG transmitted directly (`f=100,t=d`) as base64 in
@@ -11,10 +14,21 @@
 //! * iTerm2 inline images (iTerm2, WezTerm): OSC 1337 `File=` with
 //!   base64 payload; the terminal decodes PNG/JPEG/GIF itself.
 //!
-//! Sixel is deliberately not implemented: it needs the pixels, i.e. a
-//! PNG/JPEG decoder, which this project does not carry (libc + std
-//! only). Terminals that only speak sixel (foot, mlterm, ...) get the
-//! regular ASCII logo, as does every unsupported or non-tty output.
+//! * sixel (foot, mlterm, contour, WezTerm, xterm with sixel): DCS
+//!   sequence from our own PNG decoder + sixel encoder, palette up
+//!   to 256 colours, cursor saved/restored around it. GIF/APNG show
+//!   their first frame.
+//! * chafa (any truecolor terminal): the image rendered as braille
+//!   and half-block text cells with truecolor SGR, see
+//!   [`super::chafa`]. This is the `auto` fallback when no graphics
+//!   protocol is detected, including inside tmux. GIF/APNG show
+//!   their first frame.
+//!
+//! Animated GIF/APNG logos animate on kitty: frames are decoded,
+//! composited, uploaded with `a=f`, and the terminal plays them
+//! itself (`a=a`), so playback continues after omni-fetch exits.
+//! iTerm2 decodes and animates GIF/APNG on its own. Non-tty output
+//! gets the ASCII logo.
 //!
 //! This module is only touched when an image was actually requested
 //! (`--image` or the `image` config key); the default run performs no
@@ -34,6 +48,8 @@ pub const MAX_ROWS: usize = 100;
 pub enum Protocol {
     Kitty,
     Iterm2,
+    Sixel,
+    Chafa,
 }
 
 /// What the user asked for (`--image-protocol` / `image_protocol`).
@@ -43,6 +59,8 @@ pub enum ProtocolChoice {
     Auto,
     Kitty,
     Iterm2,
+    Sixel,
+    Chafa,
     /// Explicitly off: always the ASCII logo.
     None,
 }
@@ -53,6 +71,8 @@ impl ProtocolChoice {
             "auto" => Some(Self::Auto),
             "kitty" => Some(Self::Kitty),
             "iterm2" | "iterm" => Some(Self::Iterm2),
+            "sixel" => Some(Self::Sixel),
+            "chafa" | "blocks" | "braille" => Some(Self::Chafa),
             "none" | "off" => Some(Self::None),
             _ => None,
         }
@@ -69,6 +89,10 @@ pub struct ImageLogo {
     pub escape: String,
     pub cols: usize,
     pub rows: usize,
+    /// Chafa text lines, when the logo is rendered as terminal
+    /// cells instead of a graphics escape. The renderer interleaves
+    /// these with the table rows; `escape` is empty then.
+    pub text_lines: Option<Vec<String>>,
 }
 
 /// Why an explicitly requested image was not used. Intentional
@@ -89,7 +113,10 @@ impl std::fmt::Display for ImageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::UnsupportedTerminal => {
-                write!(f, "terminal does not support kitty/iTerm2 images")
+                write!(
+                    f,
+                    "terminal does not support kitty/iTerm2/sixel/chafa images"
+                )
             }
             Self::Unreadable(path, err) => {
                 write!(f, "could not read image {}: {err}", path.display())
@@ -102,11 +129,25 @@ impl std::fmt::Display for ImageError {
             ),
             Self::UnsupportedFormat(path, Protocol::Kitty) => write!(
                 f,
-                "image {} is not a PNG (the kitty protocol transmits PNG only)",
+                "image {} is not a PNG, GIF or APNG the built-in decoders accept",
                 path.display()
             ),
             Self::UnsupportedFormat(path, Protocol::Iterm2) => {
                 write!(f, "image {} is not a PNG, JPEG or GIF", path.display())
+            }
+            Self::UnsupportedFormat(path, Protocol::Sixel) => {
+                write!(
+                    f,
+                    "image {} is not a PNG, GIF or APNG the built-in decoders accept",
+                    path.display()
+                )
+            }
+            Self::UnsupportedFormat(path, Protocol::Chafa) => {
+                write!(
+                    f,
+                    "image {} is not a PNG, GIF or APNG the built-in decoders accept",
+                    path.display()
+                )
             }
         }
     }
@@ -140,6 +181,18 @@ pub fn detect_protocol(get: impl Fn(&str) -> Option<String>) -> Option<Protocol>
     {
         return Some(Protocol::Iterm2);
     }
+    // Sixel-only terminals: foot and mlterm advertise themselves in
+    // TERM; contour and rio likewise. WezTerm is claimed by kitty
+    // above (exact cell sizing), xterm is not claimed: most xterm
+    // builds in the wild have sixel compiled out or disabled.
+    if term.contains("foot")
+        || term.contains("mlterm")
+        || term.contains("contour")
+        || term_program.eq_ignore_ascii_case("contour")
+        || term.contains("rio")
+    {
+        return Some(Protocol::Sixel);
+    }
     None
 }
 
@@ -151,9 +204,21 @@ fn env_get(name: &str) -> Option<String> {
 /// Resolve the requested choice to a concrete protocol.
 fn resolve(choice: ProtocolChoice, get: impl Fn(&str) -> Option<String>) -> Option<Protocol> {
     match choice {
-        ProtocolChoice::Auto => detect_protocol(get),
+        // No graphics protocol detected (plain terminal, tmux):
+        // chafa text cells work everywhere truecolor does. Only a
+        // dumb terminal gets no image at all.
+        ProtocolChoice::Auto => {
+            let term = get("TERM").unwrap_or_default().to_ascii_lowercase();
+            if term == "dumb" {
+                None
+            } else {
+                Some(detect_protocol(&get).unwrap_or(Protocol::Chafa))
+            }
+        }
         ProtocolChoice::Kitty => Some(Protocol::Kitty),
         ProtocolChoice::Iterm2 => Some(Protocol::Iterm2),
+        ProtocolChoice::Sixel => Some(Protocol::Sixel),
+        ProtocolChoice::Chafa => Some(Protocol::Chafa),
         ProtocolChoice::None => None,
     }
 }
@@ -263,45 +328,167 @@ pub fn base64_encode(data: &[u8]) -> String {
     out
 }
 
-/// kitty graphics protocol, direct PNG transmission.
-/// `a=T` transmit+display, `f=100` PNG, `t=d` direct, `c`/`r` cell
-/// size, `C=1` do not move the cursor, `q=2` suppress the terminal's
-/// OK/error reply (it would otherwise land in the shell prompt).
-/// Payload is base64 in chunks of at most 4096 chars, `m=1` on all
-/// but the last chunk.
-pub fn kitty_escape(png: &[u8], cols: usize, rows: usize) -> String {
+/// Append one kitty graphics transmission: `control` is the
+/// comma-separated control data without the chunking `m` key, which
+/// is appended here. Payload is base64 in chunks of at most 4096
+/// chars (3072 input bytes, a multiple of 3, so only the final
+/// chunk can carry padding), `m=1` on all but the last chunk.
+fn kitty_transmit(out: &mut String, control: &str, data: &[u8]) {
     use std::fmt::Write as _;
-    // Encode straight into the output buffer, 3072 input bytes at a
-    // time: that is exactly 4096 base64 chars with no padding (3072 is
-    // a multiple of 3), so only the final chunk can carry padding and
-    // the output is byte-identical to chunking a full base64 string,
-    // without allocating or copying that string.
-    let payload_len = png.len().div_ceil(3) * 4;
-    let mut out = String::with_capacity(payload_len + payload_len / 4096 * 16 + 48);
-    let mut chunks = png.chunks(3072).peekable();
+    let mut chunks = data.chunks(3072).peekable();
     let mut first = true;
     while let Some(chunk) = chunks.next() {
         let more = u8::from(chunks.peek().is_some());
         if first {
-            let _ = write!(
-                out,
-                "\x1b_Ga=T,f=100,t=d,c={cols},r={rows},C=1,q=2,m={more};"
-            );
+            let _ = write!(out, "\x1b_G{control},m={more};");
             first = false;
         } else {
             let _ = write!(out, "\x1b_Gm={more};");
         }
-        base64_encode_into(chunk, &mut out);
+        base64_encode_into(chunk, out);
         out.push_str("\x1b\\");
     }
     if first {
         // Empty payload: still emit one well-formed sequence.
-        let _ = write!(
-            out,
-            "\x1b_Ga=T,f=100,t=d,c={cols},r={rows},C=1,q=2,m=0;\x1b\\"
+        let _ = write!(out, "\x1b_G{control},m=0;\x1b\\");
+    }
+}
+
+/// kitty graphics protocol, direct PNG transmission.
+/// `a=T` transmit+display, `f=100` PNG, `t=d` direct, `c`/`r` cell
+/// size, `C=1` do not move the cursor, `q=2` suppress the terminal's
+/// OK/error reply (it would otherwise land in the shell prompt).
+pub fn kitty_escape(png: &[u8], cols: usize, rows: usize) -> String {
+    let payload_len = png.len().div_ceil(3) * 4;
+    let mut out = String::with_capacity(payload_len + payload_len / 4096 * 16 + 48);
+    kitty_transmit(
+        &mut out,
+        &format!("a=T,f=100,t=d,c={cols},r={rows},C=1,q=2"),
+        png,
+    );
+    out
+}
+
+/// kitty graphics protocol, raw RGBA transmission (`f=32`), for
+/// decoded GIF/APNG frames and single-frame fallbacks.
+pub fn kitty_rgba_escape(image: &super::sixel::RgbaImage, cols: usize, rows: usize) -> String {
+    let payload_len = image.pixels.len().div_ceil(3) * 4;
+    let mut out = String::with_capacity(payload_len + payload_len / 4096 * 16 + 64);
+    kitty_transmit(
+        &mut out,
+        &format!(
+            "a=T,f=32,t=d,s={},v={},c={cols},r={rows},C=1,q=2",
+            image.width, image.height
+        ),
+        &image.pixels,
+    );
+    out
+}
+
+/// Total composited pixels uploaded for one animation. Frames are
+/// downscaled to fit, so a long or large GIF still animates instead
+/// of falling back to a static frame.
+const MAX_ANIMATION_PIXELS: u64 = 8_388_608;
+
+/// Frame pixel size for an animation shown in `cols` x `rows` cells:
+/// fit the nominal 10x20 cell box without upscaling, then halve
+/// until all frames fit the upload budget.
+fn animation_frame_size(
+    width: u32,
+    height: u32,
+    cols: usize,
+    rows: usize,
+    frames: usize,
+) -> (u32, u32) {
+    let box_w = (cols * 10) as u32;
+    let box_h = (rows * 20) as u32;
+    let (mut w, mut h) = (width, height);
+    if w > box_w || h > box_h {
+        // Scale to fit, preserving aspect (integer, at least 1px).
+        if u64::from(w) * u64::from(box_h) > u64::from(h) * u64::from(box_w) {
+            h = (u64::from(h) * u64::from(box_w) / u64::from(w)).max(1) as u32;
+            w = box_w;
+        } else {
+            w = (u64::from(w) * u64::from(box_h) / u64::from(h)).max(1) as u32;
+            h = box_h;
+        }
+    }
+    while u64::from(w) * u64::from(h) * frames.max(1) as u64 > MAX_ANIMATION_PIXELS
+        && (w > 1 || h > 1)
+    {
+        w = (w / 2).max(1);
+        h = (h / 2).max(1);
+    }
+    (w, h)
+}
+
+/// Animated kitty logo: root frame transmitted and displayed
+/// (`a=T` with an image id), remaining frames uploaded with `a=f`
+/// and their gaps (`z`), the root gap set with `a=a,r=1`, then
+/// terminal-driven playback started with `a=a,s=3`. The terminal
+/// keeps animating after omni-fetch exits. `loop_count` follows
+/// GIF/APNG semantics: 0 loops forever, otherwise that many plays
+/// (kitty `v` is plays + 1, with `v=1` meaning forever).
+pub fn kitty_animation_escape(
+    anim: &super::animation::AnimatedImage,
+    cols: usize,
+    rows: usize,
+    image_id: u32,
+) -> Option<String> {
+    use std::fmt::Write as _;
+    if anim.frames.len() < 2 || image_id == 0 {
+        return None;
+    }
+    let (fw, fh) = animation_frame_size(anim.width, anim.height, cols, rows, anim.frames.len());
+    let resized: Vec<super::sixel::RgbaImage> = anim
+        .frames
+        .iter()
+        .map(|frame| super::animation::resize_nearest(&frame.image, fw, fh))
+        .collect::<Option<Vec<_>>>()?;
+    let payload_len: usize = resized
+        .iter()
+        .map(|frame| frame.pixels.len().div_ceil(3) * 4)
+        .sum();
+    let mut out = String::with_capacity(payload_len + payload_len / 4096 * 16 + 256);
+    kitty_transmit(
+        &mut out,
+        &format!("a=T,i={image_id},f=32,t=d,s={fw},v={fh},c={cols},r={rows},C=1,q=2"),
+        &resized[0].pixels,
+    );
+    for (frame, image) in anim.frames.iter().zip(&resized).skip(1) {
+        kitty_transmit(
+            &mut out,
+            &format!(
+                "a=f,i={image_id},f=32,t=d,s={fw},v={fh},z={},X=1,q=2",
+                frame.delay_ms
+            ),
+            &image.pixels,
         );
     }
-    out
+    // Root frame gap, then start looping playback.
+    let _ = write!(
+        out,
+        "\x1b_Ga=a,i={image_id},r=1,z={},q=2\x1b\\",
+        anim.frames[0].delay_ms
+    );
+    let loops = if anim.loop_count == 0 {
+        1
+    } else {
+        anim.loop_count.saturating_add(1)
+    };
+    let _ = write!(out, "\x1b_Ga=a,i={image_id},s=3,v={loops},q=2\x1b\\");
+    Some(out)
+}
+
+/// A fresh kitty image id, so an animated logo does not replace an
+/// image an earlier run left in the same terminal.
+fn fresh_image_id() -> u32 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let id = (nanos ^ u64::from(std::process::id()) << 32) as u32 & 0x7fff_ffff;
+    if id == 0 { 1 } else { id }
 }
 
 /// iTerm2 inline image: OSC 1337. `width`/`height` are in cells;
@@ -385,22 +572,83 @@ fn prepare_with_env(
         Err(err) => return Err(ImageError::Unreadable(path, err)),
     }
     let data = std::fs::read(&path).map_err(|err| ImageError::Unreadable(path.clone(), err))?;
+    let animated_format = super::animation::is_gif(&data) || super::animation::is_apng(&data);
     let decodable = match protocol {
-        Protocol::Kitty => is_png(&data),
+        Protocol::Kitty | Protocol::Sixel | Protocol::Chafa => {
+            is_png(&data) || super::animation::is_gif(&data)
+        }
         Protocol::Iterm2 => is_iterm2_decodable(&data),
     };
     if !decodable {
         return Err(ImageError::UnsupportedFormat(path, protocol));
     }
-    let (cols, rows) = resolve_size(cols, rows, png_dimensions(&data));
+    let dimensions = png_dimensions(&data).or_else(|| super::animation::gif_dimensions(&data));
+    let (cols, rows) = resolve_size(cols, rows, dimensions);
+    let mut text_lines = None;
     let escape = match protocol {
-        Protocol::Kitty => kitty_escape(&data, cols, rows),
+        Protocol::Kitty => {
+            if animated_format {
+                // GIF/APNG: decode and let the terminal animate.
+                // Over the decoder caps, the first frame still shows.
+                match super::animation::decode_animation(&data) {
+                    Some(anim) if anim.frames.len() > 1 => {
+                        match kitty_animation_escape(&anim, cols, rows, fresh_image_id()) {
+                            Some(escape) => escape,
+                            None => return Err(ImageError::UnsupportedFormat(path, protocol)),
+                        }
+                    }
+                    Some(anim) => kitty_rgba_escape(&anim.frames[0].image, cols, rows),
+                    None => match super::animation::decode_first_frame(&data) {
+                        Some(frame) => kitty_rgba_escape(&frame, cols, rows),
+                        None => return Err(ImageError::UnsupportedFormat(path, protocol)),
+                    },
+                }
+            } else {
+                kitty_escape(&data, cols, rows)
+            }
+        }
         Protocol::Iterm2 => iterm2_escape(&data, cols, rows),
+        Protocol::Sixel => {
+            let escape = if animated_format {
+                super::animation::decode_first_frame(&data)
+                    .and_then(|frame| super::sixel::encode_sixel(&frame, cols, rows))
+            } else {
+                super::sixel::sixel_escape(&data, cols, rows)
+            };
+            match escape {
+                Some(escape) => escape,
+                None => return Err(ImageError::UnsupportedFormat(path, protocol)),
+            }
+        }
+        Protocol::Chafa => {
+            let image = if animated_format {
+                super::animation::decode_first_frame(&data)
+            } else {
+                super::sixel::decode_png(&data)
+            };
+            match image.and_then(|image| super::chafa::encode_chafa(&image, cols, rows)) {
+                Some(lines) => {
+                    text_lines = Some(lines);
+                    String::new()
+                }
+                None => return Err(ImageError::UnsupportedFormat(path, protocol)),
+            }
+        }
     };
-    // Auto-detection declines inside tmux, so this only wraps an
-    // explicitly chosen protocol.
-    let escape = if in_tmux { wrap_tmux(&escape) } else { escape };
-    Ok(Some(ImageLogo { escape, cols, rows }))
+    // Auto-detection declines inside tmux (chafa needs no
+    // passthrough), so this only wraps an explicitly chosen
+    // graphics protocol.
+    let escape = if in_tmux && protocol != Protocol::Chafa {
+        wrap_tmux(&escape)
+    } else {
+        escape
+    };
+    Ok(Some(ImageLogo {
+        escape,
+        cols,
+        rows,
+        text_lines,
+    }))
 }
 
 /// Is stdout a terminal? Only called when an image was requested.
@@ -554,9 +802,16 @@ mod tests {
             detect_protocol(env(&[("LC_TERMINAL", "iTerm2")])),
             Some(Protocol::Iterm2)
         );
-        // Plain terminals and sixel-only terminals: ASCII fallback.
+        // Plain terminals: ASCII fallback. Sixel terminals detect.
         assert_eq!(detect_protocol(env(&[("TERM", "xterm-256color")])), None);
-        assert_eq!(detect_protocol(env(&[("TERM", "foot")])), None);
+        assert_eq!(
+            detect_protocol(env(&[("TERM", "foot")])),
+            Some(Protocol::Sixel)
+        );
+        assert_eq!(
+            detect_protocol(env(&[("TERM", "mlterm-256color")])),
+            Some(Protocol::Sixel)
+        );
         assert_eq!(detect_protocol(env(&[])), None);
         // tmux hides the outer terminal: auto declines even in kitty.
         assert_eq!(
@@ -617,10 +872,39 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        // Unsupported terminal: error (caller warns + ASCII).
+        // Plain terminal: auto falls back to chafa text cells.
         let plain = env(&[("TERM", "xterm-256color")]);
+        let logo = prepare_with_env(
+            &png,
+            Some(4),
+            Some(2),
+            ProtocolChoice::Auto,
+            true,
+            false,
+            &plain,
+        )
+        .unwrap()
+        .expect("chafa image");
+        assert!(logo.escape.is_empty());
+        assert_eq!(logo.text_lines.as_ref().map(Vec::len), Some(2));
+        // Inside tmux auto also lands on chafa (no passthrough).
+        let tmux_plain = env(&[("TMUX", "/tmp/tmux,1,0"), ("TERM", "tmux-256color")]);
+        let logo = prepare_with_env(
+            &png,
+            Some(4),
+            Some(2),
+            ProtocolChoice::Auto,
+            true,
+            false,
+            &tmux_plain,
+        )
+        .unwrap()
+        .expect("chafa image in tmux");
+        assert!(logo.text_lines.is_some());
+        // A dumb terminal is the one unsupported case left.
+        let dumb = env(&[("TERM", "dumb")]);
         assert!(matches!(
-            prepare_with_env(&png, None, None, ProtocolChoice::Auto, true, false, &plain),
+            prepare_with_env(&png, None, None, ProtocolChoice::Auto, true, false, &dumb),
             Err(ImageError::UnsupportedTerminal)
         ));
         // Missing file.
@@ -688,5 +972,103 @@ mod tests {
         .expect("image");
         assert!(logo.escape.starts_with("\x1b]1337;"));
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn kitty_animation_escape_frames_and_control() {
+        let anim = super::super::animation::decode_animation(include_bytes!(
+            "../../tests/fixtures/anim.gif"
+        ))
+        .expect("gif");
+        let esc = kitty_animation_escape(&anim, 4, 2, 42).expect("escape");
+        // Root frame displayed with the image id, second frame
+        // uploaded with its gap, root gap set, playback started
+        // looping forever (GIF loop count 0 -> kitty v=1).
+        assert!(
+            esc.contains("\x1b_Ga=T,i=42,f=32,t=d,s=4,v=2,c=4,r=2,C=1,q=2,m=0;"),
+            "{esc:?}"
+        );
+        assert!(
+            esc.contains("\x1b_Ga=f,i=42,f=32,t=d,s=4,v=2,z=200,X=1,q=2,m=0;"),
+            "{esc:?}"
+        );
+        assert!(
+            esc.contains("\x1b_Ga=a,i=42,r=1,z=100,q=2\x1b\\"),
+            "{esc:?}"
+        );
+        assert!(esc.ends_with("\x1b_Ga=a,i=42,s=3,v=1,q=2\x1b\\"), "{esc:?}");
+        // Single-frame and zero-id animations are rejected.
+        let mut one = anim.clone();
+        one.frames.truncate(1);
+        assert!(kitty_animation_escape(&one, 4, 2, 42).is_none());
+        assert!(kitty_animation_escape(&anim, 4, 2, 0).is_none());
+    }
+
+    #[test]
+    fn prepare_animated_gif_and_apng() {
+        let kitty = env(&[("TERM", "xterm-kitty")]);
+        for (name, bytes) in [
+            (
+                "anim.gif",
+                include_bytes!("../../tests/fixtures/anim.gif").as_slice(),
+            ),
+            (
+                "anim.png",
+                include_bytes!("../../tests/fixtures/anim.png").as_slice(),
+            ),
+        ] {
+            let path = std::env::temp_dir().join(format!(
+                "omni-fetch-image-test-{}-{name}",
+                std::process::id()
+            ));
+            std::fs::write(&path, bytes).unwrap();
+            // Kitty: terminal-driven animation.
+            let logo = prepare_with_env(
+                &path,
+                Some(4),
+                Some(2),
+                ProtocolChoice::Kitty,
+                true,
+                false,
+                &kitty,
+            )
+            .unwrap()
+            .expect("animated image");
+            assert!(logo.escape.contains("a=f,i="), "{name}: {:?}", logo.escape);
+            assert!(logo.escape.contains("a=a,i="), "{name}");
+            assert!(logo.escape.contains(",s=3,"), "{name}");
+            // Sixel and chafa: static first frame.
+            let logo = prepare_with_env(
+                &path,
+                Some(4),
+                Some(2),
+                ProtocolChoice::Sixel,
+                true,
+                false,
+                &kitty,
+            )
+            .unwrap()
+            .expect("sixel first frame");
+            assert!(logo.escape.starts_with("\x1b7\x1bP"), "{name}");
+            let logo = prepare_with_env(
+                &path,
+                Some(4),
+                Some(2),
+                ProtocolChoice::Chafa,
+                true,
+                false,
+                &kitty,
+            )
+            .unwrap()
+            .expect("chafa first frame");
+            let lines = logo.text_lines.expect("chafa lines");
+            assert_eq!(lines.len(), 2, "{name}");
+            assert!(
+                lines[0].contains("\x1b[38;2;255;0;0m"),
+                "{name}: {:?}",
+                lines[0]
+            );
+            std::fs::remove_file(&path).ok();
+        }
     }
 }

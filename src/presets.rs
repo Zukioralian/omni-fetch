@@ -509,6 +509,9 @@ fn normalize_preset_name(name: &str) -> Option<&str> {
 /// `preset = modern` bases itself on the built-in `modern`.
 fn find_user_preset_file(name: &str, dirs: &[PathBuf], exclude: &[PathBuf]) -> Option<PathBuf> {
     let excluded = |path: &Path| {
+        if exclude.is_empty() {
+            return false;
+        }
         let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         exclude.contains(&canon)
     };
@@ -752,8 +755,9 @@ pub fn list_user_presets(dirs: &[PathBuf]) -> Vec<UserPresetInfo> {
     }
     found.sort_by(|a, b| {
         a.name
-            .to_ascii_lowercase()
-            .cmp(&b.name.to_ascii_lowercase())
+            .bytes()
+            .map(|c| c.to_ascii_lowercase())
+            .cmp(b.name.bytes().map(|c| c.to_ascii_lowercase()))
     });
     found
 }

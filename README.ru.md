@@ -4,20 +4,20 @@
 
 [English](README.md)
 
-В реестре 86 модулей: система и загрузка, рабочий стол и терминал, оборудование, периферия, сеть, накопители и свои строки. Linux, macOS и Windows собраны как отдельные `cfg(target_os)`, не как Linux с заплатками. omni-fetch рисует компактную таблицу в терминале. JSON, SVG и HTML идут отдельными режимами. Код на Rust. Внешняя зависимость одна, крейт `libc`.
+В реестре 89 модулей: система и загрузка, рабочий стол и терминал, оборудование, периферия, сеть, накопители и свои строки. Linux, macOS и Windows собраны как отдельные `cfg(target_os)`, не как Linux с заплатками. omni-fetch рисует компактную таблицу в терминале. JSON идет отдельным режимом, а `--export` пишет SVG, HTML, PNG, JPG, GIF, BMP, PPM или обычный текст. Код на Rust. Внешняя зависимость одна, крейт `libc`.
 
-В [релизах](https://github.com/Zukioralian/omni-fetch/releases) лежат Linux-тарболы, `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon) и `omni-fetch-windows-x86_64-msvc.zip`. Intel Mac в этот дроп не входит: собирай из исходников. В v0.1.1 архивы ещё назывались `omnifetch-*`.
+В [релизах](https://github.com/Zukioralian/omni-fetch/releases) лежат Linux-тарболы (x86-64 и aarch64), `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), `omni-fetch-macos-x86_64.tar.gz` (Intel Mac) и `omni-fetch-windows-x86_64-msvc.zip`. В v0.1.1 архивы ещё назывались `omnifetch-*`.
 
 ## Возможности
 
 <img src="docs/images/banner-feature-grid.svg" alt="Возможности omni-fetch">
 
 - Таблица с темами, градиентами, рамкой, значками Nerd Font и подписями строк на русском или английском.
-- JSON для скриптов, SVG или HTML, если снимок нужно куда-то отдать.
-- ASCII-логотипы дистрибутивов и картинки в терминалах с протоколом Kitty или iTerm2; остальные получают текстовый логотип.
+- JSON для скриптов. `--export shot.png` (или `.svg`, `.html`, `.jpg`, `.gif`, `.bmp`, `.ppm`, `.txt`), если снимок нужно куда-то отдать. Энкодеры встроенные, без image-крейта.
+- ASCII-логотипы дистрибутивов, свой ASCII-арт из файла (`--logo-file`) и картинки через Kitty graphics, iTerm2 images или sixel; остальные терминалы получают chafa-рендер символами брайля и полублоками. Анимированные GIF/APNG-логотипы крутятся на kitty и iTerm2.
 - Встроенные пресеты вроде `minimal`, `hardware`, `detailed`, `fastfetch`. Свои файлы пресетов лежат в каталоге конфигурации.
-- Конфиг в подмножестве TOML: шаблоны значений, полосы прогресса, условные блоки, единицы измерения.
-- Сессионный кэш в `/dev/shm` на Linux, в `/tmp` на macOS и в `%TEMP%\omni-fetch` на Windows. Сетевые модули только с `--network`. `--privacy` маскирует поля для скриншотов.
+- Конфиг в подмножестве TOML: шаблоны значений, полосы прогресса, условные блоки, единицы измерения. JSON-схема (`omni-fetch.schema.json` или `--print-config-schema`) дает редактору автодополнение и проверку.
+- Сессионный кэш в `/dev/shm` на Linux, в `/tmp` на macOS и в `%TEMP%\omni-fetch` на Windows. Сетевые модули только с `--network`, media/player только с `--media`; ни та, ни другая пара не попадает в `--all` (сетевые строки — не локальная информация, а now-playing требует вызова D-Bus, что вне философии чтения локальных файлов). `--privacy` маскирует поля для скриншотов.
 
 Модули читают локальные интерфейсы ядра и системные файлы. В сеть ходят только `publicip` и `weather`. Без `--network` запросы не уходят, но свежая запись из кэша всё равно может попасть в вывод. Ограничения кэша и приватности лежат в разделе [Конфигурация](docs/ru/configuration.md).
 
@@ -30,7 +30,9 @@
 | Архив | Где бежит |
 | --- | --- |
 | `omni-fetch-linux-x86_64-musl-stable.tar.gz` | Linux x86-64, статическая musl |
+| `omni-fetch-linux-aarch64-musl-stable.tar.gz` | Linux arm64, статическая musl |
 | `omni-fetch-macos-aarch64.tar.gz` | macOS arm64 |
+| `omni-fetch-macos-x86_64.tar.gz` | macOS x86-64 (Intel) |
 | `omni-fetch-windows-x86_64-msvc.zip` | Windows x86-64 |
 
 GNU- и musl-сборки Linux и суммы лежат на [странице релизов](https://github.com/Zukioralian/omni-fetch/releases).
@@ -57,17 +59,17 @@ omni-fetch --privacy
 omni-fetch --config ~/.config/omni-fetch/config.toml --check-config
 ```
 
-Полный список флагов печатает `omni-fetch --help`. Команды `omni-fetch --list-modules`, `--list-presets` и `--list-themes` показывают идентификаторы, пресеты и палитры, которые знает бинарник.
+Полный список флагов печатает `omni-fetch --help`. Команды `omni-fetch --list-modules`, `--list-presets`, `--list-themes` и `--list-logos` показывают идентификаторы, пресеты, палитры и встроенные логотипы, которые знает бинарник. Man-страница лежит в `docs/man/omni-fetch.1`.
 
 ## Конфигурация
 
 Файл настроек необязателен. Обычный путь: `~/.config/omni-fetch/config.toml` на Unix и `%APPDATA%\omni-fetch\config.toml` на Windows. Другой файл выбирают через `$OMNI_FETCH_CONFIG`, `$XDG_CONFIG_HOME` или `--config`. Короткий пример:
 
 ```toml
-modules = [title, separator, os, kernel, memory, disk, colors]
+modules = ["title", "separator", "os", "kernel", "memory", "disk", "colors"]
 
 [style]
-theme = nord
+theme = "nord"
 
 [format]
 memory = "{used} / {total} {bar} {pct}%"
@@ -81,6 +83,7 @@ memory = "{used} / {total} {bar} {pct}%"
 | --- | --- |
 | [Конфигурация](docs/ru/configuration.md) | Поиск файла, синтаксис, параметры, сеть, единицы, кэш и приватность |
 | [Шаблоны](docs/ru/templates.md) | Выражения, фильтры, полосы, условия, арифметика и проверка |
+| [Экспорт и логотипы](docs/ru/export.md) | Форматы экспорта, свой ASCII-логотип, схема для редактора |
 | [Пресеты](docs/ru/presets.md) | Встроенные наборы, пользовательские файлы, порядок выбора и слияние |
 | [Сборка](docs/ru/building.md) | Обычная и статическая сборка, проверки и замеры |
 | [Замеры](docs/ru/benchmarking.md) | C-харнесс запуска, сверка stdout и `--timing` |

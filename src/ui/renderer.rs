@@ -42,6 +42,12 @@ pub struct Renderer<'a> {
     /// `ui::image`); the default run never touches this beyond the
     /// `is_some` checks in `write_table`.
     pub image: Option<crate::ui::image::ImageLogo>,
+    /// Custom ASCII art from `--logo-file` / `logo_file`, loaded by
+    /// `main`. Replaces the distro logo as-is: no oversized downgrade
+    /// to a mini variant (the user picked this art), though a side
+    /// logo that leaves no room for the text on a narrow terminal is
+    /// still dropped. `None` on the default path.
+    pub custom_logo: Option<Logo>,
     /// ASCII logo padding from `logo_padding_*` (see `Config`).
     /// Defaults (0 / 3 / 0 / `None`) reproduce the historical layout
     /// byte for byte. Image logos ignore these: their column is the
@@ -57,8 +63,9 @@ pub struct Renderer<'a> {
     /// pipes, files, JSON and export. `main` fills this with a single
     /// `TIOCGWINSZ` ioctl, and only when a logo may be shown or
     /// linewrap clipping was requested; `None` disables both the
-    /// narrow-terminal logo downgrade and the DECAWM escapes, so
-    /// non-terminal output is byte-identical to before.
+    /// narrow-terminal logo downgrade and the DECAWM escapes. The
+    /// oversized-logo downgrade (see `MAX_LOGO_LINES`) applies
+    /// either way.
     pub terminal_width: Option<usize>,
 }
 
@@ -70,6 +77,26 @@ pub struct Renderer<'a> {
 /// default padding that keeps the full logo down to ~81 cells and
 /// the mini logo down to ~60.
 pub const MIN_TEXT_WIDTH: usize = 40;
+
+/// Largest normal logo shown as-is. A handful of embedded logos are
+/// outliers (Void is 36 lines × 82 cells, OpenBSD 43 × 100, against a
+/// median of 18 × 39 over all 479 normal logos): beside the default
+/// 14-row table they dominate the output and push the text column far
+/// right even on a wide terminal, where the narrow-terminal downgrade
+/// below never fires. A normal logo taller than this many lines or
+/// wider than this many cells is replaced by the same distro's mini
+/// variant when one exists, on any output (terminal, pipe, export);
+/// without a mini variant the art is kept rather than swapped for a
+/// generic logo. At these caps 13 of 479 logos downgrade (11 have a
+/// mini); common tall logos (Ubuntu 30 × 55, Fedora 30 × 60, NixOS
+/// 30 × 65) stay full-size.
+pub const MAX_LOGO_LINES: usize = 32;
+pub const MAX_LOGO_WIDTH: usize = 65;
+
+/// True when a logo is an oversized outlier (see [`MAX_LOGO_LINES`]).
+pub fn logo_oversized(line_count: usize, max_width: usize) -> bool {
+    line_count > MAX_LOGO_LINES || max_width > MAX_LOGO_WIDTH
+}
 
 /// Which logo variant fits a terminal of a known width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,13 +243,59 @@ pub fn char_cell_width(c: char) -> usize {
     }
 }
 
+/// True when `bytes[i..i + 32]` are all printable ASCII (0x20..=0x7E).
+/// Caller must have detected AVX2 and checked the length.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn printable_ascii_32(bytes: &[u8], i: usize) -> bool {
+    use core::arch::x86_64::*;
+    let lo = _mm256_set1_epi8(0x1F);
+    let hi = _mm256_set1_epi8(0x7F);
+    let mask: u32;
+    // SAFETY: see the caller contract above. Scratch registers are
+    // named explicitly so they cannot alias the key operands.
+    unsafe {
+        core::arch::asm!(
+            "vmovdqu ymm0, [{p}]",
+            "vpcmpgtb ymm1, ymm0, {lo}",
+            "vpcmpgtb ymm2, {hi}, ymm0",
+            "vpand ymm1, ymm1, ymm2",
+            "vpmovmskb {mask:e}, ymm1",
+            p = in(reg) bytes.as_ptr().add(i),
+            lo = in(ymm_reg) lo,
+            hi = in(ymm_reg) hi,
+            out("ymm0") _, out("ymm1") _, out("ymm2") _,
+            mask = lateout(reg) mask,
+            options(pure, readonly, nostack)
+        );
+    }
+    mask == u32::MAX
+}
+
 pub fn string_cell_width(s: &str) -> usize {
     let bytes = s.as_bytes();
     let len = bytes.len();
     let mut i = 0;
     let mut width = 0;
 
+    // AVX2 inline asm checks 32 printable-ASCII bytes per iteration
+    // instead of SSE2's 16. Measured on printable runs: 96 B 5.8 -> 5.3
+    // ns, 256 B 13.8 -> 9.6 ns, but 64 B loses (4.3 -> 4.8 ns) once
+    // feature detection is included, so only long strings take this
+    // path and detection runs once per call, not per chunk.
+    #[cfg(target_arch = "x86_64")]
+    let avx2 = len >= 96 && is_x86_feature_detected!("avx2");
+
     while i < len {
+        #[cfg(target_arch = "x86_64")]
+        if avx2 && i + 32 <= len {
+            let all_printable_ascii = unsafe { printable_ascii_32(bytes, i) };
+            if all_printable_ascii {
+                width += 32;
+                i += 32;
+                continue;
+            }
+        }
         #[cfg(target_arch = "x86_64")]
         if i + 16 <= len {
             let all_printable_ascii = unsafe {
@@ -368,6 +441,7 @@ impl<'a> Renderer<'a> {
             },
             title_part_styles,
             image: None,
+            custom_logo: None,
             logo_padding_left: cfg.logo_padding_left,
             logo_padding_right: cfg.logo_padding_right,
             logo_padding_top: cfg.logo_padding_top,
@@ -377,9 +451,10 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    /// Turns colour off after construction (HTML/SVG export renders
-    /// without ANSI and strips any escapes embedded in values, which is
-    /// byte-equivalent to stripping a coloured render).
+    /// Turns colour off after construction. Export no longer uses
+    /// this (it translates SGR to span/tspan styles); kept for tests
+    /// that pin the no-colour rendering.
+    #[cfg(test)]
     pub fn disable_color(&mut self) {
         // An image escape must never reach HTML/SVG export either.
         self.image = None;
@@ -451,6 +526,22 @@ impl<'a> Renderer<'a> {
                 Self::write_top_image(out, image);
                 for item in items {
                     self.append_row(out, item, key_style, reset);
+                    out.push('\n');
+                }
+            } else if let Some(lines) = &image.text_lines {
+                // Chafa: the logo is text cells, so interleave its
+                // lines with the rows instead of reserving the
+                // column with spaces (which would erase them).
+                let max_lines = image.rows.max(items.len());
+                for line_idx in 0..max_lines {
+                    match lines.get(line_idx) {
+                        Some(line) => out.push_str(line),
+                        None => push_spaces(out, image.cols),
+                    }
+                    if let Some(item) = items.get(line_idx) {
+                        push_spaces(out, 3);
+                        self.append_row(out, item, key_style, reset);
+                    }
                     out.push('\n');
                 }
             } else {
@@ -541,12 +632,16 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    fn load_logo_variant(&self, distro_id: &str, mini: bool) -> (Logo, &'static str) {
-        let id_for_logo = if matches!(self.logo_mode, "auto" | "mini" | "top") {
+    fn id_for_logo<'b>(&'b self, distro_id: &'b str) -> &'b str {
+        if matches!(self.logo_mode, "auto" | "mini" | "top") {
             distro_id
         } else {
             self.logo_mode
-        };
+        }
+    }
+
+    fn load_logo_variant(&self, distro_id: &str, mini: bool) -> (Logo, &'static str) {
+        let id_for_logo = self.id_for_logo(distro_id);
         let fallback = get_logo(id_for_logo);
         let logo = logos::load_logo(id_for_logo, mini).unwrap_or_else(|| {
             Logo::from_static_lines(if mini { fallback.mini } else { fallback.full })
@@ -557,16 +652,53 @@ impl<'a> Renderer<'a> {
         (logo, color)
     }
 
-    /// The logo to render, after the narrow-terminal downgrade.
-    /// Without a known terminal width (pipe, JSON, export, tests)
-    /// this is always the requested logo, exactly as before. On a
-    /// terminal too narrow for it, the mini variant of the same
-    /// distro is tried; if that does not fit either, `None` drops
-    /// the logo. An explicitly requested distro ID downgrades the
-    /// same way; `logo = mini` can only drop, never upgrade.
+    /// The same distro's real mini logo, if one exists. Unlike
+    /// `load_logo_variant` this never substitutes the generic
+    /// fallback art: an oversized logo without a mini variant keeps
+    /// its own art instead of turning into a different distro.
+    fn load_real_mini(&self, distro_id: &str) -> Option<Logo> {
+        logos::load_logo_exact(self.id_for_logo(distro_id), true)
+    }
+
+    /// The logo to render, after the oversized and narrow-terminal
+    /// downgrades. An oversized normal logo (see [`MAX_LOGO_LINES`],
+    /// e.g. Void at 36 × 82) becomes the same distro's mini variant
+    /// on any output, wide terminal and pipe included; without a
+    /// mini variant it is kept as-is. Without a known terminal
+    /// width (pipe, JSON, export, tests) nothing else changes. On a
+    /// terminal too narrow for the result, the mini variant of the
+    /// same distro is tried; if that does not fit either, `None`
+    /// drops the logo. An explicitly requested distro ID downgrades
+    /// the same way; `logo = mini` can only drop, never upgrade.
     fn resolve_logo(&self, distro_id: &str, top: bool) -> Option<(Logo, &'static str)> {
+        if let Some(logo) = &self.custom_logo {
+            let color = self.theme.map_or("\x1b[36m", |theme| theme.accent_color);
+            if !top
+                && let Some(term_width) = self.terminal_width
+                && term_width
+                    < logo_needed_width(
+                        self.logo_padding_left,
+                        logo.max_width,
+                        self.logo_padding_right,
+                        false,
+                    )
+            {
+                return None;
+            }
+            return Some((logo.clone(), color));
+        }
         let mini = self.logo_mode == "mini";
-        let (logo, color) = self.load_logo_variant(distro_id, mini);
+        let (mut logo, color) = self.load_logo_variant(distro_id, mini);
+        let mut is_mini = mini;
+        if !mini
+            && logo_oversized(logo.line_count, logo.max_width)
+            && let Some(mini_logo) = self.load_real_mini(distro_id)
+            && mini_logo.line_count < logo.line_count
+            && mini_logo.max_width < logo.max_width
+        {
+            logo = mini_logo;
+            is_mini = true;
+        }
         let Some(term_width) = self.terminal_width else {
             return Some((logo, color));
         };
@@ -576,7 +708,7 @@ impl<'a> Renderer<'a> {
         if term_width >= needed(logo.max_width) {
             return Some((logo, color));
         }
-        if mini {
+        if is_mini {
             return None;
         }
         let (mini_logo, mini_color) = self.load_logo_variant(distro_id, true);
@@ -595,6 +727,14 @@ impl<'a> Renderer<'a> {
     /// image origin, so `rows` newlines move below the image and one
     /// more leaves the blank separator line the ASCII top logo has.
     fn write_top_image(out: &mut String, image: &crate::ui::image::ImageLogo) {
+        if let Some(lines) = &image.text_lines {
+            for line in lines {
+                out.push_str(line);
+                out.push('\n');
+            }
+            out.push('\n');
+            return;
+        }
         out.push_str(&image.escape);
         for _ in 0..=image.rows {
             out.push('\n');
@@ -865,6 +1005,13 @@ impl<'a> Renderer<'a> {
             // escaping, and they are always char boundaries.
             const HEX: &[u8; 16] = b"0123456789abcdef";
             buf.push('"');
+            // Fast path: nothing to escape (the common case) copies
+            // in one go; the compiler vectorizes this prescan.
+            if text.bytes().all(|b| b >= 0x20 && b != b'"' && b != b'\\') {
+                buf.push_str(text);
+                buf.push('"');
+                return;
+            }
             let bytes = text.as_bytes();
             let mut start = 0usize;
             for (i, &b) in bytes.iter().enumerate() {
@@ -1050,6 +1197,7 @@ mod tests {
             escape: "<IMG>".to_string(),
             cols,
             rows,
+            text_lines: None,
         });
         let items: Vec<ModuleOutput> = (0..item_count)
             .map(|i| ModuleOutput {
@@ -1099,12 +1247,52 @@ mod tests {
             escape: "<IMG>".into(),
             cols: 10,
             rows: 2,
+            text_lines: None,
         });
         renderer.disable_color();
         assert!(renderer.image.is_none());
     }
 
+    #[test]
+    fn chafa_text_lines_interleave_with_rows() {
+        let cfg = Config::parse("color = false\n");
+        let mut renderer = Renderer::new(&cfg, None, None);
+        renderer.image = Some(crate::ui::image::ImageLogo {
+            escape: String::new(),
+            cols: 2,
+            rows: 2,
+            text_lines: Some(vec!["AB".to_string(), "CD".to_string()]),
+        });
+        let items: Vec<ModuleOutput> = (0..3)
+            .map(|i| ModuleOutput {
+                id: "os",
+                key: "OS".into(),
+                value: format!("v{i}"),
+                raw_data: HashMap::new(),
+            })
+            .collect();
+        let mut out = String::new();
+        renderer.write_table(&mut out, "ubuntu", &items);
+        assert_eq!(out, "AB   OS: v0\nCD   OS: v1\n     OS: v2\n", "{out:?}");
+        // Top layout prints the lines, then a blank separator.
+        let cfg = Config::parse("logo = top\ncolor = false\n");
+        let mut renderer = Renderer::new(&cfg, None, None);
+        renderer.image = Some(crate::ui::image::ImageLogo {
+            escape: String::new(),
+            cols: 2,
+            rows: 2,
+            text_lines: Some(vec!["AB".to_string(), "CD".to_string()]),
+        });
+        let mut out = String::new();
+        renderer.write_table(&mut out, "ubuntu", &items[..1]);
+        assert_eq!(out, "AB\nCD\n\nOS: v0\n", "{out:?}");
+    }
+
     fn render_cfg(config: &str, terminal_width: Option<usize>) -> String {
+        render_cfg_distro(config, terminal_width, "ubuntu")
+    }
+
+    fn render_cfg_distro(config: &str, terminal_width: Option<usize>, distro: &str) -> String {
         let cfg = Config::parse(config);
         let mut renderer = Renderer::new(&cfg, None, None);
         renderer.terminal_width = terminal_width;
@@ -1123,7 +1311,7 @@ mod tests {
             },
         ];
         let mut out = String::new();
-        renderer.write_table(&mut out, "ubuntu", &items);
+        renderer.write_table(&mut out, distro, &items);
         out
     }
 
@@ -1246,6 +1434,57 @@ mod tests {
         assert_ne!(mid_top, render_cfg("logo = top\ncolor = false\n", None));
         let narrow_top = render_cfg("logo = top\ncolor = false\n", Some(mini.max_width - 1));
         assert_eq!(narrow_top, "user@host\nOS: TestOS\n");
+    }
+
+    #[test]
+    fn oversized_logo_downgrades_to_mini_even_when_wide() {
+        // Thresholds are inclusive: at the cap is fine, past it is not.
+        assert!(!logo_oversized(MAX_LOGO_LINES, MAX_LOGO_WIDTH));
+        assert!(logo_oversized(MAX_LOGO_LINES + 1, 10));
+        assert!(logo_oversized(10, MAX_LOGO_WIDTH + 1));
+
+        // Void normal is 36 lines x 82 cells; its mini is 13 x 25.
+        let full = crate::ui::logos::load_logo("void", false).expect("void logo");
+        let mini = crate::ui::logos::load_logo("void", true).expect("void mini");
+        assert!(logo_oversized(full.line_count, full.max_width));
+        assert!(!logo_oversized(mini.line_count, mini.max_width));
+
+        // Pipe (no terminal width) and a wide terminal alike render
+        // the mini art: text column after the mini width, output as
+        // tall as the mini logo instead of the full one.
+        for term in [None, Some(200)] {
+            let out = render_cfg("logo = void\ncolor = false\n", term);
+            assert_eq!(out.lines().count(), mini.line_count, "{out:?}");
+            let line = out
+                .lines()
+                .find(|l| l.contains("OS: TestOS"))
+                .expect("os row");
+            assert_eq!(line.find("OS:").unwrap(), mini.max_width + 3, "{line:?}");
+        }
+        // Top layout downgrades too.
+        let top = render_cfg_distro("logo = top\ncolor = false\n", None, "void");
+        assert_eq!(top.lines().count(), mini.line_count + 1 + 2, "{top:?}");
+
+        // Below the mini threshold the downgraded logo drops entirely
+        // instead of falling back to the full art.
+        let needed_mini = logo_needed_width(0, mini.max_width, 3, false);
+        let narrow = render_cfg("logo = void\ncolor = false\n", Some(needed_mini - 1));
+        assert_eq!(narrow, "user@host\nOS: TestOS\n");
+
+        // A merely tall logo under the caps stays full-size (Ubuntu
+        // 30 x 55), and an oversized logo without a mini variant
+        // keeps its own art (wii_linux 16 x 67, no mini embedded).
+        let ubuntu = crate::ui::logos::load_logo("ubuntu", false).expect("ubuntu logo");
+        assert!(!logo_oversized(ubuntu.line_count, ubuntu.max_width));
+        let out = render_cfg("color = false\n", None);
+        assert_eq!(out.lines().count(), ubuntu.line_count, "{out:?}");
+        // Fuzzy mini lookup would find `linux`; exact must not.
+        assert!(crate::ui::logos::load_logo("wii_linux", true).is_some());
+        assert!(crate::ui::logos::load_logo_exact("wii_linux", true).is_none());
+        let wii = crate::ui::logos::load_logo("wii_linux", false).expect("wii logo");
+        assert!(logo_oversized(wii.line_count, wii.max_width));
+        let out = render_cfg("logo = wii_linux\ncolor = false\n", None);
+        assert_eq!(out.lines().count(), wii.line_count, "{out:?}");
     }
 
     #[test]

@@ -21,7 +21,7 @@ The usual path is `~/.config/omni-fetch/config.toml` on Unix and `%APPDATA%\omni
 
 The parser understands a subset of TOML:
 
-- `key = value` assignments and `[section]` headers. Supported sections are `bar`, `border`, `style`, `keys`, `format`, `values`, `network`, and `units`.
+- `key = value` assignments and `[section]` headers. Supported sections are `bar`, `border`, `style`, `keys`, `format`, `values`, `network`, `command`, `media`, and `units`.
 - Comments start with `#` outside quoted strings and run to the end of the line.
 - Bare values need no quotes. Double-quoted strings support `\"`, `\\`, `\n`, `\t`, and `\r` escapes. Single-quoted strings are literal.
 - Booleans are the unquoted words `true` and `false`. Integers are unquoted decimal numbers.
@@ -80,7 +80,7 @@ space_before_unit = true
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `logo` | `auto` | `auto`, `none`, `mini`, `top`, or a distro ID. `top` places the logo above the table. |
+| `logo` | `auto` | `auto`, `none`, `mini`, `top`, or a distro ID. `top` places the logo above the table. An oversized normal logo (over 32 lines or 65 cells wide, e.g. Void) is shown as the same distro's mini variant when one exists; on a narrow terminal the mini variant is used too, and dropped when even that leaves no room for the text. |
 | `fast` | `false` | Select the built-in `minimal` module set when no higher-priority selection applies. |
 | `cache` | `true` | Use the module data cache (`/dev/shm/omni-fetch` on Linux, `/tmp/omni-fetch` on macOS, `%TEMP%\omni-fetch` on Windows). `false` disables cache reads and writes. |
 | `color` | `true` | Emit colors. `--no-color` and a present `NO_COLOR` environment variable also disable them. |
@@ -99,16 +99,17 @@ space_before_unit = true
 | `logo_padding_right` | `3` | Gap between a side logo and the text column, from 0 to 64. |
 | `logo_padding_top` | `0` | Blank lines above the logo, from 0 to 64. |
 | `logo_padding_bottom` | unset | Blank lines below the logo, from 0 to 64. The unset default keeps one blank line below a top logo and none beside the table. |
-| `image` | unset | Path to a logo image. Kitty accepts PNG only; iTerm2 accepts PNG, JPEG, or GIF. An empty value means no image. |
+| `logo_file` | unset | Path to a custom ASCII logo text file, `$1`..`$7` colour placeholders. `--logo-file` overrides it. See [Export and logos](export.md). |
+| `image` | unset | Path to a logo image. PNG, GIF, and APNG work everywhere; JPEG only on iTerm2. Animated GIF/APNG animate on kitty and iTerm2 and show their first frame on sixel and chafa. An empty value means no image. |
 | `image_cols` | unset | Image width in terminal cells, from 1 to 200. |
 | `image_rows` | unset | Image height in terminal cells, from 1 to 100. |
-| `image_protocol` | `auto` | `auto`, `kitty`, `iterm2`, or `none`. Sixel isn't supported. |
+| `image_protocol` | `auto` | `auto`, `kitty`, `iterm2`, `sixel`, `chafa`, or `none`. Auto detects kitty/Ghostty/WezTerm, iTerm2, and sixel terminals such as foot and mlterm, and falls back to chafa (braille/half-block text cells) everywhere else, including tmux. |
 | `border` | `false` | Boolean alias for `[border] enabled`. |
 | `theme` | unset | Unquoted built-in palette name, equivalent to `[style] theme`. |
 
 The default `modules` list is `title, separator, os, host, kernel, uptime, packages, shell, terminal, cpu, gpu, memory, disk, colors`.
 
-A logo image is shown only in a color terminal table. Piped output, JSON, exports, `logo = none`, and `--no-color` don't emit image escape sequences. A terminal without the selected protocol falls back to the ASCII logo, as does a file format that the selected protocol doesn't accept. `--image` overrides the configured path; `--image-cols`, `--image-rows`, and `--image-protocol` override the matching settings. A border hides the image unless the logo uses the `top` layout.
+A logo image is shown only in a color terminal table. Piped output, JSON, exports, `logo = none`, and `--no-color` don't show the image. A file format that the selected protocol doesn't accept falls back to the ASCII logo. `--image` overrides the configured path; `--image-cols`, `--image-rows`, and `--image-protocol` override the matching settings. A border hides the image unless the logo uses the `top` layout.
 
 ## `[bar]`
 
@@ -177,7 +178,7 @@ memory = "{used} / {total} {bar} {pct}%"
 
 `separator`, `break`, and `colors` ignore format templates. If a module's format is missing, its collected display value is printed unchanged. The template language, filters, conditionals, and arithmetic are covered in [Templates](templates.md).
 
-`[format] custom` is rendered as a template with no module variables, so it can use built-in functions such as `env()` and `date()`. `[format] command` is different: its value is passed to `/bin/sh -c` as a shell command, and its standard output with trailing whitespace removed becomes the row value. It isn't rendered as a template and doesn't expand `{...}` itself. The command runs with the user's permissions and can read or modify anything the user can. Only use a configuration file whose `[format] command` value is trusted. `--check-config` doesn't execute it.
+`[format] custom` is rendered as a template with no module variables, so it can use built-in functions such as `env()` and `date()`. `[format] command` is different: **warning — its value is executed as a shell command** (`/bin/sh -c` on Unix, `cmd /C` on Windows) every time the `command` module is collected. The first non-empty line of its standard output becomes the row value. It isn't rendered as a template and doesn't expand `{...}` itself. The command runs with the user's permissions and can read or modify anything the user can, so only use a configuration file whose `[format] command` value is trusted — a config file from someone else is code execution, not just settings. `--check-config` doesn't execute it. The hard deadline is `[command] timeout_ms` (default `1000`, from 10 to 10000); on expiry the child process is killed and the row is empty.
 
 ## `[network]`
 
@@ -195,6 +196,14 @@ memory = "{used} / {total} {bar} {pct}%"
 
 The `publicip` and `weather` modules don't generate network traffic without `--network`. A fresh cached value can still be printed without the flag. With `--network`, a cached value is shown right away and stale values refresh in the background; only `--network --no-cache` waits for the long deadline. With `cache = false` or a cold failed lookup, the short foreground deadline bounds the wait. Network requests still go to the configured hosts when enabled; `--privacy` masks the displayed result, not the request.
 
+## `[media]`
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `timeout_ms` | `250` | Hard deadline in milliseconds, from 10 to 10000, for one now-playing lookup. |
+
+The `media` (now playing) and `player` modules are gated behind `--media`, like `publicip`/`weather` behind `--network`: they are not in the default set, `--all` doesn't include them, and listing them in `-m` or the config without `--media` skips them with a warning. The reasons differ, though. Counting network modules in `--all` would be silly: `--all` is every local module, and public IP/weather are not local information — they generate traffic to external services. Media is local, but now-playing requires a D-Bus call to another process, which doesn't fit the project philosophy of reading local kernel interfaces and system files directly; the explicit flag is the opt-in to that IPC. With `--media` and no `-m`, both rows are appended. On Linux the lookup speaks MPRIS over the session D-Bus directly and falls back to `playerctl` when the bus is unreachable; a playing player wins over a paused one. Values are never cached. On macOS the lookup uses the private MediaRemote framework (the same source fastfetch uses; since macOS 15.4 the system only answers entitled or `com.apple.*`-signed clients, so an unsigned build falls back to `media-control` or `nowplaying-cli` when installed). On Windows it reads the system media transport controls (SMTC) directly. `--privacy` masks the `media` row.
+
 ## `[units]`
 
 | Setting | Default | Meaning |
@@ -211,8 +220,12 @@ Module data is cached in `/dev/shm/omni-fetch` on Linux, `/tmp/omni-fetch` on ma
 
 `--privacy` masks the user and host name in `title`, the `users` module, IPv4, IPv6 and MAC addresses, serial numbers and other secret fields such as SSIDs and UUIDs, and home path segments in collected output and template variables. `$HOME` becomes `~`, other `/home/<name>`, `/media/<name>`, and `/run/media/<name>` segments become `***`, `env(USER)`, `env(LOGNAME)`, and `env(HOSTNAME)` become `***`, and `env(HOME)` becomes `~`. Values set directly in `[values]` and arbitrary text in the config aren't masked; `[format] command` output isn't masked either. In a `custom` template, only helper results such as `env()` pass through scrubbing, while literal template text stays as written. Masking applies to table, JSON, and export output. It doesn't hide network requests from the configured endpoints.
 
+## Editor schema
+
+`omni-fetch.schema.json` in the repository root is a JSON Schema for this file. `--print-config-schema` prints the same schema from the binary. Taplo-based editors (VS Code Even Better TOML, Zed, Neovim) use it for completion and validation when the config starts with a `#:schema` comment, which `--gen-config` writes for you. Quote strings and module IDs (`logo = "auto"`, `modules = ["os", "kernel"]`) so the file is valid TOML for the editor; bare values still run, they just get no hints. Details and the `[border]` caveat are in [Export and logos](export.md).
+
 ## CLI override order
 
 CLI flags are applied after the config file and any selected user preset. Module selection has its own priority: `-m` / `--modules`, then CLI preset resolution (`-p`, `--all`, `--fast`), then config `preset`, config `fast`, and finally config `modules`. See [Presets](presets.md) for the exact order and merging rules.
 
-`--theme`, `--logo`, `--logo-mini`, `--logo-top`, `--border`, `--border-title`, `--no-color`, `--privacy`, `--no-privacy`, `--show-errors`, `--key-language`, image flags, `--network`, `--exclude`, and `--no-cache` control the corresponding behavior for one run.
+`--theme`, `--logo`, `--logo-mini`, `--logo-top`, `--border`, `--border-title`, `--no-color`, `--privacy`, `--no-privacy`, `--show-errors`, `--key-language`, image flags, `--network`, `--media`, `--exclude`, and `--no-cache` control the corresponding behavior for one run.

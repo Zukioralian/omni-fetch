@@ -183,6 +183,133 @@ pub(super) fn physicaldisk() -> Collected {
     }
 }
 
+/// Cumulative bytes read/written across physical drives, via
+/// `IOCTL_DISK_PERFORMANCE` (fastfetch's Windows diskio method).
+/// Counters run since boot, like `/proc/diskstats` on Linux.
+/// `FILE_READ_ATTRIBUTES` is enough for the IOCTL and needs no
+/// elevation, unlike `GENERIC_READ` on a physical drive.
+pub(super) fn diskio() -> Collected {
+    #[repr(C)]
+    struct DiskPerformance {
+        bytes_read: i64,
+        bytes_written: i64,
+        read_time: i64,
+        write_time: i64,
+        idle_time: i64,
+        read_count: u32,
+        write_count: u32,
+        queue_depth: u32,
+        split_count: u32,
+        query_time: i64,
+        storage_device_number: u32,
+        storage_manager_name: [u16; 8],
+    }
+
+    let mut read_bytes = 0u64;
+    let mut write_bytes = 0u64;
+    let mut answered = 0u32;
+    for n in 0..32u32 {
+        let path = format!(r"\\.\PhysicalDrive{n}");
+        let w = wide(&path);
+        let h = unsafe {
+            CreateFileW(
+                w.as_ptr(),
+                FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ,
+                ptr::null_mut(),
+                OPEN_EXISTING,
+                0,
+                ptr::null_mut(),
+            )
+        };
+        if h.is_null() || h == INVALID_HANDLE {
+            continue;
+        }
+        // Skip file-backed/virtual disks: their IO is already counted
+        // on the physical disk underneath (Linux diskio likewise only
+        // sums physical whole disks). Unknown bus type still counts.
+        let mut q = StoragePropertyQuery {
+            property_id: StorageDeviceProperty,
+            query_type: PropertyStandardQuery,
+            additional: [0],
+        };
+        let mut out = [0u8; 1024];
+        let mut ret = 0u32;
+        let desc_ok = unsafe {
+            DeviceIoControl(
+                h,
+                IOCTL_STORAGE_QUERY_PROPERTY,
+                (&raw mut q).cast(),
+                size_of::<StoragePropertyQuery>() as u32,
+                out.as_mut_ptr().cast(),
+                out.len() as u32,
+                &mut ret,
+                ptr::null_mut(),
+            )
+        };
+        let virtual_disk = desc_ok != 0
+            && (ret as usize) >= size_of::<StorageDeviceDescriptor>()
+            && matches!(
+                unsafe { ptr::read_unaligned(out.as_ptr() as *const StorageDeviceDescriptor) }
+                    .bus_type,
+                15 | 21 // FileBackedVirtual | Virtual
+            );
+        if !virtual_disk {
+            let mut perf = DiskPerformance {
+                bytes_read: 0,
+                bytes_written: 0,
+                read_time: 0,
+                write_time: 0,
+                idle_time: 0,
+                read_count: 0,
+                write_count: 0,
+                queue_depth: 0,
+                split_count: 0,
+                query_time: 0,
+                storage_device_number: 0,
+                storage_manager_name: [0; 8],
+            };
+            let mut ret = 0u32;
+            let ok = unsafe {
+                DeviceIoControl(
+                    h,
+                    IOCTL_DISK_PERFORMANCE,
+                    ptr::null(),
+                    0,
+                    (&raw mut perf).cast(),
+                    size_of::<DiskPerformance>() as u32,
+                    &mut ret,
+                    ptr::null_mut(),
+                )
+            };
+            if ok != 0 && ret >= 16 {
+                answered += 1;
+                read_bytes = read_bytes.saturating_add(perf.bytes_read.max(0) as u64);
+                write_bytes = write_bytes.saturating_add(perf.bytes_written.max(0) as u64);
+            }
+        }
+        unsafe {
+            let _ = CloseHandle(h);
+        }
+    }
+    if answered == 0 {
+        return None;
+    }
+    let read_fmt = utils::format_bytes(read_bytes);
+    let write_fmt = utils::format_bytes(write_bytes);
+    let display = format!("R: {read_fmt} / W: {write_fmt}");
+    with_vars(
+        display,
+        &[
+            ("read", read_fmt),
+            ("write", write_fmt),
+            ("total", utils::format_bytes(read_bytes + write_bytes)),
+            ("read_bytes", read_bytes.to_string()),
+            ("write_bytes", write_bytes.to_string()),
+        ],
+    )
+}
+
 fn offset_str(buf: &[u8], off: u32) -> Option<&str> {
     if off == 0 || off as usize >= buf.len() {
         return None;

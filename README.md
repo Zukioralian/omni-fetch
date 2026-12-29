@@ -4,20 +4,20 @@
 
 [Русский](README.ru.md)
 
-The module registry has 86 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows. Linux, macOS, and Windows are first-class targets (`cfg(target_os)`), not a Linux build with extra ifdefs. omni-fetch prints a compact table in the terminal. JSON, SVG, and HTML are extra output modes. The code is Rust. The crate graph is one dependency, `libc`.
+The module registry has 89 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows. Linux, macOS, and Windows are first-class targets (`cfg(target_os)`), not a Linux build with extra ifdefs. omni-fetch prints a compact table in the terminal. JSON is an extra output mode, and `--export` writes SVG, HTML, PNG, JPG, GIF, BMP, PPM or plain text. The code is Rust. The crate graph is one dependency, `libc`.
 
-[Releases](https://github.com/Zukioralian/omni-fetch/releases) ship Linux tarballs, `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), and `omni-fetch-windows-x86_64-msvc.zip`. Intel Macs are not in that drop; build those from source. The v0.1.1 archives still used the old `omnifetch-*` filenames.
+[Releases](https://github.com/Zukioralian/omni-fetch/releases) ship Linux tarballs (x86-64 and aarch64), `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), `omni-fetch-macos-x86_64.tar.gz` (Intel Mac), and `omni-fetch-windows-x86_64-msvc.zip`. The v0.1.1 archives still used the old `omnifetch-*` filenames.
 
 ## Features
 
 ![omni-fetch features](docs/images/banner-feature-grid.svg)
 
 - A terminal table with themes, gradients, a border, optional Nerd Font icons, and row labels in Russian or English.
-- JSON for scripts, and SVG or HTML when you want a snapshot you can share.
-- ASCII distro logos, plus image logos in terminals that speak Kitty graphics or iTerm2 images; other terminals get the text logo.
+- JSON for scripts. `--export shot.png` (or `.svg`, `.html`, `.jpg`, `.gif`, `.bmp`, `.ppm`, `.txt`) when you want a snapshot you can share. Encoders are built in, no image crate.
+- ASCII distro logos, your own ASCII art from a file (`--logo-file`), plus image logos via Kitty graphics, iTerm2 images, or sixel; other terminals get a chafa-style rendering in braille and half-block cells. Animated GIF/APNG logos animate on kitty and iTerm2.
 - Built-in presets including `minimal`, `hardware`, `detailed`, and `fastfetch`. User presets live in the config directory.
-- A TOML-subset config: format templates, progress bars, conditional blocks, unit settings.
-- Session cache in `/dev/shm` on Linux, `/tmp` on macOS, and `%TEMP%\omni-fetch` on Windows. Network modules stay behind `--network`. `--privacy` masks fields for screenshots.
+- A TOML-subset config: format templates, progress bars, conditional blocks, unit settings. A JSON Schema (`omni-fetch.schema.json`, or `--print-config-schema`) gives editor completion and validation.
+- Session cache in `/dev/shm` on Linux, `/tmp` on macOS, and `%TEMP%\omni-fetch` on Windows. Network modules stay behind `--network`, media/player behind `--media`; neither pair is in `--all` (network rows are not local information, and now-playing needs a D-Bus call, outside the read-local-files philosophy). `--privacy` masks fields for screenshots.
 
 Modules read local kernel interfaces and system files. Only `publicip` and `weather` talk to the network. Without `--network` they send nothing, though a still-fresh cache entry can print. Cache and privacy limits are in [Configuration](docs/en/configuration.md).
 
@@ -30,7 +30,9 @@ Unpack a release archive and put `omni-fetch` (or `omni-fetch.exe`) on `PATH`:
 | Archive | Runs on |
 | --- | --- |
 | `omni-fetch-linux-x86_64-musl-stable.tar.gz` | Linux x86-64, static musl |
+| `omni-fetch-linux-aarch64-musl-stable.tar.gz` | Linux arm64, static musl |
 | `omni-fetch-macos-aarch64.tar.gz` | macOS arm64 |
+| `omni-fetch-macos-x86_64.tar.gz` | macOS x86-64 (Intel) |
 | `omni-fetch-windows-x86_64-msvc.zip` | Windows x86-64 |
 
 GNU and musl Linux builds, plus checksums, sit on the [releases](https://github.com/Zukioralian/omni-fetch/releases) page.
@@ -57,17 +59,17 @@ omni-fetch --privacy
 omni-fetch --config ~/.config/omni-fetch/config.toml --check-config
 ```
 
-`omni-fetch --help` prints every flag. `omni-fetch --list-modules`, `--list-presets`, and `--list-themes` print the IDs, presets, and palettes the binary knows.
+`omni-fetch --help` prints every flag. `omni-fetch --list-modules`, `--list-presets`, `--list-themes`, and `--list-logos` print the IDs, presets, palettes, and embedded logos the binary knows. A man page lives in `docs/man/omni-fetch.1`.
 
 ## Configuration
 
 The config file is optional. The usual path is `~/.config/omni-fetch/config.toml` on Unix and `%APPDATA%\omni-fetch\config.toml` on Windows. You can also pick a file with `$OMNI_FETCH_CONFIG`, `$XDG_CONFIG_HOME`, or `--config`. A small example:
 
 ```toml
-modules = [title, separator, os, kernel, memory, disk, colors]
+modules = ["title", "separator", "os", "kernel", "memory", "disk", "colors"]
 
 [style]
-theme = nord
+theme = "nord"
 
 [format]
 memory = "{used} / {total} {bar} {pct}%"
@@ -81,6 +83,7 @@ A bad value prints a warning and the default wins. `--check-config` validates a 
 | --- | --- |
 | [Configuration](docs/en/configuration.md) | File discovery, syntax, settings, network, units, cache, and privacy |
 | [Templates](docs/en/templates.md) | Expressions, filters, bars, conditionals, arithmetic, and validation |
+| [Export and logos](docs/en/export.md) | Export formats, custom ASCII logo file, editor schema |
 | [Presets](docs/en/presets.md) | Built-in presets, user preset files, selection order, and merging |
 | [Building](docs/en/building.md) | Release, static musl, checks, and benchmark commands |
 | [Benchmarking](docs/en/benchmarking.md) | C spawn harness, stdout checks, and `--timing` |

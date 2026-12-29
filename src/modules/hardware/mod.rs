@@ -11,6 +11,7 @@ pub mod displayserver;
 pub mod gpu;
 pub mod gpudriver;
 pub mod memory;
+pub mod npu;
 pub mod opencl;
 pub mod opengl;
 pub mod physicaldisk;

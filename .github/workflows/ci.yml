@@ -48,33 +48,49 @@ jobs:
         run: cargo +nightly test --locked
 
   macos:
-    name: macOS
+    name: macOS ${{ matrix.arch }}
     runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            target: aarch64-apple-darwin
+            native: true
+          - arch: x86_64
+            target: x86_64-apple-darwin
+            native: false
     steps:
       - uses: actions/checkout@v4
 
       - name: Install toolchain
-        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+          rustup target add "${{ matrix.target }}" --toolchain stable
 
       - name: Clippy
         run: cargo +stable clippy --locked --all-targets -- -D warnings
 
       - name: Test
+        if: matrix.native
         run: cargo +stable test --locked
 
       - name: Release smoke
         run: |
-          cargo +stable build --locked --release
-          bin="target/release/omni-fetch"
-          "$bin" --version
-          test "$("$bin" --list-modules | wc -l)" -eq 86
-          "$bin" --json | python3 -m json.tool > /dev/null
+          cargo +stable build --locked --release --target "${{ matrix.target }}"
+          bin="target/${{ matrix.target }}/release/omni-fetch"
+          file "$bin"
+          if [ "${{ matrix.native }}" = "true" ]; then
+            "$bin" --version
+            test "$("$bin" --list-modules | wc -l)" -eq 89
+            "$bin" --json | python3 -m json.tool > /dev/null
+          fi
 
       - name: Package
         run: |
-          artifact="omni-fetch-macos-aarch64.tar.gz"
+          artifact="omni-fetch-macos-${{ matrix.arch }}.tar.gz"
           mkdir -p dist
-          cp target/release/omni-fetch dist/omni-fetch
+          cp "target/${{ matrix.target }}/release/omni-fetch" dist/omni-fetch
           tar -C dist -czf "$artifact" omni-fetch
           shasum -a 256 "$artifact" | awk '{print $1"  "$2}' > "$artifact.sha256"
           rm dist/omni-fetch
@@ -83,10 +99,10 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: macos-aarch64
+          name: macos-${{ matrix.arch }}
           path: |
-            omni-fetch-macos-aarch64.tar.gz
-            omni-fetch-macos-aarch64.tar.gz.sha256
+            omni-fetch-macos-${{ matrix.arch }}.tar.gz
+            omni-fetch-macos-${{ matrix.arch }}.tar.gz.sha256
           if-no-files-found: error
 
   windows:
@@ -115,7 +131,7 @@ jobs:
           $bin = "target/release/omni-fetch.exe"
           & $bin --version
           $count = (& $bin --list-modules | Measure-Object -Line).Lines
-          if ($count -ne 86) { throw "expected 86 list-modules lines, got $count" }
+          if ($count -ne 89) { throw "expected 89 list-modules lines, got $count" }
           $json = & $bin --json
           $json | python -m json.tool | Out-Null
 
@@ -157,22 +173,15 @@ jobs:
             toolchain: stable
             target: x86_64-unknown-linux-musl
             rustflags: ""
-          - name: linux-x86_64-gnu-nightly
-            toolchain: nightly
-            target: x86_64-unknown-linux-gnu
-            rustflags: "-C target-cpu=x86-64-v2 -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,noseparate-code -C link-arg=-Wl,--build-id=none"
-          - name: linux-x86_64-musl-nightly
-            toolchain: nightly
-            target: x86_64-unknown-linux-musl
+          - name: linux-aarch64-musl-stable
+            toolchain: stable
+            target: aarch64-unknown-linux-musl
             rustflags: ""
-          - name: linux-x86_64-gnu-v3-nightly
-            toolchain: nightly
-            target: x86_64-unknown-linux-gnu
-            rustflags: "-C target-cpu=x86-64-v3 -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,noseparate-code -C link-arg=-Wl,--build-id=none"
           - name: linux-x86_64-musl-v3-nightly
             toolchain: nightly
             target: x86_64-unknown-linux-musl
-            rustflags: "-C target-cpu=x86-64-v3 -C relocation-model=static -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,noseparate-code -C link-arg=-Wl,--build-id=none"
+            rustflags: "-C target-cpu=x86-64-v3 -C relocation-model=static -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,noseparate-code -C link-arg=-Wl,--build-id=none -Zlocation-detail=none -Zunstable-options -Cpanic=immediate-abort"
+            cargo_flags: "-Z build-std=std"
     steps:
       - uses: actions/checkout@v4
 
@@ -180,6 +189,9 @@ jobs:
         run: |
           rustup toolchain install "${{ matrix.toolchain }}" --profile minimal --no-self-update
           rustup target add "${{ matrix.target }}" --toolchain "${{ matrix.toolchain }}"
+          if [ -n "${{ matrix.cargo_flags }}" ]; then
+            rustup component add rust-src --toolchain "${{ matrix.toolchain }}"
+          fi
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -196,7 +208,7 @@ jobs:
         run: echo "RUSTFLAGS=${{ matrix.rustflags }}" >> "$GITHUB_ENV"
 
       - name: Build release binary
-        run: cargo +${{ matrix.toolchain }} build --locked --release --target ${{ matrix.target }}
+        run: cargo +${{ matrix.toolchain }} build --locked --release --target ${{ matrix.target }} ${{ matrix.cargo_flags }}
 
       - name: Smoke test
         run: |
@@ -205,11 +217,13 @@ jobs:
           if [[ "${{ matrix.target }}" == *musl* ]]; then
             file "$bin" | grep -q "statically linked"
           fi
-          if [[ "${{ matrix.rustflags }}" == *"x86-64-v3"* ]] && ! grep -qw avx2 /proc/cpuinfo; then
+          if [[ "${{ matrix.target }}" == aarch64-* ]]; then
+            echo "Cross-compiled aarch64 build; skipping runtime smoke test"
+          elif [[ "${{ matrix.rustflags }}" == *"x86-64-v3"* ]] && ! grep -qw avx2 /proc/cpuinfo; then
             echo "Runner CPU lacks AVX2; skipping runtime smoke test for x86-64-v3 build"
           else
             "$bin" --version
-            test "$("$bin" --list-modules | wc -l)" -eq 86
+            test "$("$bin" --list-modules | wc -l)" -eq 89
             "$bin" --json | python3 -m json.tool > /dev/null
           fi
 
@@ -223,13 +237,29 @@ jobs:
           rm dist/omni-fetch
           ls -lh "$artifact" "$artifact.sha256"
 
+      # Separate -upx artifact, not the main binary: UPX unpacks at
+      # startup and some antivirus/packagers dislike it.
+      - name: Package UPX variant
+        if: matrix.name == 'linux-x86_64-musl-stable'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq upx-ucl
+          artifact="omni-fetch-${{ matrix.name }}-upx.tar.gz"
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/omni-fetch" dist/omni-fetch-upx
+          upx --best --lzma dist/omni-fetch-upx
+          dist/omni-fetch-upx --version
+          tar -C dist -czf "$artifact" omni-fetch-upx
+          sha256sum "$artifact" > "$artifact.sha256"
+          rm dist/omni-fetch-upx
+          ls -lh "$artifact" "$artifact.sha256"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
           path: |
-            omni-fetch-${{ matrix.name }}.tar.gz
-            omni-fetch-${{ matrix.name }}.tar.gz.sha256
+            omni-fetch-${{ matrix.name }}*.tar.gz
+            omni-fetch-${{ matrix.name }}*.tar.gz.sha256
           if-no-files-found: error
 
   release:

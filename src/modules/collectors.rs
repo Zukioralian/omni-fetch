@@ -34,6 +34,8 @@ pub fn collect_needs_vars() -> bool {
 #[allow(dead_code)] // Linux-only fields stay in the shared context on every OS.
 pub struct CollectContext<'a> {
     pub is_network_enabled: bool,
+    pub is_media_enabled: bool,
+    pub media_timeout_ms: u64,
     pub values_override: &'a crate::utils::FastMap<String, String>,
     pub weather_ip: &'a str,
     pub weather_host: &'a str,
@@ -141,6 +143,7 @@ pub fn collect_module_data(
             hardware::gpu::collect_with_options(ctx.gpu_hide_integrated, ctx.gpu_hide_discrete)
         }
         "gpudriver" => hardware::gpudriver::collect(),
+        "npu" => hardware::npu::collect(),
         "vulkan" => hardware::vulkan::collect(),
         "opengl" => hardware::opengl::collect(),
         "opencl" => hardware::opencl::collect(),
@@ -217,6 +220,24 @@ pub fn collect_module_data(
         "command" => detail::command::collect(),
         "custom" => detail::custom::collect(),
 
+        "media" => {
+            if ctx.is_media_enabled {
+                content::media::collect_media_with_timeout(std::time::Duration::from_millis(
+                    ctx.media_timeout_ms,
+                ))
+            } else {
+                None
+            }
+        }
+        "player" => {
+            if ctx.is_media_enabled {
+                content::media::collect_player_with_timeout(std::time::Duration::from_millis(
+                    ctx.media_timeout_ms,
+                ))
+            } else {
+                None
+            }
+        }
         "quote" => content::quote::collect_with_file(ctx.quotes_file),
         "git" => content::git::collect(),
         "devenv" => content::devenv::collect(),

@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::modules::ALL_MODULES;
+use crate::modules::find_module;
 
 use super::{Config, parse_content};
 
@@ -168,9 +168,9 @@ impl Checker {
 }
 
 pub(super) fn known_module(id: &str) -> bool {
-    ALL_MODULES
-        .iter()
-        .any(|module| module.id.eq_ignore_ascii_case(id))
+    // find_module has a match table for lowercase IDs (what every
+    // caller passes) and keeps the case-insensitive scan for the rest.
+    find_module(id).is_some()
 }
 
 /// Validate one `[keys]`/`[format]`/`[values]`/top-level module setting.
@@ -375,6 +375,7 @@ fn known_template_vars(module: &str) -> Option<&'static [&'static str]> {
         ],
         "gpu" => &["name", "type", "driver"],
         "gpudriver" => &["driver"],
+        "npu" => &["name", "driver", "cores", "frequency"],
         "vulkan" => &["drivers", "count", "api_version"],
         "opengl" | "opencl" => &["drivers", "count"],
         "memory" => &[
@@ -697,13 +698,12 @@ weather_unit = imperial
         let cfg = Config::parse("image_cols = 0\nimage_rows = nope\nimage_protocol = sixel\n");
         assert_eq!(cfg.image_cols, None);
         assert_eq!(cfg.image_rows, None);
-        assert_eq!(cfg.image_protocol, ProtocolChoice::Auto);
-        assert_eq!(cfg.diagnostics.len(), 3, "{:?}", cfg.diagnostics);
-        assert!(
-            cfg.diagnostics.iter().any(|d| d.contains("sixel")),
-            "{:?}",
-            cfg.diagnostics
-        );
+        assert_eq!(cfg.image_protocol, ProtocolChoice::Sixel);
+        assert_eq!(cfg.diagnostics.len(), 2, "{:?}", cfg.diagnostics);
+
+        let cfg = Config::parse("image_protocol = chafa\n");
+        assert_eq!(cfg.image_protocol, ProtocolChoice::Chafa);
+        assert!(cfg.diagnostics.is_empty(), "{:?}", cfg.diagnostics);
     }
 
     #[test]

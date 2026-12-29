@@ -3287,6 +3287,9 @@ pub fn container_marker() -> Option<&'static str> {
 pub enum FileContent<'a> {
     Stack(&'a [u8]),
     Heap(Vec<u8>),
+    /// The file exists but is empty; distinct from a missing file so
+    /// callers that care (wallpaper candidates) need no second probe.
+    Empty,
 }
 
 impl std::ops::Deref for FileContent<'_> {
@@ -3295,13 +3298,15 @@ impl std::ops::Deref for FileContent<'_> {
         match self {
             FileContent::Stack(bytes) => bytes,
             FileContent::Heap(bytes) => bytes,
+            FileContent::Empty => &[],
         }
     }
 }
 
 /// Read `<dirfd>/<name><suffix>` into `buf`; heap-read the whole file
-/// only when it fills the buffer. None when it cannot be opened/read
-/// or is empty.
+/// only when it fills the buffer, continuing on the same fd instead of
+/// re-opening. None when it cannot be opened/read; an existing empty
+/// file yields `FileContent::Empty`.
 #[cfg(unix)]
 pub fn read_file_at_cow<'a>(
     dirfd: i32,
@@ -3309,34 +3314,67 @@ pub fn read_file_at_cow<'a>(
     suffix: &[u8],
     buf: &'a mut [u8],
 ) -> Option<FileContent<'a>> {
-    match read_file_at(dirfd, name, suffix, buf) {
-        Some(n) if n < buf.len() => Some(FileContent::Stack(&buf[..n])),
-        Some(_) => {
-            use std::io::Read as _;
-            use std::os::unix::io::FromRawFd as _;
-            let mut path = [0u8; 512];
-            let total = name.len() + suffix.len();
-            let fd = if total >= path.len() {
-                let mut v = Vec::with_capacity(total);
-                v.extend_from_slice(name);
-                v.extend_from_slice(suffix);
-                let c = CString::new(v).ok()?;
-                openat_fd(dirfd, c.as_ptr() as *const u8, O_RDONLY_CLOEXEC)
-            } else {
-                path[..name.len()].copy_from_slice(name);
-                path[name.len()..total].copy_from_slice(suffix);
-                openat_fd(dirfd, path.as_ptr(), O_RDONLY_CLOEXEC)
-            };
-            if fd < 0 {
-                return None;
-            }
-            let mut content = Vec::new();
-            let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
-            file.read_to_end(&mut content).ok()?;
-            Some(FileContent::Heap(content))
-        }
-        None => None,
+    let mut path = [0u8; 512];
+    let total = name.len() + suffix.len();
+    let fd = if total >= path.len() {
+        let mut v = Vec::with_capacity(total);
+        v.extend_from_slice(name);
+        v.extend_from_slice(suffix);
+        let c = CString::new(v).ok()?;
+        openat_fd(dirfd, c.as_ptr() as *const u8, O_RDONLY_CLOEXEC)
+    } else {
+        path[..name.len()].copy_from_slice(name);
+        path[name.len()..total].copy_from_slice(suffix);
+        openat_fd(dirfd, path.as_ptr(), O_RDONLY_CLOEXEC)
+    };
+    if fd < 0 {
+        return None;
     }
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        let n = read_fd(fd, buf[filled..].as_mut_ptr(), buf.len() - filled);
+        if n < 0 {
+            close_fd(fd);
+            return None;
+        }
+        if n == 0 {
+            break;
+        }
+        filled += n as usize;
+    }
+    if filled == 0 {
+        close_fd(fd);
+        return Some(FileContent::Empty);
+    }
+    if filled < buf.len() {
+        close_fd(fd);
+        return Some(FileContent::Stack(&buf[..filled]));
+    }
+    // Buffer full: keep reading from the same fd into a heap buffer
+    // seeded with the stack bytes.
+    let mut content = Vec::with_capacity(buf.len() * 2);
+    content.extend_from_slice(buf);
+    loop {
+        if content.len() == content.capacity() {
+            content.reserve(content.capacity());
+        }
+        let spare = content.capacity() - content.len();
+        let n = read_fd(
+            fd,
+            unsafe { content.as_mut_ptr().add(content.len()) },
+            spare,
+        );
+        if n < 0 {
+            close_fd(fd);
+            return None;
+        }
+        if n == 0 {
+            break;
+        }
+        unsafe { content.set_len(content.len() + n as usize) };
+    }
+    close_fd(fd);
+    Some(FileContent::Heap(content))
 }
 
 /// Extract a JSON string value for a constant quoted-key pattern such

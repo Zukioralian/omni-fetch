@@ -1,0 +1,1286 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Zukioralian/omni-fetch/main/omni-fetch.schema.json",
+  "title": "omni-fetch config",
+  "description": "omni-fetch reads a TOML subset. Bare values (logo = auto) work at runtime, but quote strings (logo = \"auto\") so editors can validate against this schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "logo": {
+      "type": "string",
+      "description": "auto, none, mini, top, or a distro ID",
+      "default": "auto",
+      "examples": [
+        "auto",
+        "none",
+        "mini",
+        "top",
+        "void",
+        "arch"
+      ]
+    },
+    "logo_file": {
+      "type": "string",
+      "description": "Path to a custom ASCII logo text file ($1..$7 colour placeholders, $0 reset)"
+    },
+    "image": {
+      "type": "string",
+      "description": "Path to a logo image (PNG/GIF/APNG; JPEG only on iTerm2)"
+    },
+    "image_cols": {
+      "type": "integer",
+      "description": "Image width in terminal cells",
+      "minimum": 1,
+      "maximum": 200
+    },
+    "image_rows": {
+      "type": "integer",
+      "description": "Image height in terminal cells",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "image_protocol": {
+      "type": "string",
+      "description": "Image logo protocol",
+      "enum": [
+        "auto",
+        "kitty",
+        "iterm2",
+        "sixel",
+        "chafa",
+        "none"
+      ],
+      "default": "auto"
+    },
+    "fast": {
+      "type": "boolean",
+      "description": "Select the built-in minimal module set",
+      "default": false
+    },
+    "cache": {
+      "type": "boolean",
+      "description": "Use the module data cache",
+      "default": true
+    },
+    "color": {
+      "type": "boolean",
+      "description": "Emit colours",
+      "default": true
+    },
+    "privacy": {
+      "type": "boolean",
+      "description": "Mask user/host, IPs, serials and home paths",
+      "default": false
+    },
+    "show_errors": {
+      "type": "boolean",
+      "description": "Explain empty modules on stderr",
+      "default": false
+    },
+    "border": {
+      "type": "boolean",
+      "description": "Wrap the table in a Unicode border",
+      "default": false
+    },
+    "preset": {
+      "type": "string",
+      "description": "Built-in or user preset name",
+      "anyOf": [
+        {
+          "const": "minimal",
+          "description": "Just OS, kernel, uptime, memory"
+        },
+        {
+          "const": "pfetch",
+          "description": "Same as pfetch"
+        },
+        {
+          "const": "nitch",
+          "description": "Same as nitch"
+        },
+        {
+          "const": "paleofetch",
+          "description": "Same as paleofetch"
+        },
+        {
+          "const": "compact",
+          "description": "Dense, no blank lines"
+        },
+        {
+          "const": "hardware",
+          "description": "Hardware audit"
+        },
+        {
+          "const": "catnap",
+          "description": "Same as catnap"
+        },
+        {
+          "const": "macchina",
+          "description": "Same as macchina"
+        },
+        {
+          "const": "sysprint",
+          "description": "Same as sysprint, sectioned"
+        },
+        {
+          "const": "neofetch",
+          "description": "Same as Neofetch 7.x"
+        },
+        {
+          "const": "modern",
+          "description": "Temperatures, load, network"
+        },
+        {
+          "const": "fastfetch",
+          "description": "Same as fastfetch"
+        },
+        {
+          "const": "detailed",
+          "description": "Maximum information, no monitoring"
+        },
+        {
+          "const": "all",
+          "description": "Every local module (--network adds the two others)"
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "description": {
+      "type": "string",
+      "description": "User preset description shown by --list-presets"
+    },
+    "theme": {
+      "type": "string",
+      "description": "Quoted top-level theme overrides the theme module value; put the palette in [style] instead"
+    },
+    "modules": {
+      "type": "array",
+      "description": "Ordered module list",
+      "items": {
+        "type": "string",
+        "anyOf": [
+          {
+            "const": "os",
+            "description": "OS name, version and architecture"
+          },
+          {
+            "const": "kernel",
+            "description": "Kernel release and build version"
+          },
+          {
+            "const": "bootmgr",
+            "description": "Active bootloader / UEFI boot manager (OMNI_FETCH_EFIVARS=1 for entry name)"
+          },
+          {
+            "const": "initsystem",
+            "description": "PID 1 init system (systemd, runit, OpenRC, etc.)"
+          },
+          {
+            "const": "security",
+            "description": "LSM status (SELinux, AppArmor, Landlock)"
+          },
+          {
+            "const": "host",
+            "description": "Product name and model from DMI / sysfs"
+          },
+          {
+            "const": "board",
+            "description": "Motherboard name and vendor"
+          },
+          {
+            "const": "bios",
+            "description": "BIOS/UEFI vendor, version and release date"
+          },
+          {
+            "const": "tpm",
+            "description": "TPM version and chip description"
+          },
+          {
+            "const": "chassis",
+            "description": "Chassis form factor (Desktop, Laptop, Server, etc.)"
+          },
+          {
+            "const": "uptime",
+            "description": "System uptime in human units"
+          },
+          {
+            "const": "loadavg",
+            "description": "1, 5, 15 minute system load averages"
+          },
+          {
+            "const": "processes",
+            "description": "Total count of active processes/threads"
+          },
+          {
+            "const": "packages",
+            "description": "Installed packages across pacman, dpkg, rpm, flatpak, etc."
+          },
+          {
+            "const": "datetime",
+            "description": "Current local date, time and timezone"
+          },
+          {
+            "const": "locale",
+            "description": "System default locale (LANG/LC_ALL)"
+          },
+          {
+            "const": "users",
+            "description": "Active logged-in user sessions"
+          },
+          {
+            "const": "version",
+            "description": "Version of omni-fetch itself"
+          },
+          {
+            "const": "shell",
+            "description": "Current shell name and version"
+          },
+          {
+            "const": "terminal",
+            "description": "Terminal emulator name and version"
+          },
+          {
+            "const": "terminalfont",
+            "description": "Font configured in the terminal emulator"
+          },
+          {
+            "const": "terminalsize",
+            "description": "Terminal dimensions in columns and lines"
+          },
+          {
+            "const": "terminaltheme",
+            "description": "Active color scheme in terminal emulator"
+          },
+          {
+            "const": "editor",
+            "description": "Default editor ($VISUAL or $EDITOR)"
+          },
+          {
+            "const": "wm",
+            "description": "Active Window Manager or Wayland compositor"
+          },
+          {
+            "const": "wmtheme",
+            "description": "Theme configured in window manager"
+          },
+          {
+            "const": "de",
+            "description": "Desktop Environment (GNOME, KDE, XFCE, etc.)"
+          },
+          {
+            "const": "theme",
+            "description": "GTK/Qt desktop theme"
+          },
+          {
+            "const": "icons",
+            "description": "Desktop icon theme"
+          },
+          {
+            "const": "font",
+            "description": "Desktop interface font"
+          },
+          {
+            "const": "cursor",
+            "description": "Cursor theme and size"
+          },
+          {
+            "const": "wallpaper",
+            "description": "Current desktop wallpaper image path"
+          },
+          {
+            "const": "cpu",
+            "description": "CPU model, core/thread count and frequency"
+          },
+          {
+            "const": "cpucache",
+            "description": "L1, L2, L3 CPU cache sizes"
+          },
+          {
+            "const": "cputemp",
+            "description": "Current CPU package/core temperature"
+          },
+          {
+            "const": "cpuusage",
+            "description": "Estimated CPU load from the 1-minute load average per online CPU"
+          },
+          {
+            "const": "powerprofile",
+            "description": "Power profile daemon mode (performance/balanced/saver)"
+          },
+          {
+            "const": "poweradapter",
+            "description": "AC adapter state and wattage"
+          },
+          {
+            "const": "gpu",
+            "description": "GPU model name(s)"
+          },
+          {
+            "const": "gpudriver",
+            "description": "Active graphics kernel driver / proprietary driver"
+          },
+          {
+            "const": "npu",
+            "description": "Neural processing unit (accel subsystem)"
+          },
+          {
+            "const": "vulkan",
+            "description": "Supported Vulkan API version and device"
+          },
+          {
+            "const": "opengl",
+            "description": "Supported OpenGL version and renderer"
+          },
+          {
+            "const": "opencl",
+            "description": "Supported OpenCL version and platform"
+          },
+          {
+            "const": "memory",
+            "description": "RAM usage, total and percentage"
+          },
+          {
+            "const": "swap",
+            "description": "Swap space used, total and percentage"
+          },
+          {
+            "const": "disk",
+            "description": "Mounted filesystem usage, mount point and total"
+          },
+          {
+            "const": "physicaldisk",
+            "description": "Block device models and sizes (NVMe, SSD, HDD)"
+          },
+          {
+            "const": "physicalmemory",
+            "description": "DMI RAM slots, speed, type and capacity"
+          },
+          {
+            "const": "diskio",
+            "description": "Bytes read and written to disks"
+          },
+          {
+            "const": "brightness",
+            "description": "Screen backlight brightness level"
+          },
+          {
+            "const": "battery",
+            "description": "Battery percentage, health and charging status"
+          },
+          {
+            "const": "display",
+            "description": "Connected display connector and resolution/refresh rate"
+          },
+          {
+            "const": "displayserver",
+            "description": "Wayland or X11 session"
+          },
+          {
+            "const": "resolution",
+            "description": "Screen resolution (width x height @ refresh)"
+          },
+          {
+            "const": "keyboard",
+            "description": "Connected keyboard models"
+          },
+          {
+            "const": "mouse",
+            "description": "Connected pointing devices / mice"
+          },
+          {
+            "const": "touchpad",
+            "description": "Touchpad hardware device"
+          },
+          {
+            "const": "camera",
+            "description": "Connected V4L2 webcams"
+          },
+          {
+            "const": "gamepad",
+            "description": "Connected joysticks / game controllers"
+          },
+          {
+            "const": "bluetooth",
+            "description": "Bluetooth status and paired devices"
+          },
+          {
+            "const": "bluetoothradio",
+            "description": "Bluetooth controller hardware/chip"
+          },
+          {
+            "const": "monitor",
+            "description": "Monitor model name and EDID information"
+          },
+          {
+            "const": "audioserver",
+            "description": "PipeWire, PulseAudio or ALSA"
+          },
+          {
+            "const": "sound",
+            "description": "Audio hardware / DAC / sound card"
+          },
+          {
+            "const": "netadapter",
+            "description": "Ethernet and wireless network interface controllers"
+          },
+          {
+            "const": "localip",
+            "description": "IPv4 and IPv6 addresses on local interfaces"
+          },
+          {
+            "const": "dns",
+            "description": "Configured nameservers from resolv.conf"
+          },
+          {
+            "const": "wifi",
+            "description": "Connected Wi-Fi SSID, signal quality, and rate"
+          },
+          {
+            "const": "netio",
+            "description": "Total received and transmitted network bytes"
+          },
+          {
+            "const": "publicip",
+            "description": "External IPv4 address (requires --network)"
+          },
+          {
+            "const": "weather",
+            "description": "Current local weather condition and temperature"
+          },
+          {
+            "const": "btrfs",
+            "description": "Btrfs filesystem volume details"
+          },
+          {
+            "const": "zpool",
+            "description": "ZFS pool status and health"
+          },
+          {
+            "const": "codec",
+            "description": "Hardware video acceleration codecs (VA-API/NVDEC)"
+          },
+          {
+            "const": "lm",
+            "description": "Hwmon fan speeds and voltages"
+          },
+          {
+            "const": "containers",
+            "description": "Active Docker/Podman container counts"
+          },
+          {
+            "const": "command",
+            "description": "User-defined command output"
+          },
+          {
+            "const": "custom",
+            "description": "Custom configured text output"
+          },
+          {
+            "const": "top",
+            "description": "Process with the largest resident memory (RSS)"
+          },
+          {
+            "const": "quote",
+            "description": "Inspirational quote or user quote"
+          },
+          {
+            "const": "git",
+            "description": "Current git branch and commit stats"
+          },
+          {
+            "const": "devenv",
+            "description": "Detected compiler and runtime versions (rust, go, python)"
+          },
+          {
+            "const": "media",
+            "description": "Now playing track via MPRIS (requires --media)"
+          },
+          {
+            "const": "player",
+            "description": "Active MPRIS media player (requires --media)"
+          },
+          {
+            "const": "title",
+            "description": "user@hostname title block"
+          },
+          {
+            "const": "separator",
+            "description": "Horizontal rule / line separator"
+          },
+          {
+            "const": "break",
+            "description": "Blank spacing line"
+          },
+          {
+            "const": "colors",
+            "description": "Color palette test blocks"
+          }
+        ]
+      },
+      "uniqueItems": true
+    },
+    "disk_folders": {
+      "type": "array",
+      "description": "Mountpoints for the disk module",
+      "items": {
+        "type": "string"
+      }
+    },
+    "disk_show_removable": {
+      "type": "boolean",
+      "description": "Include removable filesystems in disk",
+      "default": true
+    },
+    "disk_show_btrfs_subvolumes": {
+      "type": "boolean",
+      "description": "Include Btrfs subvolumes in disk",
+      "default": false
+    },
+    "gpu_hide_integrated": {
+      "type": "boolean",
+      "description": "Hide integrated GPUs",
+      "default": false
+    },
+    "gpu_hide_discrete": {
+      "type": "boolean",
+      "description": "Hide discrete GPUs",
+      "default": false
+    },
+    "title_fqdn": {
+      "type": "boolean",
+      "description": "Show the fully qualified host name in title",
+      "default": false
+    },
+    "logo_padding_left": {
+      "type": "integer",
+      "description": "Spaces before the ASCII logo",
+      "minimum": 0,
+      "maximum": 64,
+      "default": 0
+    },
+    "logo_padding_right": {
+      "type": "integer",
+      "description": "Gap between side logo and text",
+      "minimum": 0,
+      "maximum": 64,
+      "default": 3
+    },
+    "logo_padding_top": {
+      "type": "integer",
+      "description": "Blank lines above the logo",
+      "minimum": 0,
+      "maximum": 64,
+      "default": 0
+    },
+    "logo_padding_bottom": {
+      "type": "integer",
+      "description": "Blank lines below the logo",
+      "minimum": 0,
+      "maximum": 64
+    },
+    "bar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "width": {
+          "type": "integer",
+          "description": "Bar width in cells",
+          "minimum": 0,
+          "default": 16
+        },
+        "fill": {
+          "type": "string",
+          "description": "Filled bar string",
+          "default": "■"
+        },
+        "empty": {
+          "type": "string",
+          "description": "Empty bar string",
+          "default": " "
+        },
+        "yellow_at": {
+          "type": "integer",
+          "description": "Percent where bar_color turns yellow",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 60
+        },
+        "red_at": {
+          "type": "integer",
+          "description": "Percent where bar_color turns red",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 85
+        },
+        "mono": {
+          "type": "boolean",
+          "description": "Draw bar_color without colours",
+          "default": false
+        }
+      }
+    },
+    "style": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "theme": {
+          "type": "string",
+          "description": "Built-in palette",
+          "enum": [
+            "catppuccin",
+            "tokyo-night",
+            "nord",
+            "gruvbox",
+            "dracula",
+            "rose-pine"
+          ]
+        },
+        "separator": {
+          "type": "string",
+          "description": "Text between label and value, up to 32 chars",
+          "default": ": ",
+          "maxLength": 32
+        },
+        "key_width": {
+          "type": "integer",
+          "description": "Pad labels to this width (0 = off)",
+          "minimum": 0,
+          "maximum": 64,
+          "default": 0
+        },
+        "key_padding_left": {
+          "type": "integer",
+          "description": "Spaces before each label",
+          "minimum": 0,
+          "maximum": 64,
+          "default": 0
+        },
+        "separator_color": {
+          "type": "string",
+          "description": "#RRGGBB or a colour name",
+          "anyOf": [
+            {
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            {
+              "enum": [
+                "black",
+                "red",
+                "green",
+                "yellow",
+                "blue",
+                "magenta",
+                "cyan",
+                "white",
+                "gray",
+                "grey",
+                "bright_red",
+                "bright_green",
+                "bright_yellow",
+                "bright_blue",
+                "bright_magenta",
+                "bright_cyan",
+                "bright_white"
+              ]
+            }
+          ]
+        },
+        "key_color": {
+          "type": "string",
+          "description": "#RRGGBB or a colour name",
+          "anyOf": [
+            {
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            {
+              "enum": [
+                "black",
+                "red",
+                "green",
+                "yellow",
+                "blue",
+                "magenta",
+                "cyan",
+                "white",
+                "gray",
+                "grey",
+                "bright_red",
+                "bright_green",
+                "bright_yellow",
+                "bright_blue",
+                "bright_magenta",
+                "bright_cyan",
+                "bright_white"
+              ]
+            }
+          ]
+        },
+        "title_color": {
+          "type": "string",
+          "description": "#RRGGBB or a colour name",
+          "anyOf": [
+            {
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            {
+              "enum": [
+                "black",
+                "red",
+                "green",
+                "yellow",
+                "blue",
+                "magenta",
+                "cyan",
+                "white",
+                "gray",
+                "grey",
+                "bright_red",
+                "bright_green",
+                "bright_yellow",
+                "bright_blue",
+                "bright_magenta",
+                "bright_cyan",
+                "bright_white"
+              ]
+            }
+          ]
+        },
+        "title_user_color": {
+          "type": "string",
+          "description": "#RRGGBB or a colour name",
+          "anyOf": [
+            {
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            {
+              "enum": [
+                "black",
+                "red",
+                "green",
+                "yellow",
+                "blue",
+                "magenta",
+                "cyan",
+                "white",
+                "gray",
+                "grey",
+                "bright_red",
+                "bright_green",
+                "bright_yellow",
+                "bright_blue",
+                "bright_magenta",
+                "bright_cyan",
+                "bright_white"
+              ]
+            }
+          ]
+        },
+        "title_at_color": {
+          "type": "string",
+          "description": "#RRGGBB or a colour name",
+          "anyOf": [
+            {
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            {
+              "enum": [
+                "black",
+                "red",
+                "green",
+                "yellow",
+                "blue",
+                "magenta",
+                "cyan",
+                "white",
+                "gray",
+                "grey",
+                "bright_red",
+                "bright_green",
+                "bright_yellow",
+                "bright_blue",
+                "bright_magenta",
+                "bright_cyan",
+                "bright_white"
+              ]
+            }
+          ]
+        },
+        "title_host_color": {
+          "type": "string",
+          "description": "#RRGGBB or a colour name",
+          "anyOf": [
+            {
+              "pattern": "^#[0-9A-Fa-f]{6}$"
+            },
+            {
+              "enum": [
+                "black",
+                "red",
+                "green",
+                "yellow",
+                "blue",
+                "magenta",
+                "cyan",
+                "white",
+                "gray",
+                "grey",
+                "bright_red",
+                "bright_green",
+                "bright_yellow",
+                "bright_blue",
+                "bright_magenta",
+                "bright_cyan",
+                "bright_white"
+              ]
+            }
+          ]
+        },
+        "bold_key": {
+          "type": "boolean",
+          "description": "Bold row labels",
+          "default": true
+        },
+        "key_language": {
+          "type": "string",
+          "description": "Row label language",
+          "enum": [
+            "en",
+            "ru",
+            "auto"
+          ],
+          "default": "en"
+        },
+        "disable_linewrap": {
+          "type": "boolean",
+          "description": "Clip long lines at the terminal edge",
+          "default": false
+        }
+      }
+    },
+    "keys": {
+      "type": "object",
+      "description": "Custom row labels by module ID",
+      "propertyNames": {
+        "enum": [
+          "os",
+          "kernel",
+          "bootmgr",
+          "initsystem",
+          "security",
+          "host",
+          "board",
+          "bios",
+          "tpm",
+          "chassis",
+          "uptime",
+          "loadavg",
+          "processes",
+          "packages",
+          "datetime",
+          "locale",
+          "users",
+          "version",
+          "shell",
+          "terminal",
+          "terminalfont",
+          "terminalsize",
+          "terminaltheme",
+          "editor",
+          "wm",
+          "wmtheme",
+          "de",
+          "theme",
+          "icons",
+          "font",
+          "cursor",
+          "wallpaper",
+          "cpu",
+          "cpucache",
+          "cputemp",
+          "cpuusage",
+          "powerprofile",
+          "poweradapter",
+          "gpu",
+          "gpudriver",
+          "npu",
+          "vulkan",
+          "opengl",
+          "opencl",
+          "memory",
+          "swap",
+          "disk",
+          "physicaldisk",
+          "physicalmemory",
+          "diskio",
+          "brightness",
+          "battery",
+          "display",
+          "displayserver",
+          "resolution",
+          "keyboard",
+          "mouse",
+          "touchpad",
+          "camera",
+          "gamepad",
+          "bluetooth",
+          "bluetoothradio",
+          "monitor",
+          "audioserver",
+          "sound",
+          "netadapter",
+          "localip",
+          "dns",
+          "wifi",
+          "netio",
+          "publicip",
+          "weather",
+          "btrfs",
+          "zpool",
+          "codec",
+          "lm",
+          "containers",
+          "command",
+          "custom",
+          "top",
+          "quote",
+          "git",
+          "devenv",
+          "media",
+          "player",
+          "title",
+          "separator",
+          "break",
+          "colors",
+          "custom",
+          "command"
+        ]
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "format": {
+      "type": "object",
+      "description": "Format templates by module ID. WARNING: the command entry is executed as a shell command; only use trusted configs",
+      "propertyNames": {
+        "enum": [
+          "os",
+          "kernel",
+          "bootmgr",
+          "initsystem",
+          "security",
+          "host",
+          "board",
+          "bios",
+          "tpm",
+          "chassis",
+          "uptime",
+          "loadavg",
+          "processes",
+          "packages",
+          "datetime",
+          "locale",
+          "users",
+          "version",
+          "shell",
+          "terminal",
+          "terminalfont",
+          "terminalsize",
+          "terminaltheme",
+          "editor",
+          "wm",
+          "wmtheme",
+          "de",
+          "theme",
+          "icons",
+          "font",
+          "cursor",
+          "wallpaper",
+          "cpu",
+          "cpucache",
+          "cputemp",
+          "cpuusage",
+          "powerprofile",
+          "poweradapter",
+          "gpu",
+          "gpudriver",
+          "npu",
+          "vulkan",
+          "opengl",
+          "opencl",
+          "memory",
+          "swap",
+          "disk",
+          "physicaldisk",
+          "physicalmemory",
+          "diskio",
+          "brightness",
+          "battery",
+          "display",
+          "displayserver",
+          "resolution",
+          "keyboard",
+          "mouse",
+          "touchpad",
+          "camera",
+          "gamepad",
+          "bluetooth",
+          "bluetoothradio",
+          "monitor",
+          "audioserver",
+          "sound",
+          "netadapter",
+          "localip",
+          "dns",
+          "wifi",
+          "netio",
+          "publicip",
+          "weather",
+          "btrfs",
+          "zpool",
+          "codec",
+          "lm",
+          "containers",
+          "command",
+          "custom",
+          "top",
+          "quote",
+          "git",
+          "devenv",
+          "media",
+          "player",
+          "title",
+          "separator",
+          "break",
+          "colors",
+          "custom",
+          "command"
+        ]
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "values": {
+      "type": "object",
+      "description": "Literal replacement values by module ID",
+      "propertyNames": {
+        "enum": [
+          "os",
+          "kernel",
+          "bootmgr",
+          "initsystem",
+          "security",
+          "host",
+          "board",
+          "bios",
+          "tpm",
+          "chassis",
+          "uptime",
+          "loadavg",
+          "processes",
+          "packages",
+          "datetime",
+          "locale",
+          "users",
+          "version",
+          "shell",
+          "terminal",
+          "terminalfont",
+          "terminalsize",
+          "terminaltheme",
+          "editor",
+          "wm",
+          "wmtheme",
+          "de",
+          "theme",
+          "icons",
+          "font",
+          "cursor",
+          "wallpaper",
+          "cpu",
+          "cpucache",
+          "cputemp",
+          "cpuusage",
+          "powerprofile",
+          "poweradapter",
+          "gpu",
+          "gpudriver",
+          "npu",
+          "vulkan",
+          "opengl",
+          "opencl",
+          "memory",
+          "swap",
+          "disk",
+          "physicaldisk",
+          "physicalmemory",
+          "diskio",
+          "brightness",
+          "battery",
+          "display",
+          "displayserver",
+          "resolution",
+          "keyboard",
+          "mouse",
+          "touchpad",
+          "camera",
+          "gamepad",
+          "bluetooth",
+          "bluetoothradio",
+          "monitor",
+          "audioserver",
+          "sound",
+          "netadapter",
+          "localip",
+          "dns",
+          "wifi",
+          "netio",
+          "publicip",
+          "weather",
+          "btrfs",
+          "zpool",
+          "codec",
+          "lm",
+          "containers",
+          "command",
+          "custom",
+          "top",
+          "quote",
+          "git",
+          "devenv",
+          "media",
+          "player",
+          "title",
+          "separator",
+          "break",
+          "colors",
+          "custom",
+          "command"
+        ]
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "weather_ip": {
+          "type": "string",
+          "description": "Address for the weather request",
+          "default": "5.9.243.187"
+        },
+        "weather_host": {
+          "type": "string",
+          "description": "Weather host",
+          "default": "wttr.in"
+        },
+        "weather_location": {
+          "type": "string",
+          "description": "wttr.in location; empty locates by source IP",
+          "default": ""
+        },
+        "weather_format": {
+          "type": "string",
+          "description": "wttr.in format value",
+          "default": "1"
+        },
+        "weather_unit": {
+          "type": "string",
+          "description": "Weather units",
+          "enum": [
+            "metric",
+            "imperial"
+          ],
+          "default": "metric"
+        },
+        "publicip_host": {
+          "type": "string",
+          "description": "Primary public IP host",
+          "default": "myip.opendns.com"
+        },
+        "publicip_fallback": {
+          "type": "string",
+          "description": "Fallback public IP host",
+          "default": "icanhazip.com"
+        },
+        "timeout_ms": {
+          "type": "integer",
+          "description": "Long network deadline in ms (10 to 10000)",
+          "minimum": 10,
+          "maximum": 10000,
+          "default": 1500
+        },
+        "foreground_timeout_ms": {
+          "type": "integer",
+          "description": "Cold-cache foreground deadline in ms (10 to 10000)",
+          "minimum": 10,
+          "maximum": 10000,
+          "default": 150
+        }
+      }
+    },
+    "command": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeout_ms": {
+          "type": "integer",
+          "description": "Hard deadline for the [format] command shell command in ms (10 to 10000)",
+          "minimum": 10,
+          "maximum": 10000,
+          "default": 1000
+        }
+      }
+    },
+    "media": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeout_ms": {
+          "type": "integer",
+          "description": "Now-playing lookup deadline in ms (only with --media) (10 to 10000)",
+          "minimum": 10,
+          "maximum": 10000,
+          "default": 250
+        }
+      }
+    },
+    "units": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "binary_prefix": {
+          "type": "string",
+          "description": "iec = 1024-based KiB/GiB, si = 1000-based KB/GB",
+          "enum": [
+            "iec",
+            "si"
+          ],
+          "default": "iec"
+        },
+        "ndigits": {
+          "type": "integer",
+          "description": "Fraction digits for sizes",
+          "minimum": 0,
+          "maximum": 6
+        },
+        "space_before_unit": {
+          "type": "boolean",
+          "description": "Space between number and unit",
+          "default": true
+        }
+      }
+    }
+  },
+  "patternProperties": {
+    "^(os|kernel|bootmgr|initsystem|security|host|board|bios|tpm|chassis|uptime|loadavg|processes|packages|datetime|locale|users|version|shell|terminal|terminalfont|terminalsize|terminaltheme|editor|wm|wmtheme|de|theme|icons|font|cursor|wallpaper|cpu|cpucache|cputemp|cpuusage|powerprofile|poweradapter|gpu|gpudriver|npu|vulkan|opengl|opencl|memory|swap|disk|physicaldisk|physicalmemory|diskio|brightness|battery|display|displayserver|resolution|keyboard|mouse|touchpad|camera|gamepad|bluetooth|bluetoothradio|monitor|audioserver|sound|netadapter|localip|dns|wifi|netio|publicip|weather|btrfs|zpool|codec|lm|containers|command|custom|top|quote|git|devenv|media|player|title|separator|break|colors)$": {
+      "type": "string",
+      "description": "Literal value override for this module (same as [values])"
+    }
+  }
+}

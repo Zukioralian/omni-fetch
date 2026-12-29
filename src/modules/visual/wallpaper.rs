@@ -1,19 +1,17 @@
 use std::collections::HashMap;
-use std::os::unix::ffi::OsStrExt;
 
 fn first_existing(candidates: &[Vec<u8>]) -> Option<(String, String)> {
     // (path, file content)
     for p in candidates {
         let mut buf = [0u8; 8192];
-        if let Some(bytes) = crate::utils::read_file_at_cow(libc::AT_FDCWD, p, b"", &mut buf) {
-            if let Ok(c) = std::str::from_utf8(&bytes) {
-                return Some((String::from_utf8_lossy(p).into_owned(), c.to_owned()));
-            }
-        } else if std::fs::read(std::ffi::OsStr::from_bytes(p)).is_ok_and(|b| b.is_empty()) {
-            // An existing empty first candidate wins (and then yields
-            // no wallpaper), as with the old read_to_string path;
-            // read_file_at_cow reports empty files as None.
-            return Some((String::from_utf8_lossy(p).into_owned(), String::new()));
+        // An existing empty first candidate wins (and then yields no
+        // wallpaper), as with the old read_to_string path;
+        // read_file_at_cow reports it as FileContent::Empty, distinct
+        // from a missing file, so no second probe is needed.
+        if let Some(bytes) = crate::utils::read_file_at_cow(libc::AT_FDCWD, p, b"", &mut buf)
+            && let Ok(c) = std::str::from_utf8(&bytes)
+        {
+            return Some((String::from_utf8_lossy(p).into_owned(), c.to_owned()));
         }
     }
     None

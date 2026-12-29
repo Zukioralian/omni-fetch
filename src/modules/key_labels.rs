@@ -66,6 +66,7 @@ pub fn key_ru(id: &str) -> Option<&'static str> {
         "poweradapter" => "Адаптер питания",
         "gpu" => "Видеокарта",
         "gpudriver" => "Драйвер видеокарты",
+        "npu" => "Нейропроцессор",
         "vulkan" => "Vulkan",
         "opengl" => "OpenGL",
         "opencl" => "OpenCL",
@@ -112,6 +113,8 @@ pub fn key_ru(id: &str) -> Option<&'static str> {
         "quote" => "Цитата",
         "git" => "Git",
         "devenv" => "Среда разработки",
+        "media" => "Медиа",
+        "player" => "Плеер",
         // Layout
         "colors" => "Цвета",
         _ => return None,

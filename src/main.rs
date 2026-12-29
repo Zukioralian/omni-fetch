@@ -3,6 +3,7 @@ mod cache;
 mod completion;
 mod config;
 mod export;
+mod inflate;
 mod modules;
 mod platform;
 mod presets;
@@ -66,11 +67,33 @@ impl Prefetched {
 }
 
 /// Prefetch candidates in spawn-priority order: local collectors by
-/// expected duration (packages scans package databases, top scans
-/// /proc, lm scans hwmon), then the network pair. `powerprofile` is
-/// deliberately absent: it is a single sysfs file read, cheaper inline
-/// than a thread spawn; its cache TTL still applies on the inline path.
-const PREFETCH_IDS: [&str; 5] = ["packages", "top", "lm", "publicip", "weather"];
+/// expected duration (packages scans package databases, top and wm
+/// scan /proc, users goes through NSS, disk parses mounts, localip
+/// dumps netlink, devenv stats PATH, cpucache/physicaldisk/gpu walk
+/// sysfs, lm scans hwmon), then the network pair. Spawning is capped
+/// by the core budget, so on few cores only the head of this list
+/// runs on workers and the rest stays inline; `lm` sits below the
+/// heavier collectors because its whole scan costs less than a
+/// thread spawn. `powerprofile` is deliberately absent: it is a
+/// single sysfs file read, cheaper inline than a thread spawn; its
+/// cache TTL still applies on the inline path.
+const PREFETCH_IDS: [&str; 13] = [
+    "packages",
+    "top",
+    "wm",
+    "users",
+    "disk",
+    "localip",
+    "devenv",
+    "cpucache",
+    "physicaldisk",
+    "gpu",
+    "lm",
+    "publicip",
+    "weather",
+];
+/// Local (non-network) prefetch candidates: all but the last two.
+const LOCAL_PREFETCH: usize = PREFETCH_IDS.len() - 2;
 
 struct Prefetch {
     pending: [Option<Prefetched>; PREFETCH_IDS.len()],
@@ -213,10 +236,18 @@ fn empty_module_reason(
     mod_id: &str,
     mod_info: Option<&ModuleInfo>,
     network_enabled: bool,
+    media_enabled: bool,
 ) -> std::borrow::Cow<'static, str> {
     use std::borrow::Cow;
     if mod_info.is_none_or(|module| module.id != mod_id) {
         return Cow::Borrowed("unknown module ID (see --list-modules)");
+    }
+    if matches!(mod_id, "media" | "player") {
+        return Cow::Borrowed(if media_enabled {
+            "no value: no MPRIS player found (or it did not answer in time)"
+        } else {
+            "media module skipped: --media is not set"
+        });
     }
     if matches!(mod_id, "publicip" | "weather") {
         return Cow::Borrowed(if network_enabled {
@@ -319,7 +350,7 @@ fn prefetch(
     // network threads block on I/O and are not charged against it.
     // 1 core: budget 0, everything inline and top sequential.
     // 2 cores: budget 1, a single local worker by the priority above
-    // (packages > top > lm) and top gets no internal workers.
+    // (packages first) and top gets no internal workers.
     // >= 3 cores: prefetch threads spawn in priority order and top's
     // internal workers take whatever budget remains.
     let budget = utils::local_worker_budget();
@@ -343,7 +374,12 @@ fn prefetch(
     // Only overlap modules that are heavy enough to pay for a thread.
     let heavy_selected = ids
         .iter()
-        .filter(|id| matches!(id.as_str(), "top" | "lm" | "packages"))
+        .filter(|id| {
+            matches!(
+                id.as_str(),
+                "top" | "lm" | "packages" | "wm" | "users" | "disk" | "localip" | "devenv"
+            )
+        })
         .count();
     let local_work = ids.len() >= 3 || heavy_selected >= 2;
 
@@ -359,7 +395,7 @@ fn prefetch(
         let Some(slot) = ids.iter().position(|selected| selected == id) else {
             continue;
         };
-        if i >= 3 {
+        if i >= LOCAL_PREFETCH {
             // Network pair: stale-while-revalidate plan instead of a
             // plain TTL hit/miss. A stale value resolves as Cached
             // (shown immediately) and schedules a background refresh;
@@ -416,7 +452,11 @@ fn prefetch(
             continue;
         }
         let ttl = cache_ttl(id);
-        if id == "lm" || ttl.is_some() {
+        // Non-volatile locals with no TTL (cpucache, gpu,
+        // physicaldisk) are cached without expiry on the inline
+        // path; check here too or prefetch would bypass that cache
+        // and recollect on every run. Volatile disk/top skip it.
+        if id == "lm" || ttl.is_some() || !is_volatile(id) {
             // Decode metadata only when a `[format]` template needs
             // the raw variables; otherwise borrow the value.
             let cached = if cfg.format.contains_key(id) {
@@ -438,7 +478,14 @@ fn prefetch(
         if negative_cache_ttl(id).is_some_and(|ttl| cache.negative_fresh_at(Some(slot), id, ttl)) {
             continue;
         }
-        want_spawn[i] = local_work;
+        // The original trio (packages/top/lm) spawns whenever there
+        // is local work to overlap. The expanded candidates only
+        // spawn for large selections: on the 11-module default the
+        // main thread runs out of inline work before the workers
+        // finish, and spawn+join (~50 us each) costs more than the
+        // ~100 us collectors hide. Cache hits above still resolve
+        // for every candidate regardless.
+        want_spawn[i] = local_work && (matches!(id, "packages" | "top" | "lm") || ids.len() >= 20);
     }
 
     // Top's internal workers are decided before spawning it: planned
@@ -458,7 +505,7 @@ fn prefetch(
     } else {
         fg_deadline
     };
-    let planned_local = want_spawn[..3]
+    let planned_local = want_spawn[..LOCAL_PREFETCH]
         .iter()
         .filter(|&&want| want)
         .count()
@@ -466,7 +513,7 @@ fn prefetch(
     let top_internal_workers = budget - planned_local;
     let mut spawned_local = 0usize;
     for (i, &id) in PREFETCH_IDS.iter().enumerate() {
-        if !want_spawn[i] || (i < 3 && spawned_local >= budget) {
+        if !want_spawn[i] || (i < LOCAL_PREFETCH && spawned_local >= budget) {
             continue;
         }
         let spawned = match id {
@@ -499,6 +546,111 @@ fn prefetch(
                     modules::detail::top::collect_with_budget(top_internal_workers)
                 }
             }),
+            // The heavier local collectors, Linux-only like `lm`:
+            // elsewhere the spawn is None and the module collects
+            // inline exactly as before. Workers collect template
+            // vars unconditionally (thread-local default), matching
+            // packages/top/lm.
+            "wm" => {
+                #[cfg(target_os = "linux")]
+                {
+                    Prefetched::spawn(timing, modules::visual::wm::collect)
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    None
+                }
+            }
+            "users" => {
+                #[cfg(target_os = "linux")]
+                {
+                    Prefetched::spawn(timing, modules::system::users::collect)
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    None
+                }
+            }
+            "disk" => {
+                #[cfg(target_os = "linux")]
+                {
+                    let folders = cfg.disk_folders.clone();
+                    let show_removable = cfg.disk_show_removable;
+                    let show_btrfs_subvolumes = cfg.disk_show_btrfs_subvolumes;
+                    let age_vars = cfg
+                        .format
+                        .get("disk")
+                        .is_some_and(|fmt| fmt.contains("create_time") || fmt.contains("age_days"));
+                    Prefetched::spawn(timing, move || {
+                        modules::hardware::disk::collect_with_options(
+                            modules::hardware::disk::DiskOptions {
+                                folders: &folders,
+                                show_removable,
+                                show_btrfs_subvolumes,
+                                age_vars,
+                            },
+                        )
+                    })
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    None
+                }
+            }
+            "localip" => {
+                #[cfg(target_os = "linux")]
+                {
+                    Prefetched::spawn(timing, modules::network::localip::collect)
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    None
+                }
+            }
+            "devenv" => {
+                #[cfg(target_os = "linux")]
+                {
+                    Prefetched::spawn(timing, modules::content::devenv::collect)
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    None
+                }
+            }
+            "cpucache" => {
+                #[cfg(target_os = "linux")]
+                {
+                    Prefetched::spawn(timing, modules::hardware::cpucache::collect)
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    None
+                }
+            }
+            "physicaldisk" => {
+                #[cfg(target_os = "linux")]
+                {
+                    Prefetched::spawn(timing, modules::hardware::physicaldisk::collect)
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    None
+                }
+            }
+            "gpu" => {
+                #[cfg(target_os = "linux")]
+                {
+                    let hide_integrated = cfg.gpu_hide_integrated;
+                    let hide_discrete = cfg.gpu_hide_discrete;
+                    Prefetched::spawn(timing, move || {
+                        modules::hardware::gpu::collect_with_options(hide_integrated, hide_discrete)
+                    })
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    None
+                }
+            }
             "lm" => {
                 #[cfg(target_os = "linux")]
                 {
@@ -561,7 +713,7 @@ fn prefetch(
             _ => None,
         };
         if spawned.is_some() {
-            if i < 3 {
+            if i < LOCAL_PREFETCH {
                 spawned_local += 1;
             }
             result.pending[i] = spawned;
@@ -576,7 +728,7 @@ fn is_volatile(id: &str) -> bool {
         id,
         "memory" | "swap" | "disk" | "diskio" | "cpuusage" | "loadavg" | "uptime"
             | "processes" | "top" | "netio" | "battery" | "cputemp" | "brightness"
-            | "poweradapter" | "datetime" | "wifi"
+            | "poweradapter" | "datetime" | "wifi" | "media" | "player" | "command"
             | "terminal" | "shell" | "terminalsize" | "terminalfont" | "terminaltheme" | "editor"
             // Purely env-derived: a cached value from a run under a
             // different LANG/LC_* must never be served (cache_ttl None
@@ -693,14 +845,18 @@ OPTIONS:
     -V, --version            Print version
     -l, --logo <NAME>        Logo: auto, none, mini, or distro ID
         --logo-mini          Use the mini ASCII logo
+        --logo-file <PATH>   Custom ASCII logo from a text file
+                             ($1..$7 colour placeholders, $0 reset;
+                             also `logo_file` in the config)
         --logo-top           Render logo above table
-    -i, --image <PATH>       Image logo (kitty/Ghostty/WezTerm/iTerm2 terminals;
-                             PNG for kitty, PNG/JPEG/GIF for iTerm2; falls back
-                             to the ASCII logo elsewhere, in pipes and with
-                             --no-color/NO_COLOR)
+    -i, --image <PATH>       Image logo (kitty/Ghostty/WezTerm/iTerm2/sixel
+                             terminals, chafa text cells elsewhere; PNG/GIF/APNG,
+                             animated on kitty/iTerm2, first frame on
+                             sixel/chafa; JPEG only on iTerm2; ASCII logo
+                             in pipes and with --no-color/NO_COLOR)
         --image-cols <N>     Image width in terminal cells (1..=200)
         --image-rows <N>     Image height in terminal cells (1..=100)
-        --image-protocol <P> Image protocol: auto, kitty, iterm2, none
+        --image-protocol <P> Image protocol: auto, kitty, iterm2, sixel, chafa, none
         --border             Wrap output in unicode border
         --border-title <AL>  Border title alignment: left, center, right
         --nerd               Prefix module keys with Nerd Font icons
@@ -709,6 +865,9 @@ OPTIONS:
                              or auto (Russian on a ru locale); overrides
                              [style] key_language. JSON is not translated
     -j, --json               Print raw JSON instead of table
+        --export <PATH>      Export to PATH; format by extension:
+                             svg, html, png, jpg, gif, bmp, ppm, txt
+                             (a bare format name prints to stdout)
         --no-color           Disable colors
         --privacy            Mask user/host, IPs, serials and home paths
                              (for screenshots; also `privacy = true` in config)
@@ -719,6 +878,9 @@ OPTIONS:
                              empty or skipped (config: show_errors = true)
     -t, --theme <NAME>       Apply theme: catppuccin, tokyo-night, nord, etc.
         --list-themes        List built-in themes and exit
+        --list-logos         List embedded distro logos (mini marked) and exit
+        --completion <SHELL> Print shell completions: bash, zsh, fish,
+                             powershell
         --gradient <NAME>    Apply gradient to logo
     -f, --fast               Minimal module set, maximum speed
     -a, --all                Every module available on this OS
@@ -732,10 +894,15 @@ OPTIONS:
         --network            Enable network modules: publicip, weather (cached values
                              print instantly and refresh in the background; only
                              --network --no-cache waits for the network)
+        --media              Enable media/player modules: now playing via MPRIS
+                             (Linux; short timeout, never in the default set)
         --quotes-file <PATH> Use a custom quotes file (text|author per line)
         --git                Git statistics for current repository
     -c, --config <PATH>      Load config file (TOML subset, see CONFIG.md)
         --check-config       Validate configuration without collecting data
+        --print-config-schema
+                             Print the JSON Schema for the config file
+                             (editor completion/validation, e.g. Taplo)
         --gen-config [PATH]  Interactive config wizard on a terminal
                              (example template when piped, with `-`, or
                              with --gen-config-force)
@@ -900,6 +1067,7 @@ impl<'a> Collection<'a> {
         explicit_selection: bool,
         git_enabled: bool,
         network_enabled: bool,
+        media_enabled: bool,
         cfg: &Config,
         template_engine: &TemplateEngine,
         refresh_mask: &mut u8,
@@ -917,6 +1085,7 @@ impl<'a> Collection<'a> {
             explicit_selection,
             git_enabled,
             network_enabled,
+            media_enabled,
             cfg,
             template_engine,
             None,
@@ -943,6 +1112,7 @@ fn resolve_slot<'a>(
     explicit_selection: bool,
     git_enabled: bool,
     network_enabled: bool,
+    media_enabled: bool,
     cfg: &Config,
     template_engine: &TemplateEngine,
     // `--show-errors` reason known at the skip site (negative
@@ -995,10 +1165,12 @@ fn resolve_slot<'a>(
             raw_data: vars,
         });
     } else if let Some(module) = mod_info.filter(|module| module.id == mod_id) {
-        let enabled = !module.is_network || network_enabled;
+        let enabled =
+            (!module.is_network || network_enabled) && (!module.is_media || media_enabled);
         let explicit = explicit_selection
             || (git_enabled && module.id == "git")
-            || (network_enabled && module.is_network);
+            || (network_enabled && module.is_network)
+            || (media_enabled && module.is_media);
         if enabled && explicit {
             slot.unavailable = Some(module.id);
         }
@@ -1010,7 +1182,9 @@ fn resolve_slot<'a>(
         // JSON, export) is untouched.
         slot.error = Some((
             mod_id,
-            reason.unwrap_or_else(|| empty_module_reason(mod_id, mod_info, network_enabled)),
+            reason.unwrap_or_else(|| {
+                empty_module_reason(mod_id, mod_info, network_enabled, media_enabled)
+            }),
         ));
     }
     slot
@@ -1071,6 +1245,7 @@ fn main() {
 
     let mut custom_config: Option<PathBuf> = None;
     let mut custom_logo: Option<String> = None;
+    let mut logo_file_arg: Option<PathBuf> = None;
     let mut logo_mini = false;
     let mut logo_top = false;
     let mut border = false;
@@ -1092,6 +1267,7 @@ fn main() {
     let mut excluded = Vec::new();
     let mut check_config = false;
     let mut network_enabled = false;
+    let mut media_enabled = false;
     let mut git_enabled = false;
     let mut quotes_file: Option<PathBuf> = None;
     let mut image_arg: Option<PathBuf> = None;
@@ -1114,34 +1290,24 @@ fn main() {
                 return;
             }
             b"--list-modules" => {
-                use std::fmt::Write as _;
-                let mut out = String::with_capacity(ALL_MODULES.len() * 64);
+                // push_str assembly: writeln! formatting per module
+                // cost several microseconds over the spawn floor.
+                let mut out = String::with_capacity(ALL_MODULES.len() * 68);
                 for m in ALL_MODULES {
-                    if linux_only(m.id) && !cfg!(target_os = "linux") {
-                        let _ = writeln!(
-                            out,
-                            "{:<16} [{}] - {} [Linux only]",
-                            m.id,
-                            m.category.name(),
-                            m.description
-                        );
-                    } else if unix_only(m.id) && !cfg!(unix) {
-                        let _ = writeln!(
-                            out,
-                            "{:<16} [{}] - {} [Unix only]",
-                            m.id,
-                            m.category.name(),
-                            m.description
-                        );
-                    } else {
-                        let _ = writeln!(
-                            out,
-                            "{:<16} [{}] - {}",
-                            m.id,
-                            m.category.name(),
-                            m.description
-                        );
+                    out.push_str(m.id);
+                    for _ in m.id.len()..16 {
+                        out.push(' ');
                     }
+                    out.push_str(" [");
+                    out.push_str(m.category.name());
+                    out.push_str("] - ");
+                    out.push_str(m.description);
+                    if !cfg!(target_os = "linux") && linux_only(m.id) {
+                        out.push_str(" [Linux only]");
+                    } else if !cfg!(unix) && unix_only(m.id) {
+                        out.push_str(" [Unix only]");
+                    }
+                    out.push('\n');
                 }
                 print!("{out}");
                 return;
@@ -1200,6 +1366,15 @@ fn main() {
                 print!("{out}");
                 return;
             }
+            b"--list-logos" => {
+                let mut out = String::with_capacity(5632);
+                for (stem, mini) in crate::ui::logos::list_logos() {
+                    out.push_str(stem);
+                    out.push_str(if mini { " (mini)\n" } else { "\n" });
+                }
+                print!("{out}");
+                return;
+            }
             b"--list-themes" => {
                 let mut out = String::with_capacity(THEMES.len() * 16);
                 for t in THEMES {
@@ -1237,6 +1412,16 @@ fn main() {
                 if let Some(val) = args.next() {
                     custom_logo = Some(val.to_string_lossy().into_owned());
                 }
+            }
+            b"--logo-file" => {
+                let Some(val) = args
+                    .next()
+                    .filter(|a| !a.to_string_lossy().starts_with('-'))
+                else {
+                    eprintln!("omni-fetch: --logo-file requires a path");
+                    std::process::exit(2);
+                };
+                logo_file_arg = Some(PathBuf::from(val));
             }
             b"--logo-mini" => logo_mini = true,
             b"--logo-top" => logo_top = true,
@@ -1278,8 +1463,7 @@ fn main() {
                     .and_then(|s| crate::ui::image::ProtocolChoice::parse(&s));
                 let Some(choice) = choice else {
                     eprintln!(
-                        "omni-fetch: --image-protocol must be auto, kitty, iterm2, or none \
-                         (sixel is not supported: it needs an image decoder)"
+                        "omni-fetch: --image-protocol must be auto, kitty, iterm2, sixel, chafa, or none"
                     );
                     std::process::exit(2);
                 };
@@ -1367,7 +1551,12 @@ fn main() {
                 }
             }
             b"--check-config" => check_config = true,
+            b"--print-config-schema" | b"--config-schema" => {
+                print!("{}", config::config_schema());
+                return;
+            }
             b"--network" => network_enabled = true,
+            b"--media" => media_enabled = true,
             b"--git" => git_enabled = true,
             b"--quotes-file" => {
                 if let Some(val) = args.next() {
@@ -1520,6 +1709,21 @@ fn main() {
     if logo_mini {
         cfg.logo = "mini".to_string();
     }
+    // `--logo-file` (or `--logo <path>` with a slash / .txt suffix)
+    // beats the config file and a `logo = none`/`mini` from it: the
+    // user named the art for this run.
+    let logo_is_path =
+        cfg.logo.contains('/') || cfg.logo.contains('\\') || cfg.logo.ends_with(".txt");
+    let logo_file_from_cli = logo_file_arg.is_some() || logo_is_path;
+    if let Some(path) = logo_file_arg {
+        cfg.logo_file = Some(path.to_string_lossy().into_owned());
+    } else if logo_is_path {
+        cfg.logo_file = Some(cfg.logo.clone());
+        cfg.logo = "auto".to_string();
+    }
+    if logo_file_from_cli && matches!(cfg.logo.as_str(), "none" | "mini") {
+        cfg.logo = "auto".to_string();
+    }
     if border {
         cfg.border = true;
     }
@@ -1568,6 +1772,13 @@ fn main() {
             }
         }
     }
+    if media_enabled && use_config_or_preset {
+        for id in ["media", "player"] {
+            if !modules_to_run.iter().any(|module| module == id) {
+                modules_to_run.push(id.to_string());
+            }
+        }
+    }
     if !excluded.is_empty() {
         modules_to_run.retain(|id| !excluded.iter().any(|skip| id.eq_ignore_ascii_case(skip)));
     }
@@ -1585,7 +1796,7 @@ fn main() {
             for id in &dropped_unavailable {
                 eprintln!(
                     "omni-fetch: module '{id}': {}",
-                    empty_module_reason(id, find_module(id), network_enabled)
+                    empty_module_reason(id, find_module(id), network_enabled, media_enabled)
                 );
             }
         }
@@ -1600,6 +1811,21 @@ fn main() {
         if !gated.is_empty() {
             eprintln!(
                 "omni-fetch: warning: network module(s) {} require --network; skipping",
+                gated.join(", ")
+            );
+        }
+    }
+
+    if !media_enabled && explicit_selection && !cfg.show_errors {
+        let gated: Vec<&str> = ["media", "player"]
+            .into_iter()
+            .filter(|id| {
+                modules_to_run.iter().any(|module| module == id) && !cfg.values.contains_key(*id)
+            })
+            .collect();
+        if !gated.is_empty() {
+            eprintln!(
+                "omni-fetch: warning: media module(s) {} require --media; skipping",
                 gated.join(", ")
             );
         }
@@ -1652,6 +1878,8 @@ fn main() {
 
     let ctx = CollectContext {
         is_network_enabled: network_enabled,
+        is_media_enabled: media_enabled,
+        media_timeout_ms: cfg.media_timeout_ms,
         values_override: &cfg.values,
         weather_ip: &cfg.weather_ip,
         weather_host: &cfg.weather_host,
@@ -1719,6 +1947,7 @@ fn main() {
                     explicit_selection,
                     git_enabled,
                     network_enabled,
+                    media_enabled,
                     &cfg,
                     &template_engine,
                     &mut refresh_mask,
@@ -1781,7 +2010,7 @@ fn main() {
                 index,
                 Slot::output(ModuleOutput {
                     id: "colors",
-                    key: key_label.clone(),
+                    key: key_label,
                     value: color_blocks.to_string(),
                     raw_data: HashMap::new(),
                 }),
@@ -1808,14 +2037,18 @@ fn main() {
                 host.clone()
             };
             let host_display = if cfg.title_fqdn { &fqdn } else { &host };
+            // Vars exist for [format] templates and privacy masking;
+            // the plain default title needs none of them.
             let mut vars = HashMap::new();
-            vars.insert("user".to_string(), user.clone());
-            vars.insert("username".to_string(), user.clone());
-            vars.insert("short".to_string(), user.clone());
-            vars.insert("host".to_string(), host_display.clone());
-            vars.insert("hostname".to_string(), host_display.clone());
-            vars.insert("short_host".to_string(), short_host(&host).to_string());
-            vars.insert("fqdn".to_string(), fqdn.clone());
+            if fmt.is_some() || cfg.privacy {
+                vars.insert("user".to_string(), user.clone());
+                vars.insert("username".to_string(), user.clone());
+                vars.insert("short".to_string(), user.clone());
+                vars.insert("host".to_string(), host_display.clone());
+                vars.insert("hostname".to_string(), host_display.clone());
+                vars.insert("short_host".to_string(), short_host(&host).to_string());
+                vars.insert("fqdn".to_string(), fqdn.clone());
+            }
             if fmt.is_some() {
                 vars.insert(
                     "user_id".to_string(),
@@ -1880,7 +2113,7 @@ fn main() {
                 if cfg.show_errors {
                     slot.error = Some((
                         mod_id,
-                        empty_module_reason(mod_id, mod_info, network_enabled),
+                        empty_module_reason(mod_id, mod_info, network_enabled, media_enabled),
                     ));
                 }
                 collection.place(index, slot, &mut cache, cache_enabled);
@@ -1890,14 +2123,11 @@ fn main() {
             let value = if mod_id == "custom" {
                 template_engine.render(&spec, &vars)
             } else {
-                match std::process::Command::new("/bin/sh")
-                    .arg("-c")
-                    .arg(&spec)
-                    .output()
-                {
-                    Ok(out) => String::from_utf8_lossy(&out.stdout).trim_end().to_string(),
-                    Err(_) => String::new(),
-                }
+                crate::modules::command::run_command(
+                    &spec,
+                    Duration::from_millis(cfg.command_timeout_ms),
+                )
+                .unwrap_or_default()
             };
             vars.insert("val".to_string(), value.clone());
             vars.insert("value".to_string(), value.clone());
@@ -1924,7 +2154,9 @@ fn main() {
         // skip template variables. Cacheable collectors still fill them
         // on a miss: the cache stores metadata for later `[format]` /
         // privacy runs. Privacy also needs vars to scrub secrets.
-        let collect_vars = needs_vars || !volatile || cfg.privacy;
+        // With the cache off, non-volatile vars would be collected
+        // only to be thrown away (no template, no cache store).
+        let collect_vars = needs_vars || (!volatile && cache_enabled) || cfg.privacy;
         let prefetch_idx = PREFETCH_IDS.iter().position(|&id| id == mod_id);
         let job = prefetch_idx.and_then(|i| pending[i].take());
         let (collected, worker_time, cache_miss, net_failure, reason) = match job {
@@ -2095,6 +2327,7 @@ fn main() {
             explicit_selection,
             git_enabled,
             network_enabled,
+            media_enabled,
             &cfg,
             &template_engine,
             reason,
@@ -2118,6 +2351,7 @@ fn main() {
             explicit_selection,
             git_enabled,
             network_enabled,
+            media_enabled,
             &cfg,
             &template_engine,
             &mut refresh_mask,
@@ -2179,14 +2413,27 @@ fn main() {
     let render_started = clock();
     let mut renderer = Renderer::new(&cfg, theme_arg.as_deref(), gradient_arg.as_deref());
     renderer.logo_top = logo_top;
+    // Custom ASCII logo: read once, only when configured. A bad file
+    // warns and falls back to the distro art instead of failing the
+    // run. `logo = none` from the config still hides it (a CLI
+    // `--logo-file` already reset that above); an image logo, when
+    // prepared below, takes the same slot and wins on a colour tty.
+    if cfg.logo != "none"
+        && let Some(path) = cfg.logo_file.as_deref()
+    {
+        match crate::ui::logos::load_logo_file(std::path::Path::new(path)) {
+            Ok(logo) => renderer.custom_logo = Some(logo),
+            Err(err) => eprintln!("omni-fetch: warning: {err}; using the distro logo"),
+        }
+    }
     renderer.nerd_only = nerd_only;
 
     // Terminal width for the narrow-terminal logo downgrade and
     // `disable_linewrap` clipping: one TIOCGWINSZ ioctl, and only
     // when the plain table may show an ASCII logo or clipping was
     // requested. JSON, export, `logo = none` and a border-suppressed
-    // side logo never pay for it; a pipe answers ENOTTY and renders
-    // exactly as before.
+    // side logo never pay for it; a pipe answers ENOTTY and skips the
+    // narrow-terminal downgrade (oversized logos still downgrade).
     let top_logo = logo_top || cfg.logo == "top";
     let ascii_logo_may_show = (cfg.logo != "none" || image_from_cli) && (!cfg.border || top_logo);
     if export_target.is_none() && !json_mode && (cfg.disable_linewrap || ascii_logo_may_show) {
@@ -2224,21 +2471,43 @@ fn main() {
     }
 
     if let Some(target) = export_target {
-        // Export strips ANSI anyway; rendering without colour produces
-        // the same stripped text without building styled lines first.
-        renderer.disable_color();
+        // Colour export: the renderer emits SGR and export/mod.rs
+        // translates it to span/tspan styles. Image logos are already
+        // excluded above, so no image escape can reach the export.
         let mut rendered = String::with_capacity(output_items.len() * 96 + 2048);
         renderer.write_table(&mut rendered, &distro_id, &output_items);
-        let target_name = target.to_string_lossy();
-        let target_bytes = target_name.as_bytes();
-        let content = if target_bytes.ends_with(b".html") || target_bytes == b"html" {
-            export::export_html(&rendered)
-        } else {
-            export::export_svg(&rendered)
+        // Format by extension, case-insensitive; a bare format name
+        // (`--export png`) writes to stdout instead of a file. An
+        // unknown extension is an error, not a silent SVG: writing
+        // SVG bytes into `shot.json` helps nobody.
+        let target_name = target.to_string_lossy().to_ascii_lowercase();
+        let ext = target_name
+            .rsplit('.')
+            .next()
+            .filter(|e| !e.contains('/') && !e.contains('\\'))
+            .unwrap_or("");
+        let bare = !target_name.contains('.') && !target_name.contains('/');
+        let content: Vec<u8> = match ext {
+            "svg" => export::export_svg(&rendered).into_bytes(),
+            "html" | "htm" => export::export_html(&rendered).into_bytes(),
+            "png" => export::export_raster(&rendered, export::RasterFormat::Png),
+            "jpg" | "jpeg" => export::export_raster(&rendered, export::RasterFormat::Jpeg),
+            "gif" => export::export_raster(&rendered, export::RasterFormat::Gif),
+            "bmp" => export::export_raster(&rendered, export::RasterFormat::Bmp),
+            "ppm" => export::export_raster(&rendered, export::RasterFormat::Ppm),
+            "txt" | "text" => export::export_text(&rendered).into_bytes(),
+            _ => {
+                eprintln!(
+                    "omni-fetch: --export: unknown format for {}; use .svg, .html, .png, .jpg, .gif, .bmp, .ppm or .txt",
+                    target.display()
+                );
+                std::process::exit(2);
+            }
         };
 
-        if target_bytes == b"svg" || target_bytes == b"html" {
-            print!("{}", content);
+        if bare {
+            use std::io::Write as _;
+            let _ = std::io::stdout().write_all(&content);
         } else if let Err(e) = std::fs::write(&target, content) {
             eprintln!("Failed to write export to {}: {}", target.display(), e);
         } else {
@@ -2471,6 +2740,7 @@ mod tests {
             false,
             false,
             false,
+            false,
             &cfg,
             &engine,
             None,
@@ -2519,6 +2789,7 @@ mod tests {
             false,
             false,
             true,
+            false,
             &cfg,
             &engine,
             None,
@@ -2580,33 +2851,43 @@ mod tests {
 
     #[test]
     fn show_errors_reasons_cover_unknown_gated_and_hints() {
-        assert!(empty_module_reason("nosuch", None, false).contains("unknown module"));
+        assert!(empty_module_reason("nosuch", None, false, false).contains("unknown module"));
         assert_eq!(
-            empty_module_reason("weather", find_module("weather"), false),
+            empty_module_reason("weather", find_module("weather"), false, false),
             NETWORK_GATED_REASON
         );
-        assert!(empty_module_reason("weather", find_module("weather"), true).contains("timed out"));
-        assert!(empty_module_reason("editor", find_module("editor"), false).contains("$EDITOR"));
         assert!(
-            empty_module_reason("battery", find_module("battery"), false).contains("not present")
+            empty_module_reason("weather", find_module("weather"), true, false)
+                .contains("timed out")
+        );
+        assert!(
+            empty_module_reason("editor", find_module("editor"), false, false).contains("$EDITOR")
+        );
+        assert!(
+            empty_module_reason("battery", find_module("battery"), false, false)
+                .contains("not present")
         );
         #[cfg(not(target_os = "linux"))]
         assert!(
-            empty_module_reason("btrfs", find_module("btrfs"), false).contains("Linux only"),
+            empty_module_reason("btrfs", find_module("btrfs"), false, false).contains("Linux only"),
             "{}",
-            empty_module_reason("btrfs", find_module("btrfs"), false)
+            empty_module_reason("btrfs", find_module("btrfs"), false, false)
         );
         #[cfg(target_os = "linux")]
-        assert!(empty_module_reason("btrfs", find_module("btrfs"), false).contains("not present"));
+        assert!(
+            empty_module_reason("btrfs", find_module("btrfs"), false, false)
+                .contains("not present")
+        );
         #[cfg(target_os = "windows")]
         assert!(
-            empty_module_reason("loadavg", find_module("loadavg"), false).contains("Unix only"),
+            empty_module_reason("loadavg", find_module("loadavg"), false, false)
+                .contains("Unix only"),
             "{}",
-            empty_module_reason("loadavg", find_module("loadavg"), false)
+            empty_module_reason("loadavg", find_module("loadavg"), false, false)
         );
         // No doubled spaces from string continuations.
         for id in ["gpu", "disk", "battery"] {
-            assert!(!empty_module_reason(id, find_module(id), false).contains("  "));
+            assert!(!empty_module_reason(id, find_module(id), false, false).contains("  "));
         }
         assert!(!NETWORK_NEGATIVE_REASON.contains("  "));
     }
@@ -2623,6 +2904,7 @@ mod tests {
                 true,
                 None,
                 true,
+                false,
                 false,
                 false,
                 cfg,
@@ -2644,6 +2926,7 @@ mod tests {
             false,
             None,
             true,
+            false,
             false,
             false,
             &config("show_errors = true\n"),

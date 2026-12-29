@@ -32,6 +32,16 @@ pub(super) type Collected = Option<(String, HashMap<String, String>)>;
 pub(super) type Handle = *mut c_void;
 pub(super) type Hkey = *mut c_void;
 
+/// Win32 `GUID` memory layout (Data1/2/3 little-endian, Data4 raw).
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub(super) struct Guid {
+    pub d1: u32,
+    pub d2: u16,
+    pub d3: u16,
+    pub d4: [u8; 8],
+}
+
 pub(super) const INVALID_HANDLE: Handle = -1isize as Handle;
 pub(super) const TH32CS_SNAPPROCESS: u32 = 0x2;
 pub(super) const PROCESS_QUERY_LIMITED: u32 = 0x1000;
@@ -60,8 +70,11 @@ pub(super) const FIRMWARE_TYPE_UEFI: u32 = 2;
 pub(super) const FILE_SHARE_READ: u32 = 1;
 pub(super) const OPEN_EXISTING: u32 = 3;
 pub(super) const GENERIC_READ: u32 = 0x8000_0000;
+pub(super) const FILE_READ_ATTRIBUTES: u32 = 0x0080;
 pub(super) const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
 pub(super) const IOCTL_DISK_GET_LENGTH_INFO: u32 = 0x0007_400C;
+/// `CTL_CODE(FILE_DEVICE_DISK, 0x0008, METHOD_BUFFERED, FILE_ANY_ACCESS)`.
+pub(super) const IOCTL_DISK_PERFORMANCE: u32 = 0x0007_0020;
 pub(super) const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002D_1400;
 pub(super) const StorageDeviceProperty: u32 = 0;
 pub(super) const PropertyStandardQuery: u32 = 0;

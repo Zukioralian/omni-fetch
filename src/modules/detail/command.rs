@@ -1,5 +1,4 @@
-use std::collections::HashMap;
+//! Re-export: the runner lives in `crate::modules::command` so it
+//! also compiles on Windows, where `detail` is Unix-only.
 
-pub fn collect() -> Option<(String, HashMap<String, String>)> {
-    None
-}
+pub use crate::modules::command::*;

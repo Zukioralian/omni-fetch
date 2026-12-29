@@ -54,7 +54,10 @@ fn read_release(path: &std::ffi::CStr) -> Option<String> {
     let mut buf = std::mem::MaybeUninit::<[u8; 4096]>::uninit();
     match utils::read_small_file_uninit(path, &mut buf) {
         Some(bytes) if bytes.len() < 4096 => std::str::from_utf8(bytes).ok().map(str::to_owned),
-        _ => utils::read_to_string(path.to_str().ok()?),
+        // Full buffer: the file may continue past it, re-read whole.
+        // Missing/empty (None) must not be re-opened by the fallback.
+        Some(_) => utils::read_to_string(path.to_str().ok()?),
+        None => None,
     }
 }
 

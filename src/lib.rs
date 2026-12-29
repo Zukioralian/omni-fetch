@@ -2,6 +2,7 @@ pub mod cache;
 pub mod completion;
 pub mod config;
 pub mod export;
+pub mod inflate;
 pub mod modules;
 pub mod platform;
 pub mod presets;

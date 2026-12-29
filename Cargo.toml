@@ -1,6 +1,6 @@
 [package]
-name = "omni-fetch"
-version = "0.1.1"
+name = "omni-fetch-rs"
+version = "0.2.0"
 edition = "2024"
 description = "System information in the terminal, fast, for Linux, macOS and Windows"
 license = "MIT"
@@ -18,3 +18,7 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[[bin]]
+name = "omni-fetch"
+path = "src/main.rs"

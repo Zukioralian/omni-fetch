@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.2.0 — 2026-12-29
+
+### English
+
+- `packages` counts many more managers, following fastfetch's methods without subprocesses: rpm and rum (own read-only SQLite parser over `rpmdb.sqlite`, `gpg-pubkey` excluded), moss, soar, nix (profile manifests, no `nix-store` call), guix, brew (Linuxbrew), cargo, pipx, am/appman, AppImage (ELF magic), install-release, crux, kiss, pkgtool, porg, opkg, sorcery, linglong, pacstall, pisi, pkgsrc, cards, tce, lpkg/lpkgbuild, paludis. Nix counts explicitly installed profile elements, not the requisites closure, so its number is lower than fastfetch's on NixOS.
+- SVG/HTML export is coloured now: SGR (16/256/truecolor, bold, dim, italic, underline, backgrounds) becomes span/tspan styles, style carries across lines, SVG width follows the longest visible line.
+- New `npu` module (87 modules total): accel subsystem devices from `/sys/class/accel` — AMD XDNA, Intel AI Boost, Qualcomm Cloud AI, Habana Gaudi, Apple ANE on Asahi.
+- `--list-logos` prints embedded distro logos; `--completion` gained PowerShell and is documented in `--help`; man page in `docs/man/omni-fetch.1`.
+- Releases: Linux aarch64 musl and Intel Mac (`omni-fetch-macos-x86_64.tar.gz`) archives added; duplicate nightly Linux variants trimmed.
+- New `media` and `player` modules (89 modules total), gated behind `--media` like network modules behind `--network`: now playing via MPRIS over the session D-Bus on Linux, `playerctl` fallback, short `[media] timeout_ms` deadline, never cached, not in the default set or `--all`.
+- `[format] command` now runs with a hard `[command] timeout_ms` deadline (default 1000 ms, child killed on expiry), takes the first non-empty output line, and uses `cmd /C` on Windows. Warning: a config with `[format] command` executes shell code — only use trusted configs.
+- Sixel image logos: `--image-protocol sixel` (auto-detected on foot/mlterm and friends) with a built-in PNG decoder and sixel encoder, no new dependencies.
+- Oversized logos (over 32 lines or 65 cells wide, e.g. Void at 36 × 82) now render as the same distro's mini variant when one exists, on wide terminals and in pipes/exports too, not only on narrow terminals.
+- Chafa image logos: `--image-protocol chafa` renders a PNG/GIF/APNG logo as braille and half-block text cells with truecolor, and is now the `auto` fallback in terminals without a graphics protocol (including tmux) instead of the ASCII logo.
+- Fewer Linux-only rows: `media`/`player` now work on macOS (MediaRemote, `media-control`/`nowplaying-cli` fallback) and Windows (SMTC); `cputemp` on macOS (SMC) and Windows (ACPI thermal zone via PerfLib); `diskio` on macOS (IOBlockStorageDriver statistics) and Windows (`IOCTL_DISK_PERFORMANCE`); `brightness` on macOS (DisplayServices) and Windows (WMI panel + DDC/CI). Still Linux-only by design: `btrfs`, `zpool`, `lm`; `loadavg` stays Unix-only (Windows has no honest equivalent).
+- Animated GIF/APNG logos: on kitty the frames are decoded with built-in GIF/APNG decoders, uploaded as animation frames, and played by the terminal itself; iTerm2 animates on its own; sixel and chafa show the first frame.
+
+- Raster and text export: `--export` now writes PNG, JPG, GIF, BMP, PPM and plain text next to SVG/HTML, format by extension, bare format name to stdout. Encoders and the bitmap font are built in, still one dependency. An unknown extension is an error instead of a silent SVG file. No WebP/AVIF: those encoders are too large for the one-dependency rule.
+- Custom ASCII logo from a file: `--logo-file PATH` or `logo_file` in the config, `$1`..`$7` colour placeholders, raw escapes stripped, never downgraded to a mini variant.
+- Config editor hints: `omni-fetch.schema.json` plus `--print-config-schema`; `--gen-config` writes a `#:schema` comment and quoted strings so Taplo-based editors complete module IDs, themes and value ranges.
+- Documentation: new Export and logos page in English and Russian, configuration pages gained the schema section and the missing `[command]`/`[media]` section names.
+- Smaller binary: embedded logos are deflated per logo at build time (only the shown one is inflated), and the config schema and raster export font are embedded deflated too. The nightly musl release variant builds std with `panic=immediate-abort`, and a separate `-upx` archive is published next to the musl stable one.
+
+### Русский
+
+- `packages` считает намного больше менеджеров, по методам fastfetch и без внешних процессов: rpm и rum (свой read-only парсер SQLite по `rpmdb.sqlite`, `gpg-pubkey` исключён), moss, soar, nix (манифесты профилей, без вызова `nix-store`), guix, brew (Linuxbrew), cargo, pipx, am/appman, AppImage (magic ELF), install-release, crux, kiss, pkgtool, porg, opkg, sorcery, linglong, pacstall, pisi, pkgsrc, cards, tce, lpkg/lpkgbuild, paludis. Nix считает явно установленные элементы профилей, а не closure зависимостей, поэтому цифра на NixOS ниже, чем у fastfetch.
+- Экспорт SVG/HTML теперь цветной: SGR (16/256/truecolor, bold, dim, italic, underline, фоны) превращается в стили span/tspan, стиль переносится между строками, ширина SVG следует за самой длинной видимой строкой.
+- Новый модуль `npu` (всего 87 модулей): устройства accel-подсистемы из `/sys/class/accel` — AMD XDNA, Intel AI Boost, Qualcomm Cloud AI, Habana Gaudi, Apple ANE на Asahi.
+- `--list-logos` печатает встроенные логотипы; в `--completion` добавлен PowerShell, сам флаг теперь есть в `--help`; man-страница в `docs/man/omni-fetch.1`.
+- Релизы: добавлены архивы Linux aarch64 musl и Intel Mac (`omni-fetch-macos-x86_64.tar.gz`); дублирующие nightly-варианты Linux урезаны.
+- Новые модули `media` и `player` (всего 89 модулей), закрыты флагом `--media`, как сетевые флагом `--network`: now playing по MPRIS через сессионную D-Bus на Linux, fallback на `playerctl`, короткий тайм-аут `[media] timeout_ms`, без кэша, не в дефолтном наборе и не в `--all`.
+- `[format] command` теперь выполняется с жёстким тайм-аутом `[command] timeout_ms` (по умолчанию 1000 мс, по истечении процесс убивается), берёт первую непустую строку вывода и использует `cmd /C` на Windows. Предупреждение: конфиг с `[format] command` выполняет код оболочки — только доверенные конфиги.
+- Sixel-логотипы: `--image-protocol sixel` (auto определяется на foot/mlterm и подобных) со встроенным PNG-декодером и sixel-энкодером, без новых зависимостей.
+- Слишком большие логотипы (больше 32 строк или 65 колонок, например Void 36 × 82) теперь рендерятся mini-вариантом того же дистрибутива, если он есть, в том числе на широком терминале и в пайпах/экспорте, а не только на узком терминале.
+- Chafa-логотипы: `--image-protocol chafa` рисует PNG/GIF/APNG-логотип символами брайля и полублоками с truecolor и теперь является откатом `auto` в терминалах без графического протокола (включая tmux) вместо ASCII-логотипа.
+- Меньше Linux-only строк: `media`/`player` теперь работают на macOS (MediaRemote, fallback `media-control`/`nowplaying-cli`) и Windows (SMTC); `cputemp` на macOS (SMC) и Windows (ACPI thermal zone через PerfLib); `diskio` на macOS (статистика IOBlockStorageDriver) и Windows (`IOCTL_DISK_PERFORMANCE`); `brightness` на macOS (DisplayServices) и Windows (WMI-панель + DDC/CI). Linux-only по смыслу остались `btrfs`, `zpool`, `lm`; `loadavg` по-прежнему Unix-only (честного аналога на Windows нет).
+- Анимированные GIF/APNG-логотипы: на kitty кадры декодируются встроенными GIF/APNG-декодерами, загружаются как кадры анимации и крутятся самим терминалом; iTerm2 анимирует сам; sixel и chafa показывают первый кадр.
+
+- Растровый и текстовый экспорт: `--export` теперь пишет PNG, JPG, GIF, BMP, PPM и обычный текст рядом с SVG/HTML, формат по расширению, голое имя формата в stdout. Энкодеры и bitmap-шрифт встроенные, зависимость по-прежнему одна. Неизвестное расширение дает ошибку вместо молчаливого SVG. WebP/AVIF нет: энкодеры слишком большие для правила одной зависимости.
+- Свой ASCII-логотип из файла: `--logo-file PATH` или `logo_file` в конфиге, плейсхолдеры цвета `$1`..`$7`, сырые escape-последовательности вырезаются, на mini-вариант не меняется.
+- Подсказки редактора для конфига: `omni-fetch.schema.json` и `--print-config-schema`; `--gen-config` пишет комментарий `#:schema` и строки в кавычках, чтобы редакторы на Taplo дополняли идентификаторы модулей, темы и диапазоны значений.
+- Документация: новая страница про экспорт и логотипы на английском и русском, в конфигурацию добавлены раздел про схему и недостающие имена секций `[command]`/`[media]`.
+- Меньше бинарник: встроенные логотипы сжимаются по одному при сборке (распаковывается только показанный), схема конфига и шрифт растрового экспорта тоже встроены сжатыми. Nightly musl-вариант релиза собирает std с `panic=immediate-abort`, рядом с musl stable публикуется отдельный `-upx` архив.
+
 ## Unreleased
 
 ### English

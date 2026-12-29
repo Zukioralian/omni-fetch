@@ -77,6 +77,24 @@ fn locale_is_ru(lc_all: Option<&str>, lc_messages: Option<&str>, lang: Option<&s
     language.eq_ignore_ascii_case("ru")
 }
 
+/// JSON Schema for the config file, for editor completion and
+/// validation (Taplo / VS Code TOML / Zed). Generated from the
+/// module, theme and preset registries by
+/// `tools/gen_config_schema.py`; `--print-config-schema` prints it.
+/// `build.rs` embeds it deflated (34 KiB -> ~6 KiB); it is inflated
+/// only when that flag is given, never on the default path.
+pub fn config_schema() -> &'static str {
+    static SCHEMA: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SCHEMA.get_or_init(|| {
+        let raw = crate::inflate::zlib_inflate(
+            include_bytes!(concat!(env!("OUT_DIR"), "/schema.z")),
+            1 << 20,
+        )
+        .expect("embedded config schema inflates");
+        String::from_utf8(raw).expect("embedded config schema is UTF-8")
+    })
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub logo: String,
@@ -162,6 +180,9 @@ pub struct Config {
     /// Image logo path (`image`); `None` means the ASCII logo. Only
     /// read when set, so the default run pays nothing for the feature.
     pub image: Option<String>,
+    /// Custom ASCII logo file (`logo_file` / `--logo-file`); `None`
+    /// means the embedded distro art. Only read when set.
+    pub logo_file: Option<String>,
     pub image_cols: Option<usize>,
     pub image_rows: Option<usize>,
     pub image_protocol: crate::ui::image::ProtocolChoice,
@@ -188,6 +209,12 @@ pub struct Config {
     /// no cached value yet; on timeout the value is fetched in the
     /// background for the next run instead of holding the shell.
     pub network_foreground_timeout_ms: u64,
+    /// `[command] timeout_ms`: hard deadline for the `[format]
+    /// command` shell command; on expiry the child is killed.
+    pub command_timeout_ms: u64,
+    /// `[media] timeout_ms`: hard deadline for one MPRIS/playerctl
+    /// now-playing lookup (only with `--media`).
+    pub media_timeout_ms: u64,
     /// `[units] binary_prefix = si`: decimal (1000-based) size units
     /// with `KB`/`MB`/`GB`/`TB` labels instead of the default IEC
     /// binary units. See `crate::utils::SizeUnits`.
@@ -267,6 +294,7 @@ impl Default for Config {
             border: false,
             border_title_align: "left".to_string(),
             image: None,
+            logo_file: None,
             image_cols: None,
             image_rows: None,
             image_protocol: Default::default(),
@@ -279,6 +307,8 @@ impl Default for Config {
             publicip_fallback: "icanhazip.com".to_string(),
             network_timeout_ms: 1500,
             network_foreground_timeout_ms: 150,
+            command_timeout_ms: 1000,
+            media_timeout_ms: 250,
             units_si: false,
             units_ndigits: None,
             units_space_before_unit: true,
@@ -560,6 +590,12 @@ impl Config {
         if e & explicit::NETWORK_FG_TIMEOUT != 0 {
             self.network_foreground_timeout_ms = preset.network_foreground_timeout_ms;
         }
+        if e & explicit::COMMAND_TIMEOUT != 0 {
+            self.command_timeout_ms = preset.command_timeout_ms;
+        }
+        if e & explicit::MEDIA_TIMEOUT != 0 {
+            self.media_timeout_ms = preset.media_timeout_ms;
+        }
         // A preset touching one threshold can combine with the main
         // config's other threshold into an invalid pair even though
         // each file validated alone; fall back to the defaults
@@ -578,6 +614,21 @@ impl Config {
         }
         if e & explicit::UNITS_SPACE != 0 {
             self.units_space_before_unit = preset.units_space_before_unit;
+        }
+        if e & explicit::LOGO_FILE != 0 {
+            self.logo_file = preset.logo_file;
+        }
+        if e & explicit::IMAGE != 0 {
+            self.image = preset.image;
+        }
+        if e & explicit::IMAGE_COLS != 0 {
+            self.image_cols = preset.image_cols;
+        }
+        if e & explicit::IMAGE_ROWS != 0 {
+            self.image_rows = preset.image_rows;
+        }
+        if e & explicit::IMAGE_PROTOCOL != 0 {
+            self.image_protocol = preset.image_protocol;
         }
         self.keys.extend(preset.keys);
         self.format.extend(preset.format);
@@ -640,6 +691,13 @@ pub mod explicit {
     pub const LOGO_PADDING_TOP: u64 = 1u64 << 49;
     pub const LOGO_PADDING_BOTTOM: u64 = 1u64 << 50;
     pub const DISABLE_LINEWRAP: u64 = 1u64 << 51;
+    pub const COMMAND_TIMEOUT: u64 = 1u64 << 52;
+    pub const MEDIA_TIMEOUT: u64 = 1u64 << 53;
+    pub const LOGO_FILE: u64 = 1u64 << 54;
+    pub const IMAGE: u64 = 1u64 << 55;
+    pub const IMAGE_COLS: u64 = 1u64 << 56;
+    pub const IMAGE_ROWS: u64 = 1u64 << 57;
+    pub const IMAGE_PROTOCOL: u64 = 1u64 << 58;
 }
 
 enum Setting<'a> {
@@ -704,6 +762,8 @@ fn parse_content(content: &str, mut cfg: Option<&mut Config>, mut checker: Optio
                             | "format"
                             | "values"
                             | "network"
+                            | "command"
+                            | "media"
                             | "units"
                     ) {
                         checker.error(line_no, format_args!("unknown section `[{section}]`"));
@@ -726,7 +786,11 @@ fn parse_content(content: &str, mut cfg: Option<&mut Config>, mut checker: Optio
         let raw_key = key.trim();
         // Module IDs are normalized to lowercase wherever they appear as
         // keys, so `Memory`, `MEMORY` and `memory` mean the same module.
-        let lowered = raw_key.to_ascii_lowercase();
+        let lowered: Cow<'_, str> = if raw_key.bytes().any(|b| b.is_ascii_uppercase()) {
+            Cow::Owned(raw_key.to_ascii_lowercase())
+        } else {
+            Cow::Borrowed(raw_key)
+        };
         let key: &str = if (section.is_empty() || matches!(section, "keys" | "format" | "values"))
             && known_module(&lowered)
         {
@@ -831,6 +895,11 @@ fn parse_content(content: &str, mut cfg: Option<&mut Config>, mut checker: Optio
                 ("style", "bold_key") => explicit::BOLD_KEY,
                 ("style", "key_language") => explicit::KEY_LANGUAGE,
                 ("style", "disable_linewrap") => explicit::DISABLE_LINEWRAP,
+                ("", "logo_file") => explicit::LOGO_FILE,
+                ("", "image") => explicit::IMAGE,
+                ("", "image_cols") => explicit::IMAGE_COLS,
+                ("", "image_rows") => explicit::IMAGE_ROWS,
+                ("", "image_protocol") => explicit::IMAGE_PROTOCOL,
                 ("", "logo_padding_left") => explicit::LOGO_PADDING_LEFT,
                 ("", "logo_padding_right") => explicit::LOGO_PADDING_RIGHT,
                 ("", "logo_padding_top") => explicit::LOGO_PADDING_TOP,
@@ -844,6 +913,8 @@ fn parse_content(content: &str, mut cfg: Option<&mut Config>, mut checker: Optio
                 ("network", "publicip_fallback") => explicit::PUBLICIP_FALLBACK,
                 ("network", "timeout_ms") => explicit::NETWORK_TIMEOUT,
                 ("network", "foreground_timeout_ms") => explicit::NETWORK_FG_TIMEOUT,
+                ("command", "timeout_ms") => explicit::COMMAND_TIMEOUT,
+                ("media", "timeout_ms") => explicit::MEDIA_TIMEOUT,
                 ("units", "binary_prefix") => explicit::UNITS_SI,
                 ("units", "ndigits") => explicit::UNITS_NDIGITS,
                 ("units", "space_before_unit") => explicit::UNITS_SPACE,
@@ -876,6 +947,7 @@ fn parse_content(content: &str, mut cfg: Option<&mut Config>, mut checker: Optio
             ("style", "separator_color") => Setting::Color(cfg.map(|c| &mut c.separator_color)),
             ("border", "title_align") => Setting::Alignment(cfg.map(|c| &mut c.border_title_align)),
             ("", "image") => Setting::ImagePath(cfg.map(|c| &mut c.image)),
+            ("", "logo_file") => Setting::ImagePath(cfg.map(|c| &mut c.logo_file)),
             ("", "image_cols") => {
                 Setting::ImageSize(cfg.map(|c| &mut c.image_cols), crate::ui::image::MAX_COLS)
             }
@@ -928,6 +1000,8 @@ fn parse_content(content: &str, mut cfg: Option<&mut Config>, mut checker: Optio
             ("network", "foreground_timeout_ms") => {
                 Setting::TimeoutMs(cfg.map(|c| &mut c.network_foreground_timeout_ms))
             }
+            ("command", "timeout_ms") => Setting::TimeoutMs(cfg.map(|c| &mut c.command_timeout_ms)),
+            ("media", "timeout_ms") => Setting::TimeoutMs(cfg.map(|c| &mut c.media_timeout_ms)),
             ("units", "binary_prefix") => Setting::BinaryPrefix(cfg.map(|c| &mut c.units_si)),
             ("units", "ndigits") => Setting::Ndigits(cfg.map(|c| &mut c.units_ndigits)),
             ("units", "space_before_unit") => {
@@ -936,7 +1010,7 @@ fn parse_content(content: &str, mut cfg: Option<&mut Config>, mut checker: Optio
             ("keys", _) => Setting::Module(cfg.map(|c| &mut c.keys)),
             ("format", _) => Setting::Module(cfg.map(|c| &mut c.format)),
             ("values" | "", _) => Setting::Module(cfg.map(|c| &mut c.values)),
-            ("bar" | "border" | "style" | "network" | "units", _) => {
+            ("bar" | "border" | "style" | "network" | "command" | "media" | "units", _) => {
                 if let Some(checker) = checker.as_deref_mut() {
                     checker.error(
                         line_no,
@@ -1242,24 +1316,12 @@ impl Setting<'_> {
                 if let Some(checker) = checker
                     && choice.is_none()
                 {
-                    // Sixel gets its own message: it is a real
-                    // protocol we honestly do not implement (it
-                    // would need an image decoder).
-                    if text.eq_ignore_ascii_case("sixel") {
-                        checker.error(
-                                line,
-                                format_args!(
-                                    "`image_protocol = sixel` is not supported (sixel needs an image decoder); use auto, kitty, iterm2, or none"
-                                ),
-                            );
-                    } else {
-                        checker.error(
-                                line,
-                                format_args!(
-                                    "`image_protocol` must be auto, kitty, iterm2, or none, got `{text}`"
-                                ),
-                            );
-                    }
+                    checker.error(
+                        line,
+                        format_args!(
+                            "`image_protocol` must be auto, kitty, iterm2, sixel, chafa, or none, got `{text}`"
+                        ),
+                    );
                 }
                 if let (Some(target), Some(choice)) = (target, choice) {
                     *target = choice;
@@ -1517,7 +1579,12 @@ fn parse_modules<'a>(
             needs_comma = !items.ends_with(',');
             for item in items.split_terminator(',').map(str::trim) {
                 let value = Value::new(item);
-                let normalized = value.text.to_ascii_lowercase();
+                let normalized: Cow<'_, str> = if value.text.bytes().any(|b| b.is_ascii_uppercase())
+                {
+                    Cow::Owned(value.text.to_ascii_lowercase())
+                } else {
+                    Cow::Borrowed(&value.text)
+                };
                 if let Some(checker) = checker.as_deref_mut() {
                     if value.text.is_empty() {
                         checker.error(line, format_args!("empty module ID in `modules` list"));
@@ -1530,7 +1597,7 @@ fn parse_modules<'a>(
                                     value.text
                                 ),
                             );
-                        } else if normalized != value.text.as_ref() {
+                        } else if normalized.as_ref() != value.text.as_ref() {
                             checker.warning(
                                 line,
                                 format_args!(
@@ -1544,7 +1611,7 @@ fn parse_modules<'a>(
                 if let Some(target) = target.as_deref_mut()
                     && !normalized.is_empty()
                 {
-                    target.push(normalized);
+                    target.push(normalized.into_owned());
                 }
             }
         }
@@ -1702,6 +1769,28 @@ mod tests {
             "{:?}",
             cfg.diagnostics
         );
+    }
+
+    #[test]
+    fn embedded_schema_covers_modules_themes_and_logo_file() {
+        // The schema is generated by tools/gen_config_schema.py;
+        // this catches a new module or theme that nobody regenerated
+        // it for.
+        for module in crate::modules::ALL_MODULES {
+            assert!(
+                config_schema().contains(&format!("\"const\": \"{}\"", module.id)),
+                "schema misses module {}",
+                module.id
+            );
+        }
+        for theme in crate::ui::themes::THEMES {
+            assert!(
+                config_schema().contains(theme.name),
+                "schema misses {}",
+                theme.name
+            );
+        }
+        assert!(config_schema().contains("\"logo_file\""));
     }
 
     #[test]

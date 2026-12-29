@@ -1,0 +1,212 @@
+.TH OMNI-FETCH 1 "2026-12-29" "omni-fetch 0.2.0" "User Commands"
+.SH NAME
+omni-fetch \- fast system information fetcher
+.SH SYNOPSIS
+.B omni-fetch
+[\fIOPTIONS\fR]
+.SH DESCRIPTION
+.B omni-fetch
+prints system information next to a distro logo in the terminal.
+The module registry has 89 entries: OS and boot, desktop and terminal,
+hardware (including NPU), peripherals, network, storage, and custom rows.
+Linux, macOS, and Windows are first-class targets.
+Output modes are the terminal table, JSON, and export to SVG, HTML, PNG, JPG, GIF, BMP, PPM or plain text.
+The only crate dependency is
+.BR libc .
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Print help and exit.
+.TP
+.BR \-V ", " \-\-version
+Print version and exit.
+.TP
+.BR \-l ", " \-\-logo " \fINAME\fR
+Logo: auto, none, mini, or a distro ID (see
+.BR \-\-list-logos ).
+.TP
+.B \-\-logo-mini
+Use the mini ASCII logo.
+.TP
+.B \-\-logo-top
+Render the logo above the table.
+.TP
+.BR \-\-logo-file " \fIPATH\fR
+Custom ASCII logo from a text file ($1..$7 colour placeholders, $0
+reset; raw escape sequences are stripped). Also
+.B logo_file
+in the config. A bad file warns and falls back to the distro logo.
+.TP
+.BR \-i ", " \-\-image " \fIPATH\fR
+Image logo for kitty/Ghostty/WezTerm/iTerm2/sixel terminals, chafa text
+cells elsewhere. PNG/GIF/APNG; animated on kitty/iTerm2, first frame on
+sixel/chafa. Falls back to the ASCII logo in pipes and with
+.BR \-\-no-color / NO_COLOR.
+.TP
+.BR \-\-image-cols " \fIN\fR, " \-\-image-rows " \fIN\fR
+Image size in terminal cells (cols 1..200, rows 1..100).
+.TP
+.BR \-\-image-protocol " \fIP\fR
+Image protocol: auto, kitty, iterm2, sixel, chafa, none.
+.TP
+.B \-\-border
+Wrap output in a unicode border.
+.TP
+.BR \-\-border-title " \fIAL\fR
+Border title alignment: left, center, right.
+.TP
+.B \-\-nerd
+Prefix module keys with Nerd Font icons.
+.TP
+.B \-\-nerd-only
+Show only icons, hide text keys.
+.TP
+.BR \-\-key-language " \fIL\fR
+Module key label language: en (default), ru, or auto. JSON is not translated.
+.TP
+.BR \-j ", " \-\-json
+Print raw JSON instead of the table.
+.TP
+.BR \-\-export " \fIPATH\fR
+Export to
+.IR PATH ;
+format by extension: .svg, .html, .png, .jpg, .gif, .bmp, .ppm or
+.txt. A bare format name (for example
+.BR png )
+writes to stdout. An unknown extension is an error.
+.TP
+.B \-\-no-color
+Disable colors.
+.TP
+.B \-\-privacy
+Mask user/host, IPs, serials and home paths (for screenshots).
+.TP
+.B \-\-no-privacy
+Override
+.B privacy = true
+from the config.
+.TP
+.BR \-T ", " \-\-timing
+Print module and stage timings to stderr.
+.TP
+.B \-\-no-cache
+Disable module data caching.
+.TP
+.B \-\-show-errors
+Explain on stderr why requested modules are empty or skipped.
+.TP
+.BR \-t ", " \-\-theme " \fINAME\fR
+Apply a built-in theme (see
+.BR \-\-list-themes ).
+.TP
+.B \-\-list-themes
+List built-in themes and exit.
+.TP
+.B \-\-list-logos
+List embedded distro logos (mini marked) and exit.
+.TP
+.BR \-\-completion " \fISHELL\fR
+Print shell completions: bash, zsh, fish, powershell.
+.TP
+.BR \-\-gradient " \fINAME\fR
+Apply a gradient to the logo.
+.TP
+.BR \-f ", " \-\-fast
+Minimal module set, maximum speed.
+.TP
+.BR \-a ", " \-\-all
+Every module available on this OS.
+.TP
+.BR \-p ", " \-\-preset " \fINAME\fR
+Layout preset: built-in, or a user preset file
+.IR ~/.config/omni-fetch/presets/<NAME>.toml .
+.TP
+.B \-\-list-presets
+List presets with descriptions and sources.
+.TP
+.BR \-m ", " \-\-modules " \fILIST\fR
+Comma- or space-separated module IDs (see
+.BR \-\-list-modules ).
+.TP
+.BR \-\-exclude " \fILIST\fR
+Skip module IDs after selection (repeatable).
+.TP
+.B \-\-list-modules
+Print every module ID and exit.
+.TP
+.B \-\-network
+Enable network modules: publicip, weather. Cached values print instantly
+and refresh in the background; only
+.B \-\-network \-\-no-cache
+waits for the network.
+.TP
+.B \-\-media
+Enable media/player modules: now playing via MPRIS on Linux, short
+timeout, never in the default set.
+.TP
+.BR \-\-quotes-file " \fIPATH\fR
+Use a custom quotes file (text|author per line).
+.TP
+.B \-\-git
+Git statistics for the current repository.
+.TP
+.BR \-c ", " \-\-config " \fIPATH\fR
+Load a config file (TOML subset).
+.TP
+.B \-\-check-config
+Validate configuration without collecting data.
+.TP
+.B \-\-print-config-schema
+Print the JSON Schema for the config file (editor completion and
+validation, for example with Taplo).
+.TP
+.BR \-\-gen-config " [\fIPATH\fR]"
+Interactive config wizard on a terminal; example template when piped,
+with
+.BR \- ,
+or with
+.BR \-\-gen-config-force .
+.TP
+.B \-\-gen-config-force
+Write the example template without asking.
+.SH EXAMPLES
+.TP
+.B omni-fetch
+Default table with the distro logo.
+.TP
+.B omni-fetch --fast
+Minimal module set.
+.TP
+.B omni-fetch -m os,kernel,cpu,memory,packages,npu
+Only the listed modules.
+.TP
+.B omni-fetch --export shot.png
+PNG snapshot. The same table as .svg, .jpg, .gif, .bmp, .ppm or
+.txt by changing the extension.
+.TP
+.B omni-fetch --json
+Machine-readable output.
+.TP
+.B omni-fetch --completion powershell >> $PROFILE
+PowerShell completions.
+.SH FILES
+.TP
+.I ~/.config/omni-fetch/config.toml
+User configuration (TOML subset).
+.TP
+.I ~/.config/omni-fetch/presets/<NAME>.toml
+User layout presets; shadow built-ins of the same name.
+.TP
+.I /dev/shm/omni-fetch
+Session cache on Linux (or
+.IR /tmp/omni-fetch ).
+.SH ENVIRONMENT
+.TP
+.B NO_COLOR
+Disable colors.
+.TP
+.B OMNI_FETCH_ASSETS
+Directory with custom logo art; wins over embedded logos.
+.SH SEE ALSO
+.BR fastfetch (1),
+.BR neofetch (1)
