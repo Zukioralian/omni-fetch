@@ -258,8 +258,15 @@ fn clean_player_name(aumid: &str) -> String {
 }
 
 fn session_info(session: &Com, api: &Combase, deadline: Instant) -> Info {
+    let mut player = clean_player_name(&session.call_out_string(6, api));
+    // Edge and some Win32 hosts publish an SMTC session with an empty
+    // SourceAppUserModelId. The player row still needs a name, otherwise
+    // `pick(..., require_title=false)` drops a live Playing/Paused session.
+    if player.is_empty() {
+        player = "Media Player".into();
+    }
     let mut info = Info {
-        player: clean_player_name(&session.call_out_string(6, api)),
+        player,
         ..Info::default()
     };
     if let Some(playback) = session.call_out(9)
@@ -498,6 +505,18 @@ mod tests {
         );
         assert_eq!(clean_player_name(r"C:\Apps\foobar2000.exe"), "foobar2000");
         assert_eq!(clean_player_name(""), "");
+    }
+
+    #[test]
+    fn pick_keeps_session_with_fallback_player_name() {
+        let infos = vec![Info {
+            player: "Media Player".into(),
+            status: "Playing".into(),
+            title: "tone.wav".into(),
+            ..Info::default()
+        }];
+        assert_eq!(pick(&infos, false).unwrap().status, "Playing");
+        assert_eq!(pick(&infos, true).unwrap().title, "tone.wav");
     }
 
     #[test]
