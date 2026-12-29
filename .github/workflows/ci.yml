@@ -168,7 +168,14 @@ jobs:
           - name: linux-x86_64-gnu-stable
             toolchain: stable
             target: x86_64-unknown-linux-gnu
-            rustflags: "-C target-cpu=x86-64-v2 -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,noseparate-code -C link-arg=-Wl,--build-id=none"
+            # pack-relative-relocs (RELR) packs .rela.dyn 61 KiB -> 4 KiB;
+            # it needs glibc >= 2.36 at runtime, and this artifact already
+            # references GLIBC_2.39 symbols, so no compat is lost. It stays
+            # CI-only: a from-source build on old glibc must still run.
+            # force-unwind-tables=no + discard-eh.ld drop the DWARF unwind
+            # tables (~107 KiB); panic=abort never unwinds. CI-only too,
+            # host `cargo test` keeps the tables.
+            rustflags: "-C target-cpu=x86-64-v2 -C force-unwind-tables=no -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,noseparate-code -C link-arg=-Wl,--build-id=none -C link-arg=-Wl,-z,pack-relative-relocs -C link-arg=-Wl,--script=tools/discard-eh.ld"
           - name: linux-x86_64-musl-stable
             toolchain: stable
             target: x86_64-unknown-linux-musl
@@ -180,7 +187,7 @@ jobs:
           - name: linux-x86_64-musl-v3-nightly
             toolchain: nightly
             target: x86_64-unknown-linux-musl
-            rustflags: "-C target-cpu=x86-64-v3 -C relocation-model=static -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,noseparate-code -C link-arg=-Wl,--build-id=none -Zlocation-detail=none -Zunstable-options -Cpanic=immediate-abort"
+            rustflags: "-C target-cpu=x86-64-v3 -C relocation-model=static -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,noseparate-code -C link-arg=-Wl,--build-id=none -C link-arg=-Wl,--script=tools/discard-eh.ld -Zlocation-detail=none -Zunstable-options -Cpanic=immediate-abort"
             cargo_flags: "-Z build-std=std"
     steps:
       - uses: actions/checkout@v4
@@ -232,6 +239,13 @@ jobs:
           artifact="omni-fetch-${{ matrix.name }}.tar.gz"
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/omni-fetch" dist/omni-fetch
+          # Section headers are dead weight in a shipped binary (-2.5 KiB);
+          # debuggers/profilers dislike it, running does not care. The
+          # runner's binutils is x86_64-only, so aarch64 keeps its headers.
+          if [[ "${{ matrix.target }}" == x86_64-* ]]; then
+            strip --strip-section-headers dist/omni-fetch
+            dist/omni-fetch --version
+          fi
           tar -C dist -czf "$artifact" omni-fetch
           sha256sum "$artifact" > "$artifact.sha256"
           rm dist/omni-fetch

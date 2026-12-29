@@ -57,4 +57,21 @@ rustflags = [
     "-C", "link-arg=-Wl,-z,noseparate-code",
     "-C", "link-arg=-Wl,--build-id=none",
     "-C", "link-arg=-Wl,--no-eh-frame-hdr",
+    # std objects still carry .eh_frame (~85 KiB) even with
+    # force-unwind-tables=no; discard it at link time. The path is
+    # relative to the directory cargo is invoked from: repo root.
+    "-C", "link-arg=-Wl,--script=tools/discard-eh.ld",
+]
+
+# Same size flags as x86_64 musl, minus target-cpu and the static
+# relocation model: this artifact stays static-pie, so it keeps ASLR.
+# Without this section the aarch64 musl build got none of the flags.
+[target.aarch64-unknown-linux-musl]
+rustflags = [
+    "-C", "force-unwind-tables=no",
+    "-C", "link-arg=-Wl,--gc-sections",
+    "-C", "link-arg=-Wl,-z,noseparate-code",
+    "-C", "link-arg=-Wl,--build-id=none",
+    "-C", "link-arg=-Wl,--no-eh-frame-hdr",
+    "-C", "link-arg=-Wl,--script=tools/discard-eh.ld",
 ]
