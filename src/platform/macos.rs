@@ -131,6 +131,7 @@ struct IokitApi {
     >,
     child_entry:
         Option<unsafe extern "C" fn(IoObject, *const libc::c_char, *mut IoObject) -> KernReturn>,
+    entry_name: Option<unsafe extern "C" fn(IoObject, *mut libc::c_char) -> KernReturn>,
     search_prop: Option<
         unsafe extern "C" fn(
             IoObject,
@@ -237,6 +238,7 @@ fn iokit_api() -> Option<&'static IokitApi> {
             service_close: dlsym_fn(h, c"IOServiceClose"),
             connect_call_struct: dlsym_fn(h, c"IOConnectCallStructMethod"),
             child_entry: dlsym_fn(h, c"IORegistryEntryGetChildEntry"),
+            entry_name: dlsym_fn(h, c"IORegistryEntryGetName"),
             search_prop: dlsym_fn(h, c"IORegistryEntrySearchCFProperty"),
             display_float_param: dlsym_fn(h, c"IODisplayGetFloatParameter"),
         };
@@ -367,6 +369,21 @@ unsafe fn IOObjectGetClass(object: IoObject, class_name: *mut libc::c_char) -> K
     iokit_api()
         .map(|a| (a.obj_class)(object, class_name))
         .unwrap_or(-1)
+}
+unsafe fn IORegistryEntryGetName(entry: IoObject, name: *mut libc::c_char) -> KernReturn {
+    iokit_api()
+        .and_then(|a| a.entry_name)
+        .map(|f| f(entry, name))
+        .unwrap_or(-1)
+}
+
+/// Disk-image media show up as their own IOBlockStorageDriver, and
+/// their IO already landed on the host disk. Product is often missing
+/// on Apple Virtual Mac and recent macOS, so the registry name
+/// ("Apple Disk Image Media" / "Apple disk image Media") is the
+/// reliable signal. Matching is case-insensitive.
+fn is_disk_image_label(label: &str) -> bool {
+    label.to_ascii_lowercase().contains("disk image")
 }
 unsafe fn IORegistryEntryCreateCFProperty(
     entry: IoObject,
@@ -1689,7 +1706,9 @@ fn diskio() -> Collected {
     // IOBlockStorageDriver "Statistics" counters, summed over whole
     // physical disks like Linux diskio sums /proc/diskstats. Disk
     // images are skipped (their IO already lands on the host disk),
-    // as are non-whole media and APFS synthesized media.
+    // as are non-whole media and APFS synthesized media. Product is
+    // not always published, so the IOMedia registry name is checked
+    // as well.
     let api = iokit_api()?;
     let matching = unsafe { IOServiceMatching(c"IOBlockStorageDriver".as_ptr()) };
     if matching.is_null() {
@@ -1726,6 +1745,17 @@ fn diskio() -> Collected {
                 {
                     skip = true;
                 }
+                if !skip {
+                    let mut name_buf = [0u8; 128];
+                    if unsafe { IORegistryEntryGetName(media, name_buf.as_mut_ptr().cast()) }
+                        == KERN_SUCCESS
+                        && let Some(n) = name_buf.iter().position(|&b| b == 0)
+                        && let Ok(name) = std::str::from_utf8(&name_buf[..n])
+                        && is_disk_image_label(name)
+                    {
+                        skip = true;
+                    }
+                }
                 if !skip && let Some(key) = whole_key {
                     let whole = unsafe { IORegistryEntryCreateCFProperty(media, key, alloc, 0) };
                     if !whole.is_null() {
@@ -1742,9 +1772,7 @@ fn diskio() -> Collected {
                     let product =
                         unsafe { search(media, c"IOService".as_ptr(), key, alloc, 1 | 2) };
                     if !product.is_null() {
-                        if cf_to_string(product)
-                            .is_some_and(|p| p.to_ascii_lowercase().contains("disk image"))
-                        {
+                        if cf_to_string(product).is_some_and(|p| is_disk_image_label(&p)) {
                             skip = true;
                         }
                         unsafe { CFRelease(product) };
@@ -3034,6 +3062,15 @@ mod tests {
     }
 
     #[test]
+    fn disk_image_media_names_are_detected() {
+        assert!(super::is_disk_image_label("Apple Disk Image Media"));
+        assert!(super::is_disk_image_label("Apple disk image Media"));
+        assert!(super::is_disk_image_label("Disk Image"));
+        assert!(!super::is_disk_image_label("Apple Inc. VirtIO Block Media"));
+        assert!(!super::is_disk_image_label("APPLE SSD AP0512Z"));
+    }
+
+    #[test]
     fn chassis_and_marketing_from_hw_model() {
         assert_eq!(chassis_from_model("VirtualMac2,1"), "Virtual Machine");
         assert_eq!(chassis_from_model("MacBookPro18,3"), "Laptop");
@@ -3109,6 +3146,9 @@ mod tests {
         assert!(super::collect("btrfs", &ctx).is_none());
         assert!(super::collect("zpool", &ctx).is_none());
         assert!(super::collect("lm", &ctx).is_none());
+        let diskio = super::collect("diskio", &ctx).expect("diskio");
+        let read_bytes: u64 = diskio.1["read_bytes"].parse().expect("read_bytes");
+        assert!(read_bytes > 0, "diskio read_bytes was {read_bytes}");
         for id in ["btrfs", "zpool", "lm"] {
             assert!(
                 !crate::modules::available_on_host(id),
