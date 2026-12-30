@@ -198,6 +198,77 @@ jobs:
             omni-fetch-windows-x86_64-msvc.zip.sha256
           if-no-files-found: error
 
+  android:
+    name: Android aarch64
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --no-self-update
+          rustup target add aarch64-linux-android --toolchain stable
+
+      - name: Set up Android NDK
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27
+          add-to-path: false
+
+      - name: Clippy
+        run: cargo +stable clippy --locked --target aarch64-linux-android --all-targets -- -D warnings
+
+      - name: Build release binary
+        env:
+          NDK: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          linker="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$linker" \
+            cargo +stable build --locked --release --target aarch64-linux-android
+          bin="target/aarch64-linux-android/release/omni-fetch"
+          file "$bin"
+          file "$bin" | grep -q "ARM aarch64"
+
+      - name: Package
+        run: |
+          artifact="omni-fetch-android-aarch64.tar.gz"
+          mkdir -p dist
+          cp target/aarch64-linux-android/release/omni-fetch dist/omni-fetch
+          tar -C dist -czf "$artifact" omni-fetch
+          sha256sum "$artifact" > "$artifact.sha256"
+          rm dist/omni-fetch
+          ls -lh "$artifact" "$artifact.sha256"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-aarch64
+          path: |
+            omni-fetch-android-aarch64.tar.gz
+            omni-fetch-android-aarch64.tar.gz.sha256
+          if-no-files-found: error
+
+      # The release job does not wait for Android: on a tag, upload
+      # straight into the release as soon as the archive exists,
+      # creating the release if the release job has not run yet.
+      - name: Upload to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          artifact="omni-fetch-android-aarch64.tar.gz"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$artifact" "$artifact.sha256" --clobber
+          else
+            gh release create "$TAG" "$artifact" "$artifact.sha256" --title "$TAG" --notes-file CHANGELOG.md || \
+              gh release upload "$TAG" "$artifact" "$artifact.sha256" --clobber
+          fi
+
   build:
     name: ${{ matrix.name }}
     needs: checks

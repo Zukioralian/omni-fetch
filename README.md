@@ -4,9 +4,9 @@
 
 [Русский](README.ru.md)
 
-The module registry has 89 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows. Linux, macOS, and Windows are first-class targets (`cfg(target_os)`), not a Linux build with extra ifdefs. omni-fetch prints a compact table in the terminal. JSON is an extra output mode, and `--export` writes SVG, HTML, PNG, JPG, GIF, BMP, PPM or plain text. The code is Rust. The crate graph is one dependency, `libc`.
+The module registry has 89 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows. Linux, macOS, and Windows are first-class targets (`cfg(target_os)`), not a Linux build with extra ifdefs. Android (aarch64, Termux) reuses the Linux collectors where the kernel interfaces match, and reads the device model and Android version from system properties. omni-fetch prints a compact table in the terminal. JSON is an extra output mode, and `--export` writes SVG, HTML, PNG, JPG, GIF, BMP, PPM or plain text. The code is Rust. The crate graph has one dependency, `libc`.
 
-[Releases](https://github.com/Zukioralian/omni-fetch/releases) ship Linux tarballs (x86-64 and aarch64), `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), `omni-fetch-macos-x86_64.tar.gz` (Intel Mac), and `omni-fetch-windows-x86_64-msvc.zip`. The v0.1.1 archives still used the old `omnifetch-*` filenames.
+[Releases](https://github.com/Zukioralian/omni-fetch/releases) ship Linux tarballs (x86-64 and aarch64), `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), `omni-fetch-macos-x86_64.tar.gz` (Intel Mac), `omni-fetch-windows-x86_64-msvc.zip`, and `omni-fetch-android-aarch64.tar.gz` (Android arm64, for Termux). The v0.1.1 archives still used the old `omnifetch-*` filenames.
 
 ## Features
 
@@ -17,11 +17,11 @@ The module registry has 89 entries: OS and boot, desktop and terminal, hardware,
 - ASCII distro logos, your own ASCII art from a file (`--logo-file`), plus image logos via Kitty graphics, iTerm2 images, or sixel; other terminals get a chafa-style rendering in braille and half-block cells. Animated GIF/APNG logos animate on kitty and iTerm2.
 - Built-in presets including `minimal`, `hardware`, `detailed`, and `fastfetch`. User presets live in the config directory.
 - A TOML-subset config: format templates, progress bars, conditional blocks, unit settings. A JSON Schema (`omni-fetch.schema.json`, or `--print-config-schema`) gives editor completion and validation.
-- Session cache in `/dev/shm` on Linux, `/tmp` on macOS, and `%TEMP%\omni-fetch` on Windows. Network modules stay behind `--network`, media/player behind `--media`; neither pair is in `--all` (network rows are not local information, and now-playing needs a D-Bus call, outside the read-local-files philosophy). `--privacy` masks fields for screenshots.
+- Session cache in `/dev/shm` on Linux, `/tmp` on macOS, `%TEMP%\omni-fetch` on Windows, and `$PREFIX/tmp/omni-fetch` in Termux on Android. Network modules stay behind `--network`, media/player behind `--media`; neither pair is in `--all`. On Android `media` and `player` print nothing, because there is no MPRIS session bus to ask. `--privacy` masks fields for screenshots.
 
 Modules read local kernel interfaces and system files. Only `publicip` and `weather` talk to the network. Without `--network` they send nothing, though a still-fresh cache entry can print. Cache and privacy limits are in [Configuration](docs/en/configuration.md).
 
-`btrfs`, `zpool`, and `lm` read Linux procfs/sysfs. On macOS and Windows they are skipped: no table row and no JSON field. `--list-modules` marks them `[Linux only]`. `--all` drops them instead of printing empty rows. `loadavg` is Unix-only, so Windows lists it as `[Unix only]` and skips it the same way.
+`btrfs`, `zpool`, and `lm` read Linux procfs/sysfs. On macOS, Windows, and Android they are skipped: no table row and no JSON field. `--list-modules` marks them `[Linux only]`. `--all` drops them instead of printing empty rows. `loadavg` is Unix-only, so Windows lists it as `[Unix only]` and skips it the same way.
 
 ## Install
 
@@ -73,6 +73,7 @@ Ready-made archives are on the [releases page](https://github.com/Zukioralian/om
 | `omni-fetch-macos-aarch64.tar.gz` | macOS arm64 |
 | `omni-fetch-macos-x86_64.tar.gz` | macOS x86-64 (Intel) |
 | `omni-fetch-windows-x86_64-msvc.zip` | Windows x86-64 |
+| `omni-fetch-android-aarch64.tar.gz` | Android arm64 (Termux) |
 
 GNU and musl Linux builds, plus checksums, sit on the same page.
 
@@ -83,6 +84,8 @@ git clone https://github.com/Zukioralian/omni-fetch
 cd omni-fetch
 cargo build --release
 ```
+
+On Android, unpack the archive inside Termux and put the binary on `PATH`, for example `tar -xzf omni-fetch-android-aarch64.tar.gz -C $PREFIX/bin`. The `os` row shows the Android version and SDK level, `host` the manufacturer and model, and `packages` counts Termux packages.
 
 ## Build and run
 
