@@ -21,7 +21,7 @@ The module registry has 89 entries: OS and boot, desktop and terminal, hardware,
 
 Modules read local kernel interfaces and system files. Only `publicip` and `weather` talk to the network. Without `--network` they send nothing, though a still-fresh cache entry can print. Cache and privacy limits are in [Configuration](docs/en/configuration.md).
 
-`btrfs`, `zpool`, and `lm` read Linux procfs/sysfs. On macOS, Windows, and Android they are skipped: no table row and no JSON field. `--list-modules` marks them `[Linux only]`. `--all` drops them instead of printing empty rows. `loadavg` is Unix-only, so Windows lists it as `[Unix only]` and skips it the same way.
+`btrfs`, `zpool`, and `lm` read Linux procfs/sysfs. On macOS, Windows, and Android they have no JSON field. `--list-modules` marks them `[Linux only]`. In ordinary text and export output, selected modules that produce nothing join one `Unavailable: ...` row at the end, and non-fatal diagnostics join one `Warnings: ...` row. JSON keeps its old shape and a clean stderr. `--show-errors` prints a detailed reason for each empty module. `loadavg` is Unix-only, so Windows lists it as `[Unix only]`.
 
 ## Install
 

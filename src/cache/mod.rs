@@ -583,7 +583,6 @@ impl View<'_> {
 pub struct CacheManager {
     enabled: bool,
     cache_file: String,
-    uid: u32,
     /// Retained cache file bytes. Immutable after load; slots and
     /// save-time record slices point into it.
     raw: Vec<u8>,
@@ -644,7 +643,6 @@ impl CacheManager {
             return Self {
                 enabled: false,
                 cache_file: String::new(),
-                uid: 0,
                 raw: Vec::new(),
                 count: 0,
                 slots: Vec::new(),
@@ -683,7 +681,6 @@ impl CacheManager {
         let mut mgr = Self {
             enabled: true,
             cache_file,
-            uid,
             raw: Vec::new(),
             count: 0,
             slots: Vec::new(),
@@ -1304,109 +1301,6 @@ impl CacheManager {
             Err(_) => false,
         }
     }
-
-    /// Warn once per boot about each explicitly requested module that
-    /// is unavailable. The seen-set lives in a small file named by uid
-    /// and boot epoch (a clock step or reboot starts a fresh set, as
-    /// the boot_id-named file did across reboots); it is read with a
-    /// single stack-buffered read, no allocation, and appended with a
-    /// single write. Warnings print only when the file could be
-    /// opened for append, as before.
-    pub fn warn_unavailable(&self, modules: &[&str]) {
-        if !self.enabled || modules.is_empty() {
-            return;
-        }
-        // "/dev/shm/omni-fetch/warn_<uid>_<boot_epoch_secs>.txt"
-        let mut path = [0u8; 512];
-        let mut len = 0usize;
-        let mut push = |bytes: &[u8]| {
-            path[len..len + bytes.len()].copy_from_slice(bytes);
-            len += bytes.len();
-        };
-        push(cache_dir().as_bytes());
-        push(b"/warn_");
-        let mut num = [0u8; 24];
-        push(u64_to_ascii(self.uid as u64, &mut num).as_bytes());
-        push(b"_");
-        let epoch_secs = (self.boot_epoch_ns / 1_000_000_000).max(0) as u64;
-        push(u64_to_ascii(epoch_secs, &mut num).as_bytes());
-        if COLLECTOR_EPOCH != 0 {
-            // New Android collectors get a fresh seen-set; warnings
-            // recorded by the first Android build must not suppress
-            // explicit `-m` warnings from this one.
-            push(b"_e");
-            push(u64_to_ascii(COLLECTOR_EPOCH as u64, &mut num).as_bytes());
-        }
-        push(b".txt");
-        let c_path = unsafe { std::ffi::CStr::from_bytes_with_nul_unchecked(&path[..len + 1]) };
-
-        let mut buf = std::mem::MaybeUninit::<[u8; 4096]>::uninit();
-        let seen: &[u8] = crate::utils::read_small_file_uninit(c_path, &mut buf).unwrap_or(&[]);
-        let new_warnings: Vec<&str> = modules
-            .iter()
-            .copied()
-            .filter(|id| {
-                !seen
-                    .split(|&b| b == b'\n')
-                    .any(|line| line == id.as_bytes())
-            })
-            .collect();
-        if new_warnings.is_empty() {
-            return;
-        }
-
-        let open_append = |c_path: &std::ffi::CStr| -> Option<File> {
-            #[cfg(unix)]
-            {
-                use std::os::unix::io::FromRawFd;
-                let fd = unsafe {
-                    libc::open(
-                        c_path.as_ptr(),
-                        libc::O_WRONLY
-                            | libc::O_CREAT
-                            | libc::O_APPEND
-                            | libc::O_CLOEXEC
-                            | libc::O_NOFOLLOW,
-                        0o600,
-                    )
-                };
-                if fd >= 0 {
-                    Some(unsafe { File::from_raw_fd(fd) })
-                } else {
-                    None
-                }
-            }
-            #[cfg(windows)]
-            {
-                OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(c_path.to_str().ok()?)
-                    .ok()
-            }
-        };
-        let mut file = match open_append(c_path) {
-            Some(file) => file,
-            None if std::io::Error::last_os_error().kind() == std::io::ErrorKind::NotFound => {
-                let _ = fs::create_dir_all(cache_dir());
-                match open_append(c_path) {
-                    Some(file) => file,
-                    None => return,
-                }
-            }
-            None => return,
-        };
-        let mut append = String::new();
-        for mod_id in new_warnings {
-            eprintln!(
-                "\x1b[33mWarning:\x1b[0m module '{}' unavailable on this system",
-                mod_id
-            );
-            append.push_str(mod_id);
-            append.push('\n');
-        }
-        let _ = file.write_all(append.as_bytes());
-    }
 }
 
 /// Read the whole cache file into a retained buffer: one `read` in
@@ -1503,20 +1397,6 @@ fn push_u64(out: &mut String, mut value: u64) {
     out.push_str(unsafe { std::str::from_utf8_unchecked(&buf[i..]) });
 }
 
-fn u64_to_ascii(mut value: u64, buf: &mut [u8; 24]) -> &str {
-    let mut i = buf.len();
-    loop {
-        i -= 1;
-        buf[i] = b'0' + (value % 10) as u8;
-        value /= 10;
-        if value == 0 {
-            break;
-        }
-    }
-    // SAFETY: buf[i..] contains only ASCII digits.
-    unsafe { std::str::from_utf8_unchecked(&buf[i..]) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1562,7 +1442,6 @@ mod tests {
         let mut mgr = CacheManager {
             enabled: true,
             cache_file: String::new(),
-            uid: 0,
             raw,
             count: header.count,
             slots: Vec::new(),

@@ -31,7 +31,7 @@ The parser understands a subset of TOML:
 
 An unquoted top-level `theme` selects a built-in theme. A quoted top-level `theme = "Adwaita Dark"` is treated as a `[values]` override for the `theme` module, matching older configs. Put the palette under `[style]` as `theme = nord` instead.
 
-`--check-config` parses the file without collecting data. Errors go to stderr and exit with status 1. Warnings, such as unused layout templates or unknown template variables, also go to stderr but keep status 0. A normal run reports invalid values as a warning, uses the default for each invalid setting, and continues.
+`--check-config` parses the file without collecting data. Errors go to stderr and exit with status 1. Warnings, such as unused layout templates or unknown template variables, also go to stderr but keep status 0. A normal run uses the default for each invalid setting and continues. Ordinary text and export output collect empty selected modules into one `Unavailable: ...` row and non-fatal diagnostics into one `Warnings: ...` row. JSON keeps its old shape and a clean stderr. `--show-errors` prints the detailed reason for each empty module on stderr.
 
 ```sh
 omni-fetch --config ~/.config/omni-fetch/config.toml --check-config

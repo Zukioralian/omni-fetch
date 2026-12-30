@@ -22,9 +22,11 @@ static GLOBAL_ALLOC: allocator::BumpAllocator = allocator::BumpAllocator::new();
 
 use cache::CacheManager;
 use config::Config;
+#[cfg(target_os = "android")]
+use modules::android_unavailable;
 use modules::{
-    ALL_MODULES, CollectContext, ModuleInfo, ModuleOutput, android_unavailable, available_on_host,
-    find_module, linux_only, unix_only,
+    ALL_MODULES, CollectContext, ModuleInfo, ModuleOutput, available_on_host, find_module,
+    linux_only, unix_only,
 };
 use presets::PRESETS;
 use template::TemplateEngine;
@@ -887,7 +889,7 @@ struct Slot<'a> {
     cache_set: Option<(&'a str, String, FastMap<String, String>)>,
     cache_negative: Option<&'a str>,
     timing: Option<(&'a str, Duration)>,
-    unavailable: Option<&'static str>,
+    unavailable: Option<&'a str>,
     /// `--show-errors` explanation for an empty module, in module
     /// order like everything else a slot carries.
     error: Option<(&'a str, std::borrow::Cow<'static, str>)>,
@@ -937,7 +939,7 @@ struct Collection<'a> {
     slots: Vec<Option<Slot<'a>>>,
     next_flush: usize,
     output_items: Vec<ModuleOutput>,
-    unavailable: Vec<&'static str>,
+    unavailable: Vec<&'a str>,
     errors: Vec<(&'a str, std::borrow::Cow<'static, str>)>,
     distro_id: String,
 }
@@ -1031,9 +1033,6 @@ impl<'a> Collection<'a> {
         position: usize,
         cache: &mut CacheManager,
         cache_enabled: bool,
-        explicit_selection: bool,
-        warn_unavailable: bool,
-        git_enabled: bool,
         network_enabled: bool,
         media_enabled: bool,
         cfg: &Config,
@@ -1050,9 +1049,6 @@ impl<'a> Collection<'a> {
             result.map(|(val, raw)| Fetched::Full(val, raw)),
             !job.volatile,
             job.timing.then_some(elapsed),
-            explicit_selection,
-            warn_unavailable,
-            git_enabled,
             network_enabled,
             media_enabled,
             cfg,
@@ -1065,19 +1061,6 @@ impl<'a> Collection<'a> {
         }
         self.place(job.index, slot, cache, cache_enabled);
     }
-}
-
-/// Whether an empty module earns the once-per-boot unavailable
-/// warning. Preset selections (`--all` and friends) do not warn
-/// about modules Android is known not to expose; a direct `-m`
-/// selection does, and `--show-errors` explains either way.
-fn should_warn_unavailable(
-    explicit_selection: bool,
-    warn_unavailable: bool,
-    module_id: &str,
-    is_android: bool,
-) -> bool {
-    explicit_selection && (warn_unavailable || !is_android || !android_unavailable(module_id))
 }
 
 /// Naming modules with `-m` and asking for `--show-errors` is a
@@ -1099,9 +1082,6 @@ fn resolve_slot<'a>(
     collected: Option<Fetched>,
     cache_miss: bool,
     timing: Option<Duration>,
-    explicit_selection: bool,
-    warn_unavailable: bool,
-    git_enabled: bool,
     network_enabled: bool,
     media_enabled: bool,
     cfg: &Config,
@@ -1155,23 +1135,12 @@ fn resolve_slot<'a>(
             value: formatted_val,
             raw_data: vars,
         });
-    } else if let Some(module) = mod_info.filter(|module| module.id == mod_id) {
-        let enabled =
-            (!module.is_network || network_enabled) && (!module.is_media || media_enabled);
-        let explicit = explicit_selection
-            || (git_enabled && module.id == "git")
-            || (network_enabled && module.is_network)
-            || (media_enabled && module.is_media);
-        if enabled
-            && should_warn_unavailable(
-                explicit,
-                warn_unavailable,
-                module.id,
-                cfg!(target_os = "android"),
-            )
-        {
-            slot.unavailable = Some(module.id);
-        }
+    } else {
+        // Every selected module that produced nothing joins the
+        // compact Unavailable summary in ordinary text output, on
+        // every OS and in every selection mode. `--show-errors`
+        // replaces the summary with a reason per module.
+        slot.unavailable = Some(mod_id);
     }
     if slot.output.is_none() && cfg.show_errors {
         // Every requested-but-empty module gets an explanation,
@@ -1186,6 +1155,52 @@ fn resolve_slot<'a>(
         ));
     }
     slot
+}
+
+/// Compact rows for ordinary text/export output: one Unavailable
+/// row for every selected module that produced nothing, and one
+/// Warnings row for non-fatal diagnostics collected during the run.
+/// JSON gets neither row; `--show-errors` gets detailed stderr
+/// instead. IDs are sorted and deduplicated so `--all` stays one
+/// predictable line instead of a wall of warnings.
+fn summary_rows(
+    unavailable: &[&str],
+    dropped: &[String],
+    notices: &[String],
+    russian: bool,
+) -> Vec<ModuleOutput> {
+    let mut ids: Vec<&str> = unavailable.to_vec();
+    ids.extend(dropped.iter().map(String::as_str));
+    ids.sort_unstable();
+    ids.dedup();
+    let mut rows = Vec::new();
+    if !ids.is_empty() {
+        rows.push(ModuleOutput {
+            id: "unavailable",
+            key: if russian {
+                "Недоступно"
+            } else {
+                "Unavailable"
+            }
+            .to_string(),
+            value: ids.join(", "),
+            raw_data: FastMap::new(),
+        });
+    }
+    if !notices.is_empty() {
+        rows.push(ModuleOutput {
+            id: "warnings",
+            key: if russian {
+                "Предупреждения"
+            } else {
+                "Warnings"
+            }
+            .to_string(),
+            value: notices.join("; "),
+            raw_data: FastMap::new(),
+        });
+    }
+    rows
 }
 
 /// Module selection priority: `-m` > preset modules (CLI `-p`,
@@ -1601,6 +1616,10 @@ fn main() {
 
     let clock = || timing.then(Instant::now);
     let started = clock();
+    // Non-fatal diagnostics for this run. Ordinary text/export
+    // output shows them as one Warnings row; JSON omits them and
+    // `--show-errors` prints them in detail on stderr.
+    let mut notices: Vec<String> = Vec::new();
 
     // Load config. An explicit --config that cannot be read is an error;
     // invalid values inside a readable config warn once and fall back.
@@ -1614,13 +1633,13 @@ fn main() {
     if let Some(first) = cfg.diagnostics.first() {
         let more = cfg.diagnostics.len() - 1;
         if more > 0 {
-            eprintln!(
-                "omni-fetch: warning: invalid configuration: {first} (and {more} more); run --check-config for details"
-            );
+            notices.push(format!(
+                "invalid configuration: {first} (and {more} more); run --check-config for details"
+            ));
         } else {
-            eprintln!(
-                "omni-fetch: warning: invalid configuration: {first}; run --check-config for details"
-            );
+            notices.push(format!(
+                "invalid configuration: {first}; run --check-config for details"
+            ));
         }
     }
     // Image logo: CLI beats config, like every other override. The
@@ -1684,13 +1703,12 @@ fn main() {
                     preset_explicit = true;
                 }
                 Err(presets::PresetError::NotFound(name)) => {
-                    eprintln!(
-                        "omni-fetch: warning: unknown preset `{name}` in config; \
-                         ignoring it (see --list-presets)"
-                    );
+                    notices.push(format!(
+                        "unknown preset `{name}` in config; ignoring it (see --list-presets)"
+                    ));
                 }
                 Err(presets::PresetError::Invalid(message)) => {
-                    eprintln!("omni-fetch: warning: {message}; ignoring the preset");
+                    notices.push(format!("{message}; ignoring the preset"));
                 }
             }
         } else if cfg.fast {
@@ -1755,13 +1773,9 @@ fn main() {
 
     // Select module set: -m > resolved preset > config modules.
     let use_config_or_preset = modules_arg.is_none();
-    // A preset (`--all` included) asks for the whole catalogue, so
-    // known Android absences stay quiet there. Naming modules with
-    // `-m`, or listing them in the config, keeps the warning.
     let explicit_modules = modules_arg.is_some();
-    let warn_unavailable = explicit_modules || preset_modules.is_none();
     let bypass_negative_cache = should_bypass_negative_cache(explicit_modules, cfg.show_errors);
-    let (mut modules_to_run, explicit_selection) = select_modules(
+    let (mut modules_to_run, _explicit_selection) = select_modules(
         modules_arg,
         preset_modules,
         preset_explicit,
@@ -1795,7 +1809,7 @@ fn main() {
         .collect();
     if !dropped_unavailable.is_empty() {
         modules_to_run.retain(|id| available_on_host(id) || cfg.values.contains_key(id.as_str()));
-        if cfg.show_errors && !use_config_or_preset {
+        if cfg.show_errors {
             for id in &dropped_unavailable {
                 eprintln!(
                     "omni-fetch: module '{id}': {}",
@@ -1804,36 +1818,6 @@ fn main() {
             }
         }
     }
-    if !network_enabled && explicit_selection && !cfg.show_errors {
-        let gated: Vec<&str> = ["publicip", "weather"]
-            .into_iter()
-            .filter(|id| {
-                modules_to_run.iter().any(|module| module == id) && !cfg.values.contains_key(*id)
-            })
-            .collect();
-        if !gated.is_empty() {
-            eprintln!(
-                "omni-fetch: warning: network module(s) {} require --network; skipping",
-                gated.join(", ")
-            );
-        }
-    }
-
-    if !media_enabled && explicit_selection && !cfg.show_errors {
-        let gated: Vec<&str> = ["media", "player"]
-            .into_iter()
-            .filter(|id| {
-                modules_to_run.iter().any(|module| module == id) && !cfg.values.contains_key(*id)
-            })
-            .collect();
-        if !gated.is_empty() {
-            eprintln!(
-                "omni-fetch: warning: media module(s) {} require --media; skipping",
-                gated.join(", ")
-            );
-        }
-    }
-
     let needs_cache = modules_to_run
         .iter()
         .any(|id| !is_volatile(id) && !cfg.values.contains_key(id.as_str()));
@@ -1947,9 +1931,6 @@ fn main() {
                     0,
                     &mut cache,
                     cache_enabled,
-                    explicit_selection,
-                    warn_unavailable,
-                    git_enabled,
                     network_enabled,
                     media_enabled,
                     &cfg,
@@ -2107,12 +2088,11 @@ fn main() {
             };
             if spec.trim().is_empty() {
                 let mut slot = Slot::empty();
-                if explicit_selection && warn_unavailable {
-                    slot.unavailable = Some(if mod_id == "custom" {
-                        "custom"
-                    } else {
-                        "command"
-                    });
+                // Unconfigured custom/command placeholders are part
+                // of --all, not missing hardware. Only naming one
+                // with -m earns a place in the summary.
+                if explicit_modules {
+                    slot.unavailable = Some(mod_id);
                 }
                 if cfg.show_errors {
                     slot.error = Some((
@@ -2330,9 +2310,6 @@ fn main() {
             collected,
             cache_miss,
             elapsed,
-            explicit_selection,
-            warn_unavailable,
-            git_enabled,
             network_enabled,
             media_enabled,
             &cfg,
@@ -2355,9 +2332,6 @@ fn main() {
             0,
             &mut cache,
             cache_enabled,
-            explicit_selection,
-            warn_unavailable,
-            git_enabled,
             network_enabled,
             media_enabled,
             &cfg,
@@ -2366,7 +2340,7 @@ fn main() {
         );
     }
     let Collection {
-        output_items,
+        mut output_items,
         unavailable,
         errors,
         distro_id,
@@ -2408,15 +2382,6 @@ fn main() {
         }
     }
     let cache_saved = clock();
-    if cfg.show_errors {
-        // Per-module explanations replace the once-per-boot generic
-        // warning; stderr only, stdout stays byte-identical.
-        for (id, reason) in &errors {
-            eprintln!("omni-fetch: module '{id}': {reason}");
-        }
-    } else if !unavailable.is_empty() {
-        cache.warn_unavailable(&unavailable);
-    }
 
     let render_started = clock();
     let mut renderer = Renderer::new(&cfg, theme_arg.as_deref(), gradient_arg.as_deref());
@@ -2431,7 +2396,7 @@ fn main() {
     {
         match crate::ui::logos::load_logo_file(std::path::Path::new(path)) {
             Ok(logo) => renderer.custom_logo = Some(logo),
-            Err(err) => eprintln!("omni-fetch: warning: {err}; using the distro logo"),
+            Err(err) => notices.push(format!("{err}; using the distro logo")),
         }
     }
     renderer.nerd_only = nerd_only;
@@ -2472,10 +2437,38 @@ fn main() {
             ) {
                 Ok(image) => renderer.image = image,
                 Err(err) => {
-                    eprintln!("omni-fetch: warning: {err}; using the ASCII logo");
+                    notices.push(format!("{err}; using the ASCII logo"));
                 }
             }
         }
+    }
+
+    if cfg.show_errors {
+        // Detailed diagnostics are the point of this flag: one
+        // reason per empty module, plus every non-fatal notice.
+        for (id, reason) in &errors {
+            eprintln!("omni-fetch: module '{id}': {reason}");
+        }
+        for notice in &notices {
+            eprintln!("omni-fetch: warning: {notice}");
+        }
+    } else if !json_mode {
+        // Ordinary text and export output carry the compact
+        // summary rows. JSON keeps its contract and a clean stderr.
+        let notices = if cfg.privacy {
+            notices
+                .iter()
+                .map(|notice| privacy::scrub_text(notice))
+                .collect::<Vec<_>>()
+        } else {
+            notices
+        };
+        output_items.extend(summary_rows(
+            &unavailable,
+            &dropped_unavailable,
+            &notices,
+            key_labels_ru,
+        ));
     }
 
     if let Some(target) = export_target {
@@ -2746,9 +2739,6 @@ mod tests {
             true,
             None,
             false,
-            true,
-            false,
-            false,
             false,
             &cfg,
             &engine,
@@ -2795,9 +2785,6 @@ mod tests {
             )),
             false,
             None,
-            false,
-            true,
-            false,
             true,
             false,
             &cfg,
@@ -2903,35 +2890,25 @@ mod tests {
     }
 
     #[test]
-    fn android_preset_selection_does_not_warn_about_known_absences() {
-        // `--all` on Android: explicit preset, warn_unavailable off.
-        assert!(!should_warn_unavailable(true, false, "battery", true));
-        assert!(!should_warn_unavailable(true, false, "wm", true));
-        // Environment-dependent rows stay quiet in `--all` too: a
-        // Termux install without $EDITOR, readable DNS properties, a
-        // git checkout or dev tools is not a broken collector.
-        for id in ["editor", "dns", "git", "devenv"] {
-            assert!(
-                !should_warn_unavailable(true, false, id, true),
-                "{id} warned in an Android preset"
-            );
-            assert!(
-                should_warn_unavailable(true, true, id, true),
-                "{id} lost its explicit -m warning"
-            );
-            assert!(
-                should_warn_unavailable(true, false, id, false),
-                "{id} lost its preset warning off Android"
-            );
-        }
-        // Naming the module with `-m` keeps the warning.
-        assert!(should_warn_unavailable(true, true, "battery", true));
-        // Modules Android can collect still warn in a preset.
-        assert!(should_warn_unavailable(true, false, "gpu", true));
-        // Other OSes keep the old preset behaviour.
-        assert!(should_warn_unavailable(true, false, "battery", false));
-        // A non-explicit selection never warns.
-        assert!(!should_warn_unavailable(false, true, "battery", true));
+    fn unavailable_summary_is_one_sorted_row() {
+        // Every selection mode feeds the same summary: --all,
+        // default/preset/config lists and explicit -m alike. The
+        // row is sorted, deduplicated, and dropped platform-only
+        // modules join it instead of warning on stderr.
+        let rows = summary_rows(
+            &["dns", "battery", "editor", "dns", "git", "devenv"],
+            &["btrfs".to_string(), "battery".to_string()],
+            &["invalid configuration: x".to_string()],
+            false,
+        );
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].key, "Unavailable");
+        assert_eq!(rows[0].value, "battery, btrfs, devenv, dns, editor, git");
+        assert_eq!(rows[1].key, "Warnings");
+        assert_eq!(rows[1].value, "invalid configuration: x");
+        assert!(summary_rows(&[], &[], &[], false).is_empty());
+        let rows = summary_rows(&["battery"], &[], &[], true);
+        assert_eq!(rows[0].key, "Недоступно");
     }
 
     #[test]
@@ -2957,9 +2934,6 @@ mod tests {
                 None,
                 true,
                 None,
-                true,
-                true,
-                false,
                 false,
                 false,
                 cfg,
@@ -2967,7 +2941,9 @@ mod tests {
                 None,
             )
         };
-        assert!(resolve(&config("")).error.is_none());
+        let slot = resolve(&config(""));
+        assert!(slot.error.is_none());
+        assert_eq!(slot.unavailable, Some("battery"));
         let slot = resolve(&config("show_errors = true\n"));
         let (id, reason) = slot.error.expect("explained");
         assert_eq!(id, "battery");
@@ -2980,9 +2956,6 @@ mod tests {
             None,
             false,
             None,
-            true,
-            true,
-            false,
             false,
             false,
             &config("show_errors = true\n"),

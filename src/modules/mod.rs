@@ -1096,6 +1096,7 @@ pub fn available_on_host(id: &str) -> bool {
 /// readable; the list only keeps preset runs (`--all`) from warning
 /// about every known absence. An explicit `-m` selection and
 /// `--show-errors` still report them.
+#[cfg(any(target_os = "android", test))]
 pub fn android_unavailable(id: &str) -> bool {
     matches!(
         id,
