@@ -285,7 +285,7 @@ fn detect_distro_id() -> String {
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        if let Ok(content) = fs::read_to_string("/etc/os-release") {
+        if let Some(content) = crate::utils::read_to_string("/etc/os-release") {
             for line in content.lines() {
                 if let Some(id) = line.strip_prefix("ID=") {
                     let id = id.trim().trim_matches('"').trim_matches('\'');

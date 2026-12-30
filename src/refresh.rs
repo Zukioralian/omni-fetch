@@ -251,7 +251,7 @@ pub fn run(args: &[String]) -> i32 {
     // effective settings are no longer known: bail out rather than
     // cache weather fetched for the wrong location/format/unit.
     for path in &preset_files {
-        let Ok(content) = std::fs::read_to_string(path) else {
+        let Some(content) = crate::utils::read_to_string(path) else {
             return 0;
         };
         let preset_cfg = Config::parse_named(&content, path);

@@ -317,8 +317,7 @@ fn resolve_fqdn(host: &str) -> String {
     if host.contains('.') {
         return host.to_string();
     }
-    std::fs::read_to_string("/etc/hosts")
-        .ok()
+    crate::utils::read_to_string("/etc/hosts")
         .and_then(|hosts| fqdn_from_hosts(host, &hosts))
         .unwrap_or_else(|| host.to_string())
 }

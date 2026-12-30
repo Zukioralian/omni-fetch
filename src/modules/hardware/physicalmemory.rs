@@ -1,12 +1,7 @@
 use crate::utils::{FastMap, FastMapExt as _};
-use std::fs::File;
-use std::io::Read;
-
 fn read_dmi() -> Option<Vec<u8>> {
-    let mut f = File::open("/sys/firmware/dmi/tables/DMI").ok()?;
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf).ok()?;
-    Some(buf)
+    // Capped non-blocking read (DMI tables are well under 1 MiB).
+    crate::utils::read_bytes_capped("/sys/firmware/dmi/tables/DMI", 1024 * 1024)
 }
 
 fn u16_at(dmi: &[u8], i: usize) -> Option<u16> {
@@ -47,7 +42,7 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
                     && b > 0
                 {
                     slots += 1;
-                    total_bytes += b;
+                    total_bytes = total_bytes.saturating_add(b);
                 }
             } else if speed == 0 {
                 if let Some((_, val)) = rest.split_once("_SPEED_MTS=") {
