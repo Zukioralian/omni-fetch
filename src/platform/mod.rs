@@ -1,4 +1,5 @@
-//! OS backends, one folder per OS: `linux/`, `android/`, `macos/`,
+//! OS backends, one folder per OS: `linux/`, `android/`, `macos/`
+//! (shared by macOS, iOS, iPadOS and tvOS via `darwin_like`),
 //! `windows/`. This module is the single place that selects the
 //! backend by `target_os` and exposes the uniform interface the
 //! shared code calls: `collect` for module dispatch, the prefetch
@@ -17,7 +18,7 @@
 pub mod android;
 #[cfg(linux_like)]
 pub mod linux;
-#[cfg(target_os = "macos")]
+#[cfg(darwin_like)]
 pub mod macos;
 #[cfg(target_os = "windows")]
 pub mod windows;
@@ -29,7 +30,7 @@ pub type Collected = Option<(String, FastMap<String, String>)>;
 
 /// Module dispatch for the host OS.
 pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
-    #[cfg(target_os = "macos")]
+    #[cfg(darwin_like)]
     {
         macos::collect(id, ctx)
     }
@@ -45,7 +46,7 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
     {
         linux::collect(id, ctx)
     }
-    #[cfg(not(any(linux_like, target_os = "macos", target_os = "windows")))]
+    #[cfg(not(any(linux_like, darwin_like, target_os = "windows")))]
     {
         let _ = (id, ctx);
         None
@@ -80,19 +81,34 @@ pub const UNIX_ONLY_REASON: &str = if cfg!(target_os = "windows") {
     "not available on this OS (Unix only)"
 };
 
-/// Whether `id` is a known absence on Android (see
-/// `modules::android_unavailable`); always false elsewhere.
-pub fn android_unavailable(id: &str) -> bool {
+/// Whether `id` is a known absence on this OS (see
+/// `modules::android_unavailable` / `modules::ios_unavailable`);
+/// always false where no such list exists. Keeps preset runs
+/// (`--all`) from warning about every known absence.
+pub fn known_unavailable(id: &str) -> bool {
     #[cfg(target_os = "android")]
     {
         crate::modules::android_unavailable(id)
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(any(target_os = "ios", target_os = "tvos"))]
+    {
+        crate::modules::ios_unavailable(id)
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "tvos")))]
     {
         let _ = id;
         false
     }
 }
+
+/// Reason shown for a known absence on this OS.
+pub const KNOWN_UNAVAILABLE_REASON: &str = if cfg!(target_os = "android") {
+    "not available on Android: no readable data source for an unprivileged app"
+} else if cfg!(any(target_os = "ios", target_os = "tvos")) {
+    "not available on iOS/tvOS: no readable data source on this device"
+} else {
+    "not available on this OS"
+};
 
 /// The title `user_id` variable: the real uid on Unix, `0` on
 /// Windows (no uid concept there).
@@ -124,7 +140,7 @@ pub const PREFETCH_GPU: bool = cfg!(linux_like);
 pub const PREFETCH_LM: bool = cfg!(target_os = "linux");
 
 pub fn packages() -> Collected {
-    #[cfg(target_os = "macos")]
+    #[cfg(darwin_like)]
     {
         macos::packages()
     }
@@ -140,14 +156,14 @@ pub fn packages() -> Collected {
     {
         crate::modules::system::packages::collect()
     }
-    #[cfg(not(any(linux_like, target_os = "macos", target_os = "windows")))]
+    #[cfg(not(any(linux_like, darwin_like, target_os = "windows")))]
     {
         None
     }
 }
 
 pub fn top(workers: usize) -> Collected {
-    #[cfg(target_os = "macos")]
+    #[cfg(darwin_like)]
     {
         macos::top(workers)
     }
@@ -160,7 +176,7 @@ pub fn top(workers: usize) -> Collected {
     // scan there ranks only Termux's own processes and presents
     // the winner as the system top. No honest system-wide top
     // exists for an unprivileged app; the row stays empty (and
-    // quiet in --all via android_unavailable).
+    // quiet in --all via known_unavailable).
     #[cfg(target_os = "android")]
     {
         let _ = workers;
@@ -170,7 +186,7 @@ pub fn top(workers: usize) -> Collected {
     {
         crate::modules::detail::top::collect_with_budget(workers)
     }
-    #[cfg(not(any(linux_like, target_os = "macos", target_os = "windows")))]
+    #[cfg(not(any(linux_like, darwin_like, target_os = "windows")))]
     {
         let _ = workers;
         None

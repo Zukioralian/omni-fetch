@@ -1,6 +1,9 @@
 //! macOS collectors: sysctl, IOKit, CoreFoundation, POSIX. No extra crates.
 
 #![allow(non_snake_case, clippy::missing_safety_doc, unsafe_op_in_unsafe_fn)]
+// Shared Darwin backend: macOS-only helpers (SIP, appearance) are
+// dead code on iOS/tvOS by design.
+#![cfg_attr(any(target_os = "ios", target_os = "tvos"), allow(dead_code))]
 
 use crate::modules::CollectContext;
 use crate::utils;
@@ -150,14 +153,18 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
         "command" => crate::modules::detail::command::collect(),
         "custom" => crate::modules::detail::custom::collect(),
         "media" => {
-            if ctx.is_media_enabled {
+            if cfg!(any(target_os = "ios", target_os = "tvos")) {
+                None
+            } else if ctx.is_media_enabled {
                 media(ctx.media_timeout_ms)
             } else {
                 None
             }
         }
         "player" => {
-            if ctx.is_media_enabled {
+            if cfg!(any(target_os = "ios", target_os = "tvos")) {
+                None
+            } else if ctx.is_media_enabled {
                 player(ctx.media_timeout_ms)
             } else {
                 None

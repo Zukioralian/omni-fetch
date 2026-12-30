@@ -4,7 +4,7 @@
 
 [Русский](README.ru.md)
 
-The module registry has 89 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows. Linux, macOS, and Windows are first-class targets (`cfg(target_os)`), not a Linux build with extra ifdefs. Android (aarch64, Termux) reuses the Linux collectors where the kernel interfaces match. Device name, SoC, GPU family and Android version come from system properties, because Android does not expose the desktop files those rows read on Linux. omni-fetch prints a compact table in the terminal. JSON is an extra output mode, and `--export` writes SVG, HTML, PNG, JPG, GIF, BMP, PPM or plain text. The code is Rust. The crate graph has one dependency, `libc`.
+The module registry has 89 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows. Linux, macOS, and Windows are first-class targets (`cfg(target_os)`), not a Linux build with extra ifdefs. Android (aarch64, Termux) reuses the Linux collectors where the kernel interfaces match. iOS, iPadOS and tvOS (aarch64, jailbroken devices only, experimental and untested on real hardware) reuse the macOS Darwin collectors: sysctl and IOKit where the device exposes them, honest empty rows where it does not. The iOS split of what works and what stays empty follows fastfetch's iOS port, adapted under the MIT license with attribution in the code. Device name, SoC, GPU family and Android version come from system properties, because Android does not expose the desktop files those rows read on Linux. omni-fetch prints a compact table in the terminal. JSON is an extra output mode, and `--export` writes SVG, HTML, PNG, JPG, GIF, BMP, PPM or plain text. The code is Rust. The crate graph has one dependency, `libc`.
 
 [Releases](https://github.com/Zukioralian/omni-fetch/releases) ship Linux tarballs (x86-64 and aarch64), `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), `omni-fetch-macos-x86_64.tar.gz` (Intel Mac), `omni-fetch-windows-x86_64-msvc.zip`, and `omni-fetch-android-aarch64.tar.gz` (Android arm64, for Termux). The v0.1.1 archives still used the old `omnifetch-*` filenames.
 
@@ -74,6 +74,8 @@ Ready-made archives are on the [releases page](https://github.com/Zukioralian/om
 | `omni-fetch-macos-x86_64.tar.gz` | macOS x86-64 (Intel) |
 | `omni-fetch-windows-x86_64-msvc.zip` | Windows x86-64 |
 | `omni-fetch-android-aarch64.tar.gz` | Android arm64 (Termux) |
+| `omni-fetch-ios-aarch64.tar.gz` | iOS/iPadOS arm64 (jailbreak) |
+| `omni-fetch-tvos-aarch64.tar.gz` | tvOS arm64 (jailbreak) |
 
 GNU and musl Linux builds, plus checksums, sit on the same page.
 
@@ -147,7 +149,7 @@ Ports are planned one operating system per patch release. This is a plan, not a 
 | Version | Planned port |
 | --- | --- |
 | 0.2.1 | Android |
-| 0.2.2 | iOS, iPadOS, and tvOS, jailbroken devices only. Experimental and untested on real hardware. Platform logic will be adapted from fastfetch under the MIT license, with attribution. Support is not guaranteed |
+| 0.2.2 | iOS, iPadOS, and tvOS, jailbroken devices only. Experimental and untested on real hardware. Platform logic adapted from fastfetch under the MIT license, with attribution. Support is not guaranteed |
 | 0.2.3 | FreeBSD |
 | 0.2.4 | NetBSD |
 | 0.2.5 | OpenBSD |

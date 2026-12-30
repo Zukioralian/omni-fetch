@@ -279,11 +279,15 @@ fn detect_distro_id() -> String {
     {
         "macos".to_string()
     }
+    #[cfg(any(target_os = "ios", target_os = "tvos"))]
+    {
+        "ios".to_string()
+    }
     #[cfg(target_os = "windows")]
     {
         "windows".to_string()
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(not(any(darwin_like, target_os = "windows")))]
     {
         if let Some(content) = crate::utils::read_to_string("/etc/os-release") {
             for line in content.lines() {

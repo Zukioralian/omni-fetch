@@ -259,10 +259,8 @@ fn empty_module_reason(
             NETWORK_GATED_REASON
         });
     }
-    if platform::android_unavailable(mod_id) {
-        return Cow::Borrowed(
-            "not available on Android: no readable data source for an unprivileged app",
-        );
+    if platform::known_unavailable(mod_id) {
+        return Cow::Borrowed(platform::KNOWN_UNAVAILABLE_REASON);
     }
     // Hints for the common environment-shaped absences; everything
     // else is a device/source the collector could not find or read.

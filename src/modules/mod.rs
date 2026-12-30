@@ -4,23 +4,23 @@ pub mod collectors;
 pub mod command;
 pub mod content;
 #[cfg(unix)]
-#[cfg_attr(any(target_os = "macos", target_os = "android"), allow(dead_code))]
+#[cfg_attr(any(darwin_like, target_os = "android"), allow(dead_code))]
 pub mod detail;
 #[cfg(unix)]
-#[cfg_attr(any(target_os = "macos", target_os = "android"), allow(dead_code))]
+#[cfg_attr(any(darwin_like, target_os = "android"), allow(dead_code))]
 pub mod hardware;
 pub mod key_labels;
 #[cfg(unix)]
-#[cfg_attr(any(target_os = "macos", target_os = "android"), allow(dead_code))]
+#[cfg_attr(any(darwin_like, target_os = "android"), allow(dead_code))]
 pub mod network;
 #[cfg(unix)]
-#[cfg_attr(any(target_os = "macos", target_os = "android"), allow(dead_code))]
+#[cfg_attr(any(darwin_like, target_os = "android"), allow(dead_code))]
 pub mod peripherals;
 #[cfg(unix)]
-#[cfg_attr(any(target_os = "macos", target_os = "android"), allow(dead_code))]
+#[cfg_attr(any(darwin_like, target_os = "android"), allow(dead_code))]
 pub mod system;
 #[cfg(unix)]
-#[cfg_attr(any(target_os = "macos", target_os = "android"), allow(dead_code))]
+#[cfg_attr(any(darwin_like, target_os = "android"), allow(dead_code))]
 pub mod visual;
 pub use collectors::*;
 
@@ -1155,6 +1155,57 @@ pub fn android_unavailable(id: &str) -> bool {
     )
 }
 
+/// Modules with no honest iOS/iPadOS/tvOS source: no public or
+/// jailbreak-readable data behind them (Wi-Fi SSID, Bluetooth,
+/// camera, HID, SMC temperatures, CoreGraphics displays, media
+/// now-playing, desktop theming). They stay in the registry; the
+/// list only keeps preset runs (`--all`) from warning about every
+/// known absence, like `android_unavailable`. An explicit `-m`
+/// selection and `--show-errors` still report them. The split
+/// follows the one fastfetch uses for its iOS port (MIT): sysctl,
+/// IOKit battery/GPU, disks, network and processes work, the rest
+/// is honestly absent.
+#[cfg(any(target_os = "ios", target_os = "tvos", test))]
+pub fn ios_unavailable(id: &str) -> bool {
+    matches!(
+        id,
+        "terminalfont"
+            | "terminaltheme"
+            | "wmtheme"
+            | "theme"
+            | "icons"
+            | "font"
+            | "cursor"
+            | "wallpaper"
+            | "cputemp"
+            | "brightness"
+            | "display"
+            | "displayserver"
+            | "resolution"
+            | "monitor"
+            | "keyboard"
+            | "mouse"
+            | "touchpad"
+            | "camera"
+            | "gamepad"
+            | "bluetooth"
+            | "bluetoothradio"
+            | "audioserver"
+            | "sound"
+            | "wifi"
+            | "codec"
+            | "containers"
+            | "media"
+            | "player"
+            | "security"
+            | "btrfs"
+            | "zpool"
+            | "lm"
+            | "opencl"
+            | "vulkan"
+    )
+}
+
 pub fn find_module(id: &str) -> Option<&'static ModuleInfo> {
     // Fast path: IDs reaching here are normally already lowercase
     // (normalised in CLI/config parsing), so a match on the string
@@ -1336,6 +1387,36 @@ mod tests {
             "custom",
         ] {
             assert!(!android_unavailable(id), "{id}");
+        }
+        for id in [
+            "wifi",
+            "bluetooth",
+            "camera",
+            "display",
+            "resolution",
+            "brightness",
+            "cputemp",
+            "media",
+            "player",
+            "security",
+            "theme",
+            "wallpaper",
+        ] {
+            assert!(ios_unavailable(id), "{id}");
+        }
+        for id in [
+            "os",
+            "host",
+            "cpu",
+            "gpu",
+            "disk",
+            "packages",
+            "battery",
+            "netadapter",
+            "processes",
+            "command",
+        ] {
+            assert!(!ios_unavailable(id), "{id}");
         }
         let readme_en = include_str!("../../README.md");
         assert!(
