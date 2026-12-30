@@ -136,3 +136,25 @@ A bad value prints a warning and the default wins. `--check-config` validates a 
 | [Benchmarking](docs/en/benchmarking.md) | C spawn harness, stdout checks, and `--timing` |
 
 Russian pages live under [docs/ru/](docs/ru/configuration.md).
+
+## Roadmap
+
+Ports are planned one operating system per patch release. This is a plan, not a support list, and it has no dates.
+
+| Version | Planned port |
+| --- | --- |
+| 0.2.1 | Android |
+| 0.2.2 | iOS, iPadOS, and tvOS, jailbroken devices only. Experimental and untested on real hardware. Platform logic will be adapted from fastfetch under the MIT license, with attribution. Support is not guaranteed |
+| 0.2.3 | FreeBSD |
+| 0.2.4 | NetBSD |
+| 0.2.5 | OpenBSD |
+| 0.2.6 | DragonFly BSD |
+| 0.2.7 | illumos |
+| 0.2.8 | Haiku |
+| 0.2.9 | Redox OS |
+| 0.2.10 | ReactOS, mostly for fun |
+| 0.2.11 | Plan 9 / 9front, mostly for fun |
+| 0.2.12 | AROS, mostly for fun. Classic AmigaOS will be tried if it proves practical. If it does not, the release will say plainly that it was tested on AROS and that classic AmigaOS is not guaranteed to work. Reports, issues, and pull requests from Amiga users are welcome |
+| 0.3.0 | The next larger update, after the ports |
+
+The main optimization work targets Linux. Other systems may get no deep optimization at all. That may change in later releases if omni-fetch picks up users who can test those systems on real hardware and in their own setups. Without that testing, guessing at fast paths would be theatre.
