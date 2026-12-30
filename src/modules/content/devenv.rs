@@ -1,3 +1,7 @@
+// mode_t/time_t are narrower on 32-bit Android; the casts below
+// are no-ops on 64-bit targets.
+#![allow(clippy::unnecessary_cast)]
+
 use crate::utils::{FastMap, FastMapExt as _};
 
 struct Toolchain {
@@ -142,7 +146,7 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
             path_buf[total] = 0;
             let mut st: libc::stat = unsafe { std::mem::zeroed() };
             let rc = unsafe { libc::stat(path_buf.as_ptr() as *const libc::c_char, &mut st) };
-            if rc == 0 && st.st_mode & libc::S_IFMT == libc::S_IFREG {
+            if rc == 0 && st.st_mode as u32 & libc::S_IFMT as u32 == libc::S_IFREG as u32 {
                 found[index] = Some(String::from_utf8_lossy(&path_buf[..total]).into_owned());
             }
         }

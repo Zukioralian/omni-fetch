@@ -1,3 +1,7 @@
+// mode_t/time_t are narrower on 32-bit Android; the casts below
+// are no-ops on 64-bit targets.
+#![allow(clippy::unnecessary_cast)]
+
 use crate::utils;
 use crate::utils::{FastMap, FastMapExt as _};
 use std::borrow::Cow;
@@ -596,7 +600,7 @@ pub fn collect_with_options(options: DiskOptions<'_>) -> Option<(String, FastMap
             Some(birth) => {
                 let now = unsafe { libc::time(std::ptr::null_mut()) };
                 vars.insert("create_time".into(), format_iso_utc(birth));
-                vars.insert("age_days".into(), age_days(birth, now).to_string());
+                vars.insert("age_days".into(), age_days(birth, now as i64).to_string());
             }
             None => {
                 vars.insert("create_time".into(), String::new());

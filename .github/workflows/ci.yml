@@ -147,18 +147,37 @@ jobs:
           fi
 
   windows:
-    name: Windows
+    name: Windows ${{ matrix.arch }}
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-pc-windows-msvc
+            native: true
+            config: 'target.x86_64-pc-windows-msvc.rustflags=["-C","target-cpu=x86-64-v2"]'
+          - arch: aarch64
+            target: aarch64-pc-windows-msvc
+            native: false
+            config: 'target.aarch64-pc-windows-msvc.rustflags=["-C","target-cpu=generic"]'
+          - arch: x86
+            target: i686-pc-windows-msvc
+            native: false
+            config: 'target.i686-pc-windows-msvc.rustflags=["-C","target-cpu=pentium4"]'
     steps:
       - uses: actions/checkout@v4
 
       - name: Install toolchain
-        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy --no-self-update
+          rustup target add "${{ matrix.target }}" --toolchain stable
 
       - name: Clippy
-        run: cargo +stable clippy --locked --all-targets -- -D warnings
+        run: cargo +stable clippy --locked --target "${{ matrix.target }}" --all-targets -- -D warnings
 
       - name: Test
+        if: matrix.native
         shell: pwsh
         run: |
           if (Test-Path Env:NO_COLOR) { Remove-Item Env:NO_COLOR }
@@ -168,20 +187,24 @@ jobs:
         shell: pwsh
         run: |
           if (Test-Path Env:NO_COLOR) { Remove-Item Env:NO_COLOR }
-          cargo +stable build --locked --release --config 'target.x86_64-pc-windows-msvc.rustflags=["-C","target-cpu=x86-64-v2"]'
-          $bin = "target/release/omni-fetch.exe"
-          & $bin --version
-          $count = (& $bin --list-modules | Measure-Object -Line).Lines
-          if ($count -ne 89) { throw "expected 89 list-modules lines, got $count" }
-          $json = & $bin --json
-          $json | python -m json.tool | Out-Null
+          cargo +stable build --locked --release --target "${{ matrix.target }}" --config '${{ matrix.config }}'
+          $bin = "target/${{ matrix.target }}/release/omni-fetch.exe"
+          if ("${{ matrix.arch }}" -ne "aarch64") {
+            & $bin --version
+            $count = (& $bin --list-modules | Measure-Object -Line).Lines
+            if ($count -ne 89) { throw "expected 89 list-modules lines, got $count" }
+            $json = & $bin --json
+            $json | python -m json.tool | Out-Null
+          } else {
+            Write-Host "Cross-compiled aarch64 build; skipping runtime smoke test"
+          }
 
       - name: Package
         shell: pwsh
         run: |
-          $artifact = "omni-fetch-windows-x86_64-msvc.zip"
+          $artifact = "omni-fetch-windows-${{ matrix.arch }}-msvc.zip"
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/omni-fetch.exe dist/omni-fetch.exe
+          Copy-Item "target/${{ matrix.target }}/release/omni-fetch.exe" dist/omni-fetch.exe
           if (Test-Path $artifact) { Remove-Item $artifact }
           Compress-Archive -Path dist/omni-fetch.exe -DestinationPath $artifact -Force
           $hash = (Get-FileHash -Algorithm SHA256 $artifact).Hash.ToLower()
@@ -189,27 +212,66 @@ jobs:
           Remove-Item dist/omni-fetch.exe
           Get-Item $artifact, "$artifact.sha256" | Format-Table Name, Length
 
+      # Separate -upx artifact, not the main binary: UPX unpacks at
+      # startup and some antivirus/packagers dislike it. UPX 5.3+
+      # packs win64/arm64 PE as well as x86/x64.
+      - name: Package UPX variant
+        shell: pwsh
+        run: |
+          $upxVersion = "5.3.1"
+          Invoke-WebRequest "https://github.com/upx/upx/releases/download/v$upxVersion/upx-$upxVersion-win64.zip" -OutFile upx.zip
+          Expand-Archive upx.zip -DestinationPath upx-tool -Force
+          $upx = "upx-tool/upx-$upxVersion-win64/upx.exe"
+          $artifact = "omni-fetch-windows-${{ matrix.arch }}-msvc-upx.zip"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/omni-fetch.exe" dist/omni-fetch-upx.exe
+          & $upx --best --lzma dist/omni-fetch-upx.exe
+          if ($LASTEXITCODE -ne 0) { throw "upx failed with $LASTEXITCODE" }
+          if ("${{ matrix.arch }}" -ne "aarch64") { & dist/omni-fetch-upx.exe --version }
+          if (Test-Path $artifact) { Remove-Item $artifact }
+          Compress-Archive -Path dist/omni-fetch-upx.exe -DestinationPath $artifact -Force
+          $hash = (Get-FileHash -Algorithm SHA256 $artifact).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD\$artifact.sha256", "$hash  $artifact`n")
+          Remove-Item dist/omni-fetch-upx.exe
+          Get-Item $artifact, "$artifact.sha256" | Format-Table Name, Length
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: windows-x86_64-msvc
+          name: windows-${{ matrix.arch }}-msvc
           path: |
-            omni-fetch-windows-x86_64-msvc.zip
-            omni-fetch-windows-x86_64-msvc.zip.sha256
+            omni-fetch-windows-${{ matrix.arch }}-msvc*.zip
+            omni-fetch-windows-${{ matrix.arch }}-msvc*.zip.sha256
           if-no-files-found: error
 
   android:
-    name: Android aarch64
+    name: Android ${{ matrix.arch }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            target: aarch64-linux-android
+            clang: aarch64-linux-android24-clang
+            file_grep: "ARM aarch64"
+          - arch: armv7
+            target: armv7-linux-androideabi
+            clang: armv7a-linux-androideabi24-clang
+            file_grep: "ARM"
+          - arch: x86_64
+            target: x86_64-linux-android
+            clang: x86_64-linux-android24-clang
+            file_grep: "x86-64"
     steps:
       - uses: actions/checkout@v4
 
       - name: Install toolchain
         run: |
           rustup toolchain install stable --profile minimal --component clippy --no-self-update
-          rustup target add aarch64-linux-android --toolchain stable
+          rustup target add "${{ matrix.target }}" --toolchain stable
 
       - name: Set up Android NDK
         id: ndk
@@ -219,26 +281,28 @@ jobs:
           add-to-path: false
 
       - name: Clippy
-        run: cargo +stable clippy --locked --target aarch64-linux-android --all-targets -- -D warnings
+        run: cargo +stable clippy --locked --target "${{ matrix.target }}" --all-targets -- -D warnings
 
       - name: Build release binary
         env:
           NDK: ${{ steps.ndk.outputs.ndk-path }}
         run: |
-          linker="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          linker="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/${{ matrix.clang }}"
           ls -l "$linker"
-          CC_aarch64_linux_android="$linker" \
-          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$linker" \
-            cargo +stable build --locked --release --target aarch64-linux-android -v
-          bin="target/aarch64-linux-android/release/omni-fetch"
+          target_upper="$(echo "${{ matrix.target }}" | tr 'a-z-' 'A-Z_')"
+          target_lower="$(echo "${{ matrix.target }}" | tr '-' '_')"
+          env "CC_${target_lower}=$linker" \
+            "CARGO_TARGET_${target_upper}_LINKER=$linker" \
+            cargo +stable build --locked --release --target "${{ matrix.target }}" -v
+          bin="target/${{ matrix.target }}/release/omni-fetch"
           file "$bin"
-          file "$bin" | grep -q "ARM aarch64"
+          file "$bin" | grep -q "${{ matrix.file_grep }}"
 
       - name: Package
         run: |
-          artifact="omni-fetch-android-aarch64.tar.gz"
+          artifact="omni-fetch-android-${{ matrix.arch }}.tar.gz"
           mkdir -p dist
-          cp target/aarch64-linux-android/release/omni-fetch dist/omni-fetch
+          cp "target/${{ matrix.target }}/release/omni-fetch" dist/omni-fetch
           tar -C dist -czf "$artifact" omni-fetch
           sha256sum "$artifact" > "$artifact.sha256"
           rm dist/omni-fetch
@@ -247,10 +311,10 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: android-aarch64
+          name: android-${{ matrix.arch }}
           path: |
-            omni-fetch-android-aarch64.tar.gz
-            omni-fetch-android-aarch64.tar.gz.sha256
+            omni-fetch-android-${{ matrix.arch }}.tar.gz
+            omni-fetch-android-${{ matrix.arch }}.tar.gz.sha256
           if-no-files-found: error
 
       # The release job does not wait for Android: on a tag, upload
@@ -263,7 +327,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          artifact="omni-fetch-android-aarch64.tar.gz"
+          artifact="omni-fetch-android-${{ matrix.arch }}.tar.gz"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$artifact" "$artifact.sha256" --clobber
           else
@@ -373,10 +437,35 @@ jobs:
             toolchain: stable
             target: aarch64-unknown-linux-musl
             rustflags: ""
+            linker_pkg: gcc-aarch64-linux-gnu
+            linker_env: CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER
+            linker_bin: aarch64-linux-gnu-gcc
+          - name: linux-riscv64-musl-stable
+            toolchain: stable
+            target: riscv64gc-unknown-linux-musl
+            # Unlike aarch64/armv7 musl, riscv64 musl does not
+            # default to crt-static: without it the GNU cross
+            # linker pulls dynamic glibc and cosf stays undefined.
+            # rust-lld + crt-static links the self-contained musl.
+            rustflags: "-C target-feature=+crt-static"
+            linker_env: CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_LINKER
+            linker_bin: rust-lld
+          - name: linux-armv7-musl-stable
+            toolchain: stable
+            target: armv7-unknown-linux-musleabihf
+            rustflags: ""
+            linker_pkg: gcc-arm-linux-gnueabihf
+            linker_env: CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER
+            linker_bin: arm-linux-gnueabihf-gcc
           - name: linux-x86_64-musl-v3-nightly
             toolchain: nightly
             target: x86_64-unknown-linux-musl
             rustflags: "-C target-cpu=x86-64-v3 -C relocation-model=static -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,noseparate-code -C link-arg=-Wl,--build-id=none -C link-arg=-Wl,--script=tools/discard-eh.ld -Zlocation-detail=none -Zunstable-options -Cpanic=immediate-abort"
+            cargo_flags: "-Z build-std=std"
+          - name: linux-x86_64-musl-v4-nightly
+            toolchain: nightly
+            target: x86_64-unknown-linux-musl
+            rustflags: "-C target-cpu=x86-64-v4 -C relocation-model=static -C link-arg=-Wl,--gc-sections -C link-arg=-Wl,-z,noseparate-code -C link-arg=-Wl,--build-id=none -C link-arg=-Wl,--script=tools/discard-eh.ld -Zlocation-detail=none -Zunstable-options -Cpanic=immediate-abort"
             cargo_flags: "-Z build-std=std"
     steps:
       - uses: actions/checkout@v4
@@ -389,11 +478,13 @@ jobs:
             rustup component add rust-src --toolchain "${{ matrix.toolchain }}"
           fi
 
-      - name: Install aarch64 cross linker
-        if: matrix.target == 'aarch64-unknown-linux-musl'
+      - name: Install cross linker
+        if: matrix.linker_env
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-aarch64-linux-gnu
-          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+          if [ -n "${{ matrix.linker_pkg }}" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq "${{ matrix.linker_pkg }}"
+          fi
+          echo "${{ matrix.linker_env }}=${{ matrix.linker_bin }}" >> "$GITHUB_ENV"
 
       - name: Cache cargo
         uses: actions/cache@v4
@@ -419,10 +510,12 @@ jobs:
           if [[ "${{ matrix.target }}" == *musl* ]]; then
             file "$bin" | grep -q "statically linked"
           fi
-          if [[ "${{ matrix.target }}" == aarch64-* ]]; then
-            echo "Cross-compiled aarch64 build; skipping runtime smoke test"
+          if [[ "${{ matrix.target }}" != x86_64-* ]]; then
+            echo "Cross-compiled ${{ matrix.target }} build; skipping runtime smoke test"
           elif [[ "${{ matrix.rustflags }}" == *"x86-64-v3"* ]] && ! grep -qw avx2 /proc/cpuinfo; then
             echo "Runner CPU lacks AVX2; skipping runtime smoke test for x86-64-v3 build"
+          elif [[ "${{ matrix.rustflags }}" == *"x86-64-v4"* ]] && ! grep -qw avx512f /proc/cpuinfo; then
+            echo "Runner CPU lacks AVX-512; skipping runtime smoke test for x86-64-v4 build"
           else
             "$bin" --version
             test "$("$bin" --list-modules | wc -l)" -eq 89
@@ -439,7 +532,9 @@ jobs:
           # runner's binutils is x86_64-only, so aarch64 keeps its headers.
           if [[ "${{ matrix.target }}" == x86_64-* ]]; then
             strip --strip-section-headers dist/omni-fetch
-            dist/omni-fetch --version
+            if [[ "${{ matrix.rustflags }}" != *"x86-64-v4"* ]] || grep -qw avx512f /proc/cpuinfo; then
+              dist/omni-fetch --version
+            fi
           fi
           tar -C dist -czf "$artifact" omni-fetch
           sha256sum "$artifact" > "$artifact.sha256"
