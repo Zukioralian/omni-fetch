@@ -22,8 +22,6 @@ static GLOBAL_ALLOC: allocator::BumpAllocator = allocator::BumpAllocator::new();
 
 use cache::CacheManager;
 use config::Config;
-#[cfg(target_os = "android")]
-use modules::android_unavailable;
 use modules::{
     ALL_MODULES, CollectContext, ModuleInfo, ModuleOutput, available_on_host, find_module,
     linux_only, unix_only,
@@ -261,8 +259,7 @@ fn empty_module_reason(
             NETWORK_GATED_REASON
         });
     }
-    #[cfg(target_os = "android")]
-    if android_unavailable(mod_id) {
+    if platform::android_unavailable(mod_id) {
         return Cow::Borrowed(
             "not available on Android: no readable data source for an unprivileged app",
         );
@@ -270,22 +267,8 @@ fn empty_module_reason(
     // Hints for the common environment-shaped absences; everything
     // else is a device/source the collector could not find or read.
     Cow::Borrowed(match mod_id {
-        id if linux_only(id) && !cfg!(target_os = "linux") => match () {
-            #[cfg(target_os = "macos")]
-            () => "not available on macOS (Linux only)",
-            #[cfg(target_os = "windows")]
-            () => "not available on Windows (Linux only)",
-            #[cfg(target_os = "android")]
-            () => "not available on Android (Linux only)",
-            #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "android")))]
-            () => "not available on this OS (Linux only)",
-        },
-        id if unix_only(id) && !cfg!(unix) => match () {
-            #[cfg(target_os = "windows")]
-            () => "not available on Windows (Unix only)",
-            #[cfg(not(target_os = "windows"))]
-            () => "not available on this OS (Unix only)",
-        },
+        id if linux_only(id) && !platform::IS_LINUX => platform::LINUX_ONLY_REASON,
+        id if unix_only(id) && !platform::IS_UNIX => platform::UNIX_ONLY_REASON,
         "editor" => "no value: neither $VISUAL nor $EDITOR is set",
         "locale" => "no value: no locale in $LC_ALL/$LC_MESSAGES/$LANG",
         "git" => "no value: not inside a git repository (or git is unavailable)",
@@ -530,78 +513,21 @@ fn prefetch(
             continue;
         }
         let spawned = match id {
-            "packages" => Prefetched::spawn(timing, {
-                #[cfg(target_os = "macos")]
-                {
-                    platform::macos::packages
-                }
-                #[cfg(target_os = "windows")]
-                {
-                    platform::windows::packages
-                }
-                #[cfg(target_os = "android")]
-                {
-                    platform::android::packages
-                }
-                #[cfg(all(linux_like, not(target_os = "android")))]
-                {
-                    modules::system::packages::collect
-                }
-            }),
-            "top" => Prefetched::spawn(timing, move || {
-                #[cfg(target_os = "macos")]
-                {
-                    platform::macos::top(top_internal_workers)
-                }
-                #[cfg(target_os = "windows")]
-                {
-                    let _ = top_internal_workers;
-                    platform::windows::top()
-                }
-                #[cfg(linux_like)]
-                {
-                    modules::detail::top::collect_with_budget(top_internal_workers)
-                }
-            }),
-            // The heavier local collectors, Linux-only like `lm`:
-            // elsewhere the spawn is None and the module collects
+            "packages" => Prefetched::spawn(timing, platform::packages),
+            "top" => Prefetched::spawn(timing, move || platform::top(top_internal_workers)),
+            // The heavier local collectors: elsewhere PREFETCH_* is
+            // false, the spawn is None and the module collects
             // inline exactly as before. Workers collect template
             // vars unconditionally (thread-local default), matching
             // packages/top/lm.
-            "wm" => {
-                #[cfg(target_os = "linux")]
-                {
-                    Prefetched::spawn(timing, modules::visual::wm::collect)
-                }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    None
-                }
-            }
-            "users" => {
-                #[cfg(linux_like)]
-                {
-                    Prefetched::spawn(timing, modules::system::users::collect)
-                }
-                #[cfg(not(linux_like))]
-                {
-                    None
-                }
-            }
-            "disk" => {
-                #[cfg(target_os = "android")]
-                {
-                    let folders = cfg.disk_folders.clone();
-                    let age_vars = cfg
-                        .format
-                        .get("disk")
-                        .is_some_and(|fmt| fmt.contains("create_time") || fmt.contains("age_days"));
-                    Prefetched::spawn(timing, move || {
-                        platform::android::disk_with_options(&folders, age_vars)
-                    })
-                }
-                #[cfg(all(linux_like, not(target_os = "android")))]
-                {
+            "wm" => platform::PREFETCH_WM
+                .then(|| Prefetched::spawn(timing, platform::wm))
+                .flatten(),
+            "users" => platform::PREFETCH_USERS
+                .then(|| Prefetched::spawn(timing, platform::users))
+                .flatten(),
+            "disk" => platform::PREFETCH_DISK
+                .then(|| {
                     let folders = cfg.disk_folders.clone();
                     let show_removable = cfg.disk_show_removable;
                     let show_btrfs_subvolumes = cfg.disk_show_btrfs_subvolumes;
@@ -610,115 +536,39 @@ fn prefetch(
                         .get("disk")
                         .is_some_and(|fmt| fmt.contains("create_time") || fmt.contains("age_days"));
                     Prefetched::spawn(timing, move || {
-                        modules::hardware::disk::collect_with_options(
-                            modules::hardware::disk::DiskOptions {
-                                folders: &folders,
-                                show_removable,
-                                show_btrfs_subvolumes,
-                                age_vars,
-                            },
-                        )
+                        platform::disk(&folders, show_removable, show_btrfs_subvolumes, age_vars)
                     })
-                }
-                #[cfg(not(linux_like))]
-                {
-                    None
-                }
-            }
-            "localip" => {
-                #[cfg(linux_like)]
-                {
-                    Prefetched::spawn(timing, modules::network::localip::collect)
-                }
-                #[cfg(not(linux_like))]
-                {
-                    None
-                }
-            }
-            "devenv" => {
-                #[cfg(linux_like)]
-                {
-                    Prefetched::spawn(timing, modules::content::devenv::collect)
-                }
-                #[cfg(not(linux_like))]
-                {
-                    None
-                }
-            }
-            "cpucache" => {
-                #[cfg(target_os = "android")]
-                {
-                    Prefetched::spawn(timing, platform::android::cpucache)
-                }
-                #[cfg(all(linux_like, not(target_os = "android")))]
-                {
-                    Prefetched::spawn(timing, modules::hardware::cpucache::collect)
-                }
-                #[cfg(not(linux_like))]
-                {
-                    None
-                }
-            }
-            "physicaldisk" => {
-                #[cfg(all(linux_like, not(target_os = "android")))]
-                {
-                    Prefetched::spawn(timing, modules::hardware::physicaldisk::collect)
-                }
-                #[cfg(any(not(linux_like), target_os = "android"))]
-                {
-                    // No readable block-device model source on
-                    // Android; the inline dispatcher returns None.
-                    None
-                }
-            }
-            "gpu" => {
-                #[cfg(target_os = "android")]
-                {
+                })
+                .flatten(),
+            "localip" => platform::PREFETCH_LOCALIP
+                .then(|| Prefetched::spawn(timing, platform::localip))
+                .flatten(),
+            "devenv" => platform::PREFETCH_DEVENV
+                .then(|| Prefetched::spawn(timing, platform::devenv))
+                .flatten(),
+            "cpucache" => platform::PREFETCH_CPUCACHE
+                .then(|| Prefetched::spawn(timing, platform::cpucache))
+                .flatten(),
+            "physicaldisk" => platform::PREFETCH_PHYSICALDISK
+                .then(|| Prefetched::spawn(timing, platform::physicaldisk))
+                .flatten(),
+            "gpu" => platform::PREFETCH_GPU
+                .then(|| {
                     let hide_integrated = cfg.gpu_hide_integrated;
                     let hide_discrete = cfg.gpu_hide_discrete;
                     Prefetched::spawn(timing, move || {
-                        platform::android::gpu_with_options(hide_integrated, hide_discrete)
+                        platform::gpu(hide_integrated, hide_discrete)
                     })
-                }
-                #[cfg(all(linux_like, not(target_os = "android")))]
-                {
-                    let hide_integrated = cfg.gpu_hide_integrated;
-                    let hide_discrete = cfg.gpu_hide_discrete;
-                    Prefetched::spawn(timing, move || {
-                        modules::hardware::gpu::collect_with_options(hide_integrated, hide_discrete)
-                    })
-                }
-                #[cfg(not(linux_like))]
-                {
-                    None
-                }
-            }
-            "lm" => {
-                #[cfg(target_os = "linux")]
-                {
-                    Prefetched::spawn(timing, modules::detail::lm::collect)
-                }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    None
-                }
-            }
+                })
+                .flatten(),
+            "lm" => platform::PREFETCH_LM
+                .then(|| Prefetched::spawn(timing, platform::lm))
+                .flatten(),
             "publicip" => {
                 let primary = cfg.publicip_host.clone();
                 let fallback = cfg.publicip_fallback.clone();
                 Prefetched::spawn(timing, move || {
-                    #[cfg(unix)]
-                    {
-                        modules::network::publicip::collect_with_deadline(
-                            &primary,
-                            &fallback,
-                            net_deadline,
-                        )
-                    }
-                    #[cfg(windows)]
-                    {
-                        platform::windows::publicip(&primary, &fallback, net_deadline)
-                    }
+                    platform::publicip(&primary, &fallback, net_deadline)
                 })
             }
             "weather" => {
@@ -728,28 +578,7 @@ fn prefetch(
                 let format = cfg.weather_format.clone();
                 let imperial = cfg.weather_imperial;
                 Prefetched::spawn(timing, move || {
-                    #[cfg(unix)]
-                    {
-                        modules::network::weather::collect_with_deadline(
-                            &ip,
-                            &host,
-                            &location,
-                            &format,
-                            imperial,
-                            net_deadline,
-                        )
-                    }
-                    #[cfg(windows)]
-                    {
-                        platform::windows::weather(
-                            &ip,
-                            &host,
-                            &location,
-                            &format,
-                            imperial,
-                            net_deadline,
-                        )
-                    }
+                    platform::weather(&ip, &host, &location, &format, imperial, net_deadline)
                 })
             }
             _ => None,
@@ -1314,9 +1143,9 @@ fn main() {
                     out.push_str(m.category.name());
                     out.push_str("] - ");
                     out.push_str(m.description);
-                    if !cfg!(target_os = "linux") && linux_only(m.id) {
+                    if !platform::IS_LINUX && linux_only(m.id) {
                         out.push_str(" [Linux only]");
-                    } else if !cfg!(unix) && unix_only(m.id) {
+                    } else if !platform::IS_UNIX && unix_only(m.id) {
                         out.push_str(" [Unix only]");
                     }
                     out.push('\n');
@@ -2035,17 +1864,7 @@ fn main() {
                 vars.insert("fqdn".to_string(), fqdn.clone());
             }
             if fmt.is_some() {
-                vars.insert(
-                    "user_id".to_string(),
-                    #[cfg(unix)]
-                    {
-                        unsafe { libc::getuid() }.to_string()
-                    },
-                    #[cfg(windows)]
-                    {
-                        "0".to_string()
-                    },
-                );
+                vars.insert("user_id".to_string(), platform::user_id());
                 if fmt.is_some_and(|fmt| fmt.contains("full_user_name")) {
                     vars.insert(
                         "full_user_name".to_string(),
@@ -2864,24 +2683,28 @@ mod tests {
             empty_module_reason("battery", find_module("battery"), false, false)
                 .contains("not present")
         );
-        #[cfg(not(target_os = "linux"))]
-        assert!(
-            empty_module_reason("btrfs", find_module("btrfs"), false, false).contains("Linux only"),
-            "{}",
-            empty_module_reason("btrfs", find_module("btrfs"), false, false)
-        );
-        #[cfg(target_os = "linux")]
-        assert!(
-            empty_module_reason("btrfs", find_module("btrfs"), false, false)
-                .contains("not present")
-        );
-        #[cfg(target_os = "windows")]
-        assert!(
-            empty_module_reason("loadavg", find_module("loadavg"), false, false)
-                .contains("Unix only"),
-            "{}",
-            empty_module_reason("loadavg", find_module("loadavg"), false, false)
-        );
+        if !platform::IS_LINUX {
+            assert!(
+                empty_module_reason("btrfs", find_module("btrfs"), false, false)
+                    .contains("Linux only"),
+                "{}",
+                empty_module_reason("btrfs", find_module("btrfs"), false, false)
+            );
+        }
+        if platform::IS_LINUX {
+            assert!(
+                empty_module_reason("btrfs", find_module("btrfs"), false, false)
+                    .contains("not present")
+            );
+        }
+        if !platform::IS_UNIX {
+            assert!(
+                empty_module_reason("loadavg", find_module("loadavg"), false, false)
+                    .contains("Unix only"),
+                "{}",
+                empty_module_reason("loadavg", find_module("loadavg"), false, false)
+            );
+        }
         // No doubled spaces from string continuations.
         for id in ["gpu", "disk", "battery"] {
             assert!(!empty_module_reason(id, find_module(id), false, false).contains("  "));

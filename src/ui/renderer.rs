@@ -159,7 +159,7 @@ pub fn terminal_width() -> Option<usize> {
     }
     #[cfg(windows)]
     {
-        crate::platform::windows::console_window_size().map(|(cols, _)| cols)
+        crate::platform::console_window_size().map(|(cols, _)| cols)
     }
 }
 

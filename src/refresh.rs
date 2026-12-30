@@ -25,8 +25,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::cache::CacheManager;
 use crate::config::Config;
-#[cfg(unix)]
-use crate::modules::network::{publicip, weather};
 
 pub const REFRESH_FLAG: &str = "--__refresh-network";
 
@@ -317,40 +315,15 @@ pub fn run(args: &[String]) -> i32 {
             .stack_size(512 * 1024)
             .spawn(move || {
                 let result = match id.as_str() {
-                    "publicip" => {
-                        #[cfg(unix)]
-                        {
-                            publicip::collect_with_deadline(&primary, &fallback, deadline)
-                        }
-                        #[cfg(windows)]
-                        {
-                            crate::platform::windows::publicip(&primary, &fallback, deadline)
-                        }
-                    }
-                    _ => {
-                        #[cfg(unix)]
-                        {
-                            weather::collect_with_deadline(
-                                &weather_ip,
-                                &weather_host,
-                                &weather_location,
-                                &weather_format,
-                                weather_imperial,
-                                deadline,
-                            )
-                        }
-                        #[cfg(windows)]
-                        {
-                            crate::platform::windows::weather(
-                                &weather_ip,
-                                &weather_host,
-                                &weather_location,
-                                &weather_format,
-                                weather_imperial,
-                                deadline,
-                            )
-                        }
-                    }
+                    "publicip" => crate::platform::publicip(&primary, &fallback, deadline),
+                    _ => crate::platform::weather(
+                        &weather_ip,
+                        &weather_host,
+                        &weather_location,
+                        &weather_format,
+                        weather_imperial,
+                        deadline,
+                    ),
                 };
                 (id, result)
             });

@@ -1016,11 +1016,8 @@ fn terminal_size() -> (usize, usize) {
             return (ws.ws_col as usize, ws.ws_row as usize);
         }
     }
-    #[cfg(windows)]
-    {
-        if let Some(size) = crate::platform::windows::console_window_size() {
-            return size;
-        }
+    if let Some(size) = crate::platform::console_window_size() {
+        return size;
     }
     (80, 24)
 }

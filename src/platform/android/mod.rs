@@ -58,6 +58,47 @@ pub use system::{board, count_dpkg_status, host, initsystem, os, packages};
 #[allow(unused_imports)]
 pub use visual::{locale, terminal};
 
+/// Android dispatch: property/Termux overrides first, honest empties
+/// for desktop/peripheral modules, everything else falls through to
+/// the Linux backend (Android's kernel is Linux; `linux_like`).
+#[cfg(target_os = "android")]
+pub fn collect(
+    id: &str,
+    ctx: &crate::modules::CollectContext<'_>,
+) -> Option<(String, FastMap<String, String>)> {
+    match id {
+        "os" => os(),
+        "host" => host(),
+        "board" => board(),
+        "packages" => packages(),
+        "initsystem" => initsystem(),
+        "locale" => locale(),
+        "terminal" => terminal(),
+        "cpu" => cpu(),
+        "cpucache" => cpucache(),
+        "cputemp" => cputemp(),
+        "gpu" => gpu_with_options(ctx.gpu_hide_integrated, ctx.gpu_hide_discrete),
+        "gpudriver" => gpudriver(),
+        "vulkan" => vulkan(),
+        "opengl" => opengl(),
+        "disk" => disk_with_options(ctx.disk_folders, ctx.disk_age_vars),
+        "brightness" => brightness(),
+        "battery" => battery(),
+        "poweradapter" => poweradapter(),
+        "display" => display(),
+        "resolution" => resolution(),
+        "netadapter" => netadapter(),
+        "dns" => dns(),
+        "bios" | "tpm" | "chassis" | "bootmgr" | "wm" | "wmtheme" | "de" | "theme" | "icons"
+        | "font" | "cursor" | "wallpaper" | "terminalfont" | "terminaltheme" | "displayserver"
+        | "containers" | "media" | "player" | "physicaldisk" | "physicalmemory" | "diskio"
+        | "powerprofile" | "npu" | "opencl" | "codec" | "wifi" | "netio" | "keyboard" | "mouse"
+        | "touchpad" | "camera" | "gamepad" | "bluetooth" | "bluetoothradio" | "monitor"
+        | "audioserver" | "sound" => None,
+        _ => super::linux::collect(id, ctx),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
