@@ -23,8 +23,8 @@ static GLOBAL_ALLOC: allocator::BumpAllocator = allocator::BumpAllocator::new();
 use cache::CacheManager;
 use config::Config;
 use modules::{
-    ALL_MODULES, CollectContext, ModuleInfo, ModuleOutput, available_on_host, find_module,
-    linux_only, unix_only,
+    ALL_MODULES, CollectContext, ModuleInfo, ModuleOutput, android_unavailable, available_on_host,
+    find_module, linux_only, unix_only,
 };
 use presets::PRESETS;
 use template::TemplateEngine;
@@ -258,6 +258,12 @@ fn empty_module_reason(
         } else {
             NETWORK_GATED_REASON
         });
+    }
+    #[cfg(target_os = "android")]
+    if android_unavailable(mod_id) {
+        return Cow::Borrowed(
+            "not available on Android: no readable data source for an unprivileged app",
+        );
     }
     // Hints for the common environment-shaped absences; everything
     // else is a device/source the collector could not find or read.
@@ -531,7 +537,11 @@ fn prefetch(
                 {
                     platform::windows::packages
                 }
-                #[cfg(linux_like)]
+                #[cfg(target_os = "android")]
+                {
+                    platform::android::packages
+                }
+                #[cfg(all(linux_like, not(target_os = "android")))]
                 {
                     modules::system::packages::collect
                 }
@@ -577,7 +587,18 @@ fn prefetch(
                 }
             }
             "disk" => {
-                #[cfg(linux_like)]
+                #[cfg(target_os = "android")]
+                {
+                    let folders = cfg.disk_folders.clone();
+                    let age_vars = cfg
+                        .format
+                        .get("disk")
+                        .is_some_and(|fmt| fmt.contains("create_time") || fmt.contains("age_days"));
+                    Prefetched::spawn(timing, move || {
+                        platform::android::disk_with_options(&folders, age_vars)
+                    })
+                }
+                #[cfg(all(linux_like, not(target_os = "android")))]
                 {
                     let folders = cfg.disk_folders.clone();
                     let show_removable = cfg.disk_show_removable;
@@ -623,7 +644,11 @@ fn prefetch(
                 }
             }
             "cpucache" => {
-                #[cfg(linux_like)]
+                #[cfg(target_os = "android")]
+                {
+                    Prefetched::spawn(timing, platform::android::cpucache)
+                }
+                #[cfg(all(linux_like, not(target_os = "android")))]
                 {
                     Prefetched::spawn(timing, modules::hardware::cpucache::collect)
                 }
@@ -633,17 +658,27 @@ fn prefetch(
                 }
             }
             "physicaldisk" => {
-                #[cfg(linux_like)]
+                #[cfg(all(linux_like, not(target_os = "android")))]
                 {
                     Prefetched::spawn(timing, modules::hardware::physicaldisk::collect)
                 }
-                #[cfg(not(linux_like))]
+                #[cfg(any(not(linux_like), target_os = "android"))]
                 {
+                    // No readable block-device model source on
+                    // Android; the inline dispatcher returns None.
                     None
                 }
             }
             "gpu" => {
-                #[cfg(linux_like)]
+                #[cfg(target_os = "android")]
+                {
+                    let hide_integrated = cfg.gpu_hide_integrated;
+                    let hide_discrete = cfg.gpu_hide_discrete;
+                    Prefetched::spawn(timing, move || {
+                        platform::android::gpu_with_options(hide_integrated, hide_discrete)
+                    })
+                }
+                #[cfg(all(linux_like, not(target_os = "android")))]
                 {
                     let hide_integrated = cfg.gpu_hide_integrated;
                     let hide_discrete = cfg.gpu_hide_discrete;
@@ -997,6 +1032,7 @@ impl<'a> Collection<'a> {
         cache: &mut CacheManager,
         cache_enabled: bool,
         explicit_selection: bool,
+        warn_unavailable: bool,
         git_enabled: bool,
         network_enabled: bool,
         media_enabled: bool,
@@ -1015,6 +1051,7 @@ impl<'a> Collection<'a> {
             !job.volatile,
             job.timing.then_some(elapsed),
             explicit_selection,
+            warn_unavailable,
             git_enabled,
             network_enabled,
             media_enabled,
@@ -1030,6 +1067,19 @@ impl<'a> Collection<'a> {
     }
 }
 
+/// Whether an empty module earns the once-per-boot unavailable
+/// warning. Preset selections (`--all` and friends) do not warn
+/// about modules Android is known not to expose; a direct `-m`
+/// selection does, and `--show-errors` explains either way.
+fn should_warn_unavailable(
+    explicit_selection: bool,
+    warn_unavailable: bool,
+    module_id: &str,
+    is_android: bool,
+) -> bool {
+    explicit_selection && (warn_unavailable || !is_android || !android_unavailable(module_id))
+}
+
 /// Turn a collected (or cache-fetched) result into a slot: formatted
 /// output or unavailable marker, plus the cache write and timing line
 /// to replay at flush time, in module order.
@@ -1042,6 +1092,7 @@ fn resolve_slot<'a>(
     cache_miss: bool,
     timing: Option<Duration>,
     explicit_selection: bool,
+    warn_unavailable: bool,
     git_enabled: bool,
     network_enabled: bool,
     media_enabled: bool,
@@ -1103,7 +1154,14 @@ fn resolve_slot<'a>(
             || (git_enabled && module.id == "git")
             || (network_enabled && module.is_network)
             || (media_enabled && module.is_media);
-        if enabled && explicit {
+        if enabled
+            && should_warn_unavailable(
+                explicit,
+                warn_unavailable,
+                module.id,
+                cfg!(target_os = "android"),
+            )
+        {
             slot.unavailable = Some(module.id);
         }
     }
@@ -1689,6 +1747,10 @@ fn main() {
 
     // Select module set: -m > resolved preset > config modules.
     let use_config_or_preset = modules_arg.is_none();
+    // A preset (`--all` included) asks for the whole catalogue, so
+    // known Android absences stay quiet there. Naming modules with
+    // `-m`, or listing them in the config, keeps the warning.
+    let warn_unavailable = modules_arg.is_some() || preset_modules.is_none();
     let (mut modules_to_run, explicit_selection) = select_modules(
         modules_arg,
         preset_modules,
@@ -1876,6 +1938,7 @@ fn main() {
                     &mut cache,
                     cache_enabled,
                     explicit_selection,
+                    warn_unavailable,
                     git_enabled,
                     network_enabled,
                     media_enabled,
@@ -2034,7 +2097,7 @@ fn main() {
             };
             if spec.trim().is_empty() {
                 let mut slot = Slot::empty();
-                if explicit_selection {
+                if explicit_selection && warn_unavailable {
                     slot.unavailable = Some(if mod_id == "custom" {
                         "custom"
                     } else {
@@ -2256,6 +2319,7 @@ fn main() {
             cache_miss,
             elapsed,
             explicit_selection,
+            warn_unavailable,
             git_enabled,
             network_enabled,
             media_enabled,
@@ -2280,6 +2344,7 @@ fn main() {
             &mut cache,
             cache_enabled,
             explicit_selection,
+            warn_unavailable,
             git_enabled,
             network_enabled,
             media_enabled,
@@ -2669,6 +2734,7 @@ mod tests {
             true,
             None,
             false,
+            true,
             false,
             false,
             false,
@@ -2718,6 +2784,7 @@ mod tests {
             false,
             None,
             false,
+            true,
             false,
             true,
             false,
@@ -2824,6 +2891,21 @@ mod tests {
     }
 
     #[test]
+    fn android_preset_selection_does_not_warn_about_known_absences() {
+        // `--all` on Android: explicit preset, warn_unavailable off.
+        assert!(!should_warn_unavailable(true, false, "battery", true));
+        assert!(!should_warn_unavailable(true, false, "wm", true));
+        // Naming the module with `-m` keeps the warning.
+        assert!(should_warn_unavailable(true, true, "battery", true));
+        // Modules Android can collect still warn in a preset.
+        assert!(should_warn_unavailable(true, false, "gpu", true));
+        // Other OSes keep the old preset behaviour.
+        assert!(should_warn_unavailable(true, false, "battery", false));
+        // A non-explicit selection never warns.
+        assert!(!should_warn_unavailable(false, true, "battery", true));
+    }
+
+    #[test]
     fn resolve_slot_only_explains_when_show_errors() {
         let engine = TemplateEngine::new(16, "#", " ");
         let resolve = |cfg: &Config| {
@@ -2834,6 +2916,7 @@ mod tests {
                 None,
                 true,
                 None,
+                true,
                 true,
                 false,
                 false,
@@ -2856,6 +2939,7 @@ mod tests {
             None,
             false,
             None,
+            true,
             true,
             false,
             false,

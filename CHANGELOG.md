@@ -1,20 +1,20 @@
 # Changelog
 
-## 0.2.1 - 2026-12-29
+## 0.2.1 - 2026-12-30
 
 ### English
 
 - Android port (aarch64, Termux). Where Android exposes the same kernel interfaces as Linux (`/proc`, `/sys`, `uname`, `statvfs`), the Linux collectors run as they are. Desktop session rows have no Android counterpart, so `wm`, `de`, `theme`, `icons`, `cursor`, `wallpaper`, `bootmgr`, `bios`, `tpm`, `chassis`, `containers` and `displayserver` print nothing. The Linux-only `btrfs`, `zpool` and `lm` stay skipped, and `media`/`player` are empty too: Android has no MPRIS session bus. The `[format] command` module works, Termux runs subprocesses fine.
-- `os` prints `Android <release> [aarch64]` and puts the SDK level in `{sdk}`. `host` is the manufacturer and model, `board` is the board codename. All three read system properties: `__system_property_get` first, then `getprop`, then the build.prop files. The Android logo picks itself.
-- `packages` counts Termux packages from dpkg under `$PREFIX`. `initsystem` prints `init`. Battery comes from `/sys/class/power_supply`.
+- `os` prints `Android <release> [aarch64]` and puts the SDK level in `{sdk}`. `host` uses the marketing name when the vendor publishes one and keeps the model code in `{model}`. `board` names the SoC and platform. These rows read system properties: `__system_property_get` first, then `getprop`, then the build.prop files. The Android logo picks itself.
+- `packages` counts Termux packages from dpkg under `$PREFIX`, and the cache now tracks that dpkg file for invalidation. `initsystem` prints `init`. `cpu` names the SoC and core layout, `cpuusage` falls back to `sysinfo` when `/proc/loadavg` is denied, and `disk` reports the `/data` volume instead of read-only system partitions. GPU, Vulkan and OpenGL ES rows read the driver properties. Battery, brightness, display and CPU temperature try direct sysfs paths; when SELinux denies them, the rows stay empty and `--all` does not warn about known Android absences. Naming a module with `-m` still warns, and `--show-errors` still explains.
 - The session cache sits in `$PREFIX/tmp/omni-fetch` under Termux, and in `$HOME/.cache/omni-fetch` outside it.
 - CI gained an Android job (NDK r27). It builds `omni-fetch-android-aarch64.tar.gz` and, on a tag, uploads the archive into the release itself, so the release never waits for it. Same trick the macOS job already uses.
 
 ### Русский
 
 - Порт на Android (aarch64, Termux). Где у Android те же интерфейсы ядра, что у Linux (`/proc`, `/sys`, `uname`, `statvfs`), Linux-коллекторы работают как есть. Строкам рабочего стола на Android соответствовать нечему, поэтому `wm`, `de`, `theme`, `icons`, `cursor`, `wallpaper`, `bootmgr`, `bios`, `tpm`, `chassis`, `containers` и `displayserver` ничего не печатают. Linux-only `btrfs`, `zpool` и `lm` по-прежнему пропускаются, `media` и `player` тоже пустые: сессионной шины MPRIS на Android нет. Модуль `[format] command` работает, подпроцессы в Termux запускаются нормально.
-- `os` печатает `Android <release> [aarch64]`, уровень SDK лежит в `{sdk}`. `host` это производитель и модель, `board` это кодовое имя платы. Все три читают системные свойства: сначала `__system_property_get`, потом `getprop`, потом файлы build.prop. Логотип Android выбирается сам.
-- `packages` считает пакеты Termux по dpkg под `$PREFIX`. `initsystem` печатает `init`. Батарея читается из `/sys/class/power_supply`.
+- `os` печатает `Android <release> [aarch64]`, уровень SDK лежит в `{sdk}`. В `host` теперь маркетинговое название, если производитель его публикует, а код модели остался в `{model}`. `board` называет SoC и платформу. Эти строки читают системные свойства: сначала `__system_property_get`, потом `getprop`, потом файлы build.prop. Логотип Android выбирается сам.
+- `packages` считает пакеты Termux по dpkg под `$PREFIX`, а кэш теперь следит за этим файлом dpkg и сбрасывается после установки пакетов. `initsystem` печатает `init`. `cpu` называет SoC и раскладку ядер, `cpuusage` берёт нагрузку из `sysinfo`, когда `/proc/loadavg` закрыт, а `disk` показывает том `/data` вместо системных разделов только для чтения. Строки GPU, Vulkan и OpenGL ES читают свойства драйвера. Батарея, яркость, дисплей и температура CPU пробуют прямые пути в sysfs; если SELinux их закрыл, строки остаются пустыми, а `--all` не предупреждает о заведомо недоступных на Android модулях. Явный выбор через `-m` по-прежнему предупреждает, `--show-errors` по-прежнему объясняет причину.
 - Сессионный кэш в Termux лежит в `$PREFIX/tmp/omni-fetch`, вне Termux в `$HOME/.cache/omni-fetch`.
 - В CI появилась Android-джоба (NDK r27). Собирает `omni-fetch-android-aarch64.tar.gz` и на теге сама заливает архив в релиз, релиз её не ждёт. Тот же приём, что уже работает у macOS-джобы.
 

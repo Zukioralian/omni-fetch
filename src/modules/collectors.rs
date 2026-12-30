@@ -100,8 +100,10 @@ pub fn collect_module_data(
     }
 
     // Android overrides: properties instead of os-release/SMBIOS,
-    // Termux packages, and honest empties for desktop-session modules
-    // that have no Android equivalent. Everything else falls through
+    // Termux packages, `/data` storage, direct sysfs files where
+    // SELinux forbids directory scans, and honest empties for
+    // desktop-session/peripheral modules with no readable Android
+    // source for an unprivileged app. Everything else falls through
     // to the Linux collectors below.
     #[cfg(target_os = "android")]
     match id {
@@ -110,8 +112,39 @@ pub fn collect_module_data(
         "board" => return crate::platform::android::board(),
         "packages" => return crate::platform::android::packages(),
         "initsystem" => return crate::platform::android::initsystem(),
+        "locale" => return crate::platform::android::locale(),
+        "terminal" => return crate::platform::android::terminal(),
+        "cpu" => return crate::platform::android::cpu(),
+        "cpucache" => return crate::platform::android::cpucache(),
+        "cputemp" => return crate::platform::android::cputemp(),
+        "gpu" => {
+            return crate::platform::android::gpu_with_options(
+                ctx.gpu_hide_integrated,
+                ctx.gpu_hide_discrete,
+            );
+        }
+        "gpudriver" => return crate::platform::android::gpudriver(),
+        "vulkan" => return crate::platform::android::vulkan(),
+        "opengl" => return crate::platform::android::opengl(),
+        "disk" => {
+            return crate::platform::android::disk_with_options(
+                ctx.disk_folders,
+                ctx.disk_age_vars,
+            );
+        }
+        "brightness" => return crate::platform::android::brightness(),
+        "battery" => return crate::platform::android::battery(),
+        "poweradapter" => return crate::platform::android::poweradapter(),
+        "display" => return crate::platform::android::display(),
+        "resolution" => return crate::platform::android::resolution(),
+        "netadapter" => return crate::platform::android::netadapter(),
+        "dns" => return crate::platform::android::dns(),
         "bios" | "tpm" | "chassis" | "bootmgr" | "wm" | "wmtheme" | "de" | "theme" | "icons"
-        | "cursor" | "wallpaper" | "displayserver" | "containers" | "media" | "player" => {
+        | "font" | "cursor" | "wallpaper" | "terminalfont" | "terminaltheme" | "displayserver"
+        | "containers" | "media" | "player" | "physicaldisk" | "physicalmemory" | "diskio"
+        | "powerprofile" | "npu" | "opencl" | "codec" | "wifi" | "netio" | "keyboard" | "mouse"
+        | "touchpad" | "camera" | "gamepad" | "bluetooth" | "bluetoothradio" | "monitor"
+        | "audioserver" | "sound" => {
             return None;
         }
         _ => {}

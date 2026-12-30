@@ -4,7 +4,7 @@
 
 [Русский](README.ru.md)
 
-The module registry has 89 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows. Linux, macOS, and Windows are first-class targets (`cfg(target_os)`), not a Linux build with extra ifdefs. Android (aarch64, Termux) reuses the Linux collectors where the kernel interfaces match, and reads the device model and Android version from system properties. omni-fetch prints a compact table in the terminal. JSON is an extra output mode, and `--export` writes SVG, HTML, PNG, JPG, GIF, BMP, PPM or plain text. The code is Rust. The crate graph has one dependency, `libc`.
+The module registry has 89 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows. Linux, macOS, and Windows are first-class targets (`cfg(target_os)`), not a Linux build with extra ifdefs. Android (aarch64, Termux) reuses the Linux collectors where the kernel interfaces match. Device name, SoC, GPU family and Android version come from system properties, because Android does not expose the desktop files those rows read on Linux. omni-fetch prints a compact table in the terminal. JSON is an extra output mode, and `--export` writes SVG, HTML, PNG, JPG, GIF, BMP, PPM or plain text. The code is Rust. The crate graph has one dependency, `libc`.
 
 [Releases](https://github.com/Zukioralian/omni-fetch/releases) ship Linux tarballs (x86-64 and aarch64), `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), `omni-fetch-macos-x86_64.tar.gz` (Intel Mac), `omni-fetch-windows-x86_64-msvc.zip`, and `omni-fetch-android-aarch64.tar.gz` (Android arm64, for Termux). The v0.1.1 archives still used the old `omnifetch-*` filenames.
 
@@ -85,7 +85,7 @@ cd omni-fetch
 cargo build --release
 ```
 
-On Android, unpack the archive inside Termux and put the binary on `PATH`, for example `tar -xzf omni-fetch-android-aarch64.tar.gz -C $PREFIX/bin`. The `os` row shows the Android version and SDK level, `host` the manufacturer and model, and `packages` counts Termux packages.
+On Android, unpack the archive inside Termux and put the binary on `PATH`, for example `tar -xzf omni-fetch-android-aarch64.tar.gz -C $PREFIX/bin`. The `os` row shows the Android version and SDK level. `host` uses the marketing name when the vendor publishes one, `board` and `cpu` name the SoC, `disk` reports the `/data` volume, and `packages` counts Termux packages.
 
 ## Build and run
 

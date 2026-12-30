@@ -4,7 +4,7 @@
 
 [English](README.md)
 
-В реестре 89 модулей: система и загрузка, рабочий стол и терминал, оборудование, периферия, сеть, накопители и свои строки. Linux, macOS и Windows собраны как отдельные `cfg(target_os)`, не как Linux с заплатками. Android (aarch64, Termux) берёт Linux-коллекторы там, где интерфейсы ядра совпадают, а модель устройства и версию Android читает из системных свойств. omni-fetch рисует компактную таблицу в терминале. JSON идет отдельным режимом, а `--export` пишет SVG, HTML, PNG, JPG, GIF, BMP, PPM или обычный текст. Код на Rust. Внешняя зависимость одна, крейт `libc`.
+В реестре 89 модулей: система и загрузка, рабочий стол и терминал, оборудование, периферия, сеть, накопители и свои строки. Linux, macOS и Windows собраны как отдельные `cfg(target_os)`, не как Linux с заплатками. Android (aarch64, Termux) берёт Linux-коллекторы там, где интерфейсы ядра совпадают. Название устройства, SoC, семейство GPU и версию Android он читает из системных свойств: файлов, по которым эти строки собираются на Linux, Android обычному приложению не отдаёт. omni-fetch рисует компактную таблицу в терминале. JSON идет отдельным режимом, а `--export` пишет SVG, HTML, PNG, JPG, GIF, BMP, PPM или обычный текст. Код на Rust. Внешняя зависимость одна, крейт `libc`.
 
 В [релизах](https://github.com/Zukioralian/omni-fetch/releases) лежат Linux-тарболы (x86-64 и aarch64), `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), `omni-fetch-macos-x86_64.tar.gz` (Intel Mac), `omni-fetch-windows-x86_64-msvc.zip` и `omni-fetch-android-aarch64.tar.gz` (Android arm64, для Termux). В v0.1.1 архивы ещё назывались `omnifetch-*`.
 
@@ -85,7 +85,7 @@ cd omni-fetch
 cargo build --release
 ```
 
-На Android распакуй архив внутри Termux и положи бинарник в `PATH`, например `tar -xzf omni-fetch-android-aarch64.tar.gz -C $PREFIX/bin`. Строка `os` покажет версию Android и SDK level, `host` — производителя и модель, а `packages` посчитает пакеты Termux.
+На Android распакуй архив внутри Termux и положи бинарник в `PATH`, например `tar -xzf omni-fetch-android-aarch64.tar.gz -C $PREFIX/bin`. Строка `os` покажет версию Android и SDK level. В `host` будет маркетинговое название, если производитель его публикует, в `board` и `cpu` название SoC, `disk` покажет том `/data`, а `packages` посчитает пакеты Termux.
 
 ## Сборка и запуск
 

@@ -1088,6 +1088,65 @@ pub fn available_on_host(id: &str) -> bool {
     (!linux_only(id) || cfg!(target_os = "linux")) && (!unix_only(id) || cfg!(unix))
 }
 
+/// Modules with no honest Android source for an unprivileged app, or
+/// whose only source is a direct sysfs file that SELinux may deny.
+/// They stay in the registry and still collect when a direct path is
+/// readable; the list only keeps preset runs (`--all`) from warning
+/// about every known absence. An explicit `-m` selection and
+/// `--show-errors` still report them.
+pub fn android_unavailable(id: &str) -> bool {
+    matches!(
+        id,
+        "bootmgr"
+            | "bios"
+            | "tpm"
+            | "chassis"
+            | "terminalfont"
+            | "terminaltheme"
+            | "wm"
+            | "wmtheme"
+            | "de"
+            | "theme"
+            | "icons"
+            | "font"
+            | "cursor"
+            | "wallpaper"
+            | "cpucache"
+            | "cputemp"
+            | "powerprofile"
+            | "poweradapter"
+            | "npu"
+            | "opencl"
+            | "physicaldisk"
+            | "physicalmemory"
+            | "diskio"
+            | "brightness"
+            | "battery"
+            | "display"
+            | "displayserver"
+            | "resolution"
+            | "keyboard"
+            | "mouse"
+            | "touchpad"
+            | "camera"
+            | "gamepad"
+            | "bluetooth"
+            | "bluetoothradio"
+            | "monitor"
+            | "audioserver"
+            | "sound"
+            | "wifi"
+            | "netio"
+            | "btrfs"
+            | "zpool"
+            | "codec"
+            | "lm"
+            | "containers"
+            | "media"
+            | "player"
+    )
+}
+
 pub fn find_module(id: &str) -> Option<&'static ModuleInfo> {
     // Fast path: IDs reaching here are normally already lowercase
     // (normalised in CLI/config parsing), so a match on the string
@@ -1240,6 +1299,35 @@ mod tests {
         assert_eq!(available_on_host("btrfs"), cfg!(target_os = "linux"));
         assert_eq!(available_on_host("loadavg"), cfg!(unix));
         assert!(available_on_host("os"));
+        for id in [
+            "battery",
+            "display",
+            "physicalmemory",
+            "wm",
+            "wifi",
+            "media",
+        ] {
+            assert!(android_unavailable(id), "{id}");
+        }
+        for id in [
+            "os",
+            "host",
+            "cpu",
+            "gpu",
+            "disk",
+            "packages",
+            "terminal",
+            "locale",
+            "netadapter",
+            "dns",
+            "editor",
+            "git",
+            "devenv",
+            "command",
+            "custom",
+        ] {
+            assert!(!android_unavailable(id), "{id}");
+        }
         let readme_en = include_str!("../../README.md");
         assert!(
             readme_en.contains("89 entries"),
