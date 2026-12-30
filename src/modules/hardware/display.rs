@@ -10,10 +10,20 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
                 .split_once('-')
                 .map(|(_, c)| c)
                 .unwrap_or(&entry.name);
-            let label = entry.edid_name().unwrap_or(connector);
+            // EDID names and connector strings are external text.
+            let label = crate::utils::sanitize_external_text(
+                entry.edid_name().unwrap_or(connector),
+            );
+            if label.is_empty() {
+                continue;
+            }
             match &entry.mode {
-                Some(mode) => displays.push(format!("{} @ {}", label, mode.trim())),
-                None => displays.push(label.to_string()),
+                Some(mode) => displays.push(format!(
+                    "{} @ {}",
+                    label,
+                    crate::utils::sanitize_external_text(mode)
+                )),
+                None => displays.push(label),
             }
         }
     }

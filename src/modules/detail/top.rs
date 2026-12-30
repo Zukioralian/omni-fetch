@@ -93,7 +93,7 @@ fn rss_leader_with_budget(proc_dir: &Path, budget: usize) -> Option<(Leader, usi
             };
             pid = next;
         }
-        if valid {
+        if valid && pid > 0 {
             pids.push(pid);
         }
         true
@@ -114,20 +114,19 @@ fn rss_leader_with_budget(proc_dir: &Path, budget: usize) -> Option<(Leader, usi
                 crate::utils::raw_sys::sys_openat(
                     fd,
                     rel_path.as_ptr(),
-                    libc::O_RDONLY | libc::O_CLOEXEC,
+                    libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NONBLOCK,
                     0,
                 )
             };
             if sfd < 0 {
                 continue;
             }
-            let n =
-                unsafe { crate::utils::raw_sys::sys_read(sfd as i64, buf.as_mut_ptr(), buf.len()) };
+            let n = crate::utils::read_fd_full(sfd as i32, buf.as_mut_ptr(), buf.len());
             unsafe { crate::utils::raw_sys::sys_close(sfd as i64) };
-            if n <= 0 {
+            if n == 0 {
                 continue;
             }
-            let Some(pages) = resident_pages(&buf[..n as usize]) else {
+            let Some(pages) = resident_pages(&buf[..n]) else {
                 continue;
             };
             count += 1;
@@ -143,26 +142,25 @@ fn rss_leader_with_budget(proc_dir: &Path, budget: usize) -> Option<(Leader, usi
                 crate::utils::raw_sys::sys_openat(
                     fd,
                     rel_path.as_ptr(),
-                    libc::O_RDONLY | libc::O_CLOEXEC,
+                    libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NONBLOCK,
                     0,
                 )
             };
             if cfd < 0 {
                 continue;
             }
-            let cn =
-                unsafe { crate::utils::raw_sys::sys_read(cfd as i64, buf.as_mut_ptr(), buf.len()) };
+            let cn = crate::utils::read_fd_full(cfd as i32, buf.as_mut_ptr(), buf.len());
             unsafe { crate::utils::raw_sys::sys_close(cfd as i64) };
-            if cn <= 0 {
+            if cn == 0 {
                 continue;
             }
-            let name = String::from_utf8_lossy(&buf[..cn as usize]);
-            if !name.trim().is_empty() {
-                leader = Some(Leader {
-                    name: name.trim_end_matches('\n').to_owned(),
-                    pid,
-                    pages,
-                });
+            // comm is attacker-controlled text (any process can set
+            // it via prctl): strip terminal sequences before display.
+            let name = crate::utils::sanitize_external_text(
+                &String::from_utf8_lossy(&buf[..cn]),
+            );
+            if !name.is_empty() {
+                leader = Some(Leader { name, pid, pages });
             }
         }
         (leader, count)
@@ -248,7 +246,9 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
 /// `utils::local_worker_budget`); main charges prefetch threads
 /// against the same budget before handing the remainder here.
 pub fn collect_with_budget(budget: usize) -> Option<(String, FastMap<String, String>)> {
-    let page_size = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).ok()?;
+    let page_size = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
+        .ok()
+        .filter(|size| *size > 0)?;
     let (leader, count) = rss_leader_with_budget(Path::new("/proc"), budget)?;
     let rss = leader.pages.checked_mul(page_size)?;
     let formatted = crate::utils::format_bytes(rss);
@@ -284,7 +284,7 @@ mod tests {
         let fixture = Fixture(root);
         for (pid, statm, name) in [
             (7, "9000 4 2\n", Some("large virtual")),
-            (8, "200 40 3\n", Some("RSS winner")),
+            (8, "200 40 3\n", Some("\x1b[31mRSS winner\x1b[0m")),
             (9, "500 40 2\n", Some("higher PID")),
             (10, "9000 80 3\n", None),
             (11, "not a statm record\n", Some("invalid")),

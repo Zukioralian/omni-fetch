@@ -29,9 +29,24 @@ pub fn collect_with_file(path: Option<&str>) -> Option<(String, FastMap<String, 
         Some(p) => p,
         None => return collect(),
     };
-    let content = std::fs::read_to_string(path).ok()?;
+    // Capped, non-blocking read: a FIFO or a multi-gigabyte
+    // "quotes" file must not hang or OOM the run.
+    #[cfg(unix)]
+    let content_owned;
+    #[cfg(unix)]
+    let content = {
+        let mut buf = [0u8; 8192];
+        let bytes =
+            crate::utils::read_file_at_cow(libc::AT_FDCWD, path.as_bytes(), b"", &mut buf)?;
+        content_owned = String::from_utf8(bytes.to_vec()).ok()?;
+        &content_owned
+    };
+    #[cfg(windows)]
+    let content_owned = crate::utils::read_to_string(path)?;
+    #[cfg(windows)]
+    let content = &content_owned;
     let mut entries: Vec<(String, String)> = Vec::new();
-    for line in content.lines() {
+    for line in content.lines().take(10_000) {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -43,7 +58,11 @@ pub fn collect_with_file(path: Option<&str>) -> Option<(String, FastMap<String, 
         } else {
             (line, "")
         };
-        entries.push((text.to_string(), author.to_string()));
+        let text = crate::utils::sanitize_external_text(text);
+        if text.is_empty() {
+            continue;
+        }
+        entries.push((text, crate::utils::sanitize_external_text(author)));
     }
     if entries.is_empty() {
         return None;
