@@ -4,40 +4,72 @@ pub(super) fn read_trimmed(path: &str) -> Option<String> {
     crate::utils::read_first_line(path).filter(|value| !value.is_empty())
 }
 
-pub(super) fn parse_cpu_list_count(list: &str) -> Option<usize> {
-    let mut total = 0usize;
+/// Parse a kernel CPU list (`0-3,5,7-8`) into sorted unique ids.
+/// Overlapping ranges count once; a list naming more than 1024
+/// CPUs is rejected as corrupt rather than allocated.
+pub(super) fn parse_cpu_list(list: &str) -> Option<Vec<usize>> {
+    let mut ids: Vec<usize> = Vec::new();
     for part in list.trim().split(',') {
+        let part = part.trim();
         if part.is_empty() {
             return None;
         }
-        let width = if let Some((first, last)) = part.split_once('-') {
-            let first = first.trim().parse::<usize>().ok()?;
-            let last = last.trim().parse::<usize>().ok()?;
-            last.checked_sub(first)?.checked_add(1)?
-        } else {
-            part.trim().parse::<usize>().ok()?;
-            1
+        let (first, last) = match part.split_once('-') {
+            Some((first, last)) => (
+                first.trim().parse::<usize>().ok()?,
+                last.trim().parse::<usize>().ok()?,
+            ),
+            None => {
+                let id = part.parse::<usize>().ok()?;
+                (id, id)
+            }
         };
-        total = total.checked_add(width)?;
+        if last < first || last - first >= 1024 {
+            return None;
+        }
+        for id in first..=last {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        if ids.len() > 1024 {
+            return None;
+        }
     }
-    (total > 0).then_some(total)
+    ids.sort_unstable();
+    (!ids.is_empty()).then_some(ids)
 }
 
-pub(super) fn online_cpu_count() -> Option<usize> {
-    if let Some(count) =
-        read_trimmed("/sys/devices/system/cpu/online").and_then(|list| parse_cpu_list_count(&list))
+pub(super) fn parse_cpu_list_count(list: &str) -> Option<usize> {
+    parse_cpu_list(list).map(|ids| ids.len())
+}
+
+/// Online CPU ids, not just their count: with a core offline
+/// (`0-3,5-7`) iterating `0..count` reads the offline cpu4 and
+/// never reaches cpu7, which is often the big core whose max
+/// frequency and cache the row is about.
+pub(super) fn online_cpu_ids() -> Option<Vec<usize>> {
+    if let Some(ids) =
+        read_trimmed("/sys/devices/system/cpu/online").and_then(|list| parse_cpu_list(&list))
     {
-        return Some(count);
+        return Some(ids);
     }
     #[cfg(unix)]
     {
         let count = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
-        usize::try_from(count).ok().filter(|&count| count > 0)
+        usize::try_from(count)
+            .ok()
+            .filter(|&count| count > 0 && count <= 1024)
+            .map(|count| (0..count).collect())
     }
     #[cfg(not(unix))]
     {
         None
     }
+}
+
+pub(super) fn online_cpu_count() -> Option<usize> {
+    online_cpu_ids().map(|ids| ids.len())
 }
 
 /// ARM `CPU part` values from `/proc/cpuinfo`, in processor order.
@@ -129,12 +161,21 @@ pub fn cpu_layout(parts: &[u32]) -> Option<String> {
     )
 }
 
-pub(super) fn max_cpu_freq_khz(cores: usize) -> Option<u64> {
+/// Highest advertised core frequency. `scaling_cur_freq` is
+/// deliberately not a fallback: it is the instantaneous clock,
+/// so an idle phone reported a few hundred MHz as its CPU
+/// frequency. `cpuinfo_max_freq` is the hardware ceiling,
+/// `scaling_max_freq` the policy cap, `base_frequency` the
+/// guaranteed base where cpufreq exposes it.
+pub(super) fn max_cpu_freq_khz(cpu_ids: &[usize]) -> Option<u64> {
     let mut best = 0u64;
-    for cpu in 0..cores.max(1) {
-        for file in ["cpuinfo_max_freq", "scaling_max_freq", "scaling_cur_freq"] {
+    for &cpu in cpu_ids {
+        for file in ["cpuinfo_max_freq", "scaling_max_freq", "base_frequency"] {
             let path = format!("/sys/devices/system/cpu/cpu{cpu}/cpufreq/{file}");
-            if let Some(khz) = read_trimmed(&path).and_then(|value| value.parse::<u64>().ok()) {
+            if let Some(khz) = read_trimmed(&path)
+                .and_then(|value| value.parse::<u64>().ok())
+                .filter(|&khz| (50_000..=10_000_000).contains(&khz))
+            {
                 best = best.max(khz);
                 break;
             }
@@ -166,7 +207,8 @@ pub fn cpu() -> Option<(String, FastMap<String, String>)> {
         let platform = props.platform_name();
         (!platform.is_empty()).then(|| platform.to_string())
     })?;
-    let freq_khz = (cores > 0).then(|| max_cpu_freq_khz(cores)).flatten();
+    let cpu_ids = online_cpu_ids().unwrap_or_default();
+    let freq_khz = max_cpu_freq_khz(&cpu_ids);
 
     let mut display = name.clone();
     let mut details = Vec::new();
@@ -219,9 +261,17 @@ pub(super) fn parse_cache_size_kib(value: &str) -> Option<u64> {
     if let Some(number) = value.strip_suffix('K') {
         number.trim().parse::<u64>().ok()
     } else if let Some(number) = value.strip_suffix('M') {
-        number.trim().parse::<u64>().ok().map(|v| v * 1024)
+        number
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .and_then(|v| v.checked_mul(1024))
     } else if let Some(number) = value.strip_suffix('G') {
-        number.trim().parse::<u64>().ok().map(|v| v * 1024 * 1024)
+        number
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .and_then(|v| v.checked_mul(1024 * 1024))
     } else {
         value.parse::<u64>().ok().map(|v| v / 1024)
     }
@@ -239,10 +289,10 @@ pub(super) fn format_cache_kib(kib: u64) -> String {
 /// scans are not needed, and a missing `size` file (the POCO C85
 /// case) stays an honest empty result.
 pub fn cpucache() -> Option<(String, FastMap<String, String>)> {
-    let cores = online_cpu_count().unwrap_or(1);
+    let cpu_ids = online_cpu_ids().unwrap_or_else(|| vec![0]);
     let mut seen: Vec<(u8, String, String)> = Vec::new();
     let mut totals = [0u64; 4];
-    for cpu in 0..cores {
+    for cpu in cpu_ids {
         for index in 0..8 {
             let base = format!("/sys/devices/system/cpu/cpu{cpu}/cache/index{index}");
             let Some(level) = read_trimmed(&format!("{base}/level"))

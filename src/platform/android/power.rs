@@ -1,21 +1,32 @@
 use super::*;
 
-pub(super) fn first_direct_file(
-    base: &str,
-    names: &[&str],
-    file: &str,
-) -> Option<(String, String)> {
-    for name in names {
-        let path = format!("{base}/{name}/{file}");
-        if let Some(value) = read_trimmed(&path) {
-            return Some((name.to_string(), value));
-        }
-    }
-    None
-}
-
 pub(super) fn direct_file(base: &str, name: &str, file: &str) -> Option<String> {
     read_trimmed(&format!("{base}/{name}/{file}"))
+}
+
+/// Whether one power-supply candidate is the system battery,
+/// and its capacity. A candidate that is absent (`present=0`),
+/// scoped to a peripheral (`scope=Device`, e.g. a stylus or
+/// case battery), typed as something else, or reporting an
+/// impossible capacity is skipped so the next name gets its
+/// chance — the previous selector stopped at the first name
+/// with a `capacity` file and returned empty for the rest.
+pub(super) fn battery_candidate(
+    capacity_raw: &str,
+    present: Option<&str>,
+    scope: Option<&str>,
+    kind: Option<&str>,
+) -> Option<u64> {
+    if present == Some("0") {
+        return None;
+    }
+    if scope.is_some_and(|scope| scope.eq_ignore_ascii_case("Device")) {
+        return None;
+    }
+    if kind.is_some_and(|kind| !kind.eq_ignore_ascii_case("Battery")) {
+        return None;
+    }
+    capacity_raw.parse::<u64>().ok().filter(|&v| v <= 100)
 }
 
 /// `battery` on Android by known power-supply names. SELinux often
@@ -25,14 +36,23 @@ pub(super) fn direct_file(base: &str, name: &str, file: &str) -> Option<String> 
 pub fn battery() -> Option<(String, FastMap<String, String>)> {
     let base = "/sys/class/power_supply";
     let names = ["battery", "Battery", "BAT0", "bat0", "bms"];
-    let (name, capacity_raw) = first_direct_file(base, &names, "capacity")?;
-    let capacity = capacity_raw.parse::<u64>().ok().filter(|&v| v <= 100)?;
-    if direct_file(base, &name, "present").as_deref() == Some("0") {
-        return None;
+    let mut selected: Option<(String, u64)> = None;
+    for name in names {
+        let Some(capacity_raw) = direct_file(base, name, "capacity") else {
+            continue;
+        };
+        let capacity = battery_candidate(
+            &capacity_raw,
+            direct_file(base, name, "present").as_deref(),
+            direct_file(base, name, "scope").as_deref(),
+            direct_file(base, name, "type").as_deref(),
+        );
+        if let Some(capacity) = capacity {
+            selected = Some((name.to_string(), capacity));
+            break;
+        }
     }
-    if direct_file(base, &name, "scope").is_some_and(|scope| scope.eq_ignore_ascii_case("Device")) {
-        return None;
-    }
+    let (name, capacity) = selected?;
     let status = direct_file(base, &name, "status").unwrap_or_else(|| "Unknown".to_string());
     let charging = status.eq_ignore_ascii_case("charging");
     let discharging = status.eq_ignore_ascii_case("discharging");

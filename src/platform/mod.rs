@@ -156,7 +156,17 @@ pub fn top(workers: usize) -> Collected {
         let _ = workers;
         windows::top()
     }
-    #[cfg(linux_like)]
+    // Android /proc is hidepid-scoped to the app's own UID, so a
+    // scan there ranks only Termux's own processes and presents
+    // the winner as the system top. No honest system-wide top
+    // exists for an unprivileged app; the row stays empty (and
+    // quiet in --all via android_unavailable).
+    #[cfg(target_os = "android")]
+    {
+        let _ = workers;
+        None
+    }
+    #[cfg(all(linux_like, not(target_os = "android")))]
     {
         crate::modules::detail::top::collect_with_budget(workers)
     }

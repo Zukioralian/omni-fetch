@@ -94,7 +94,7 @@ pub fn collect(
         | "containers" | "media" | "player" | "physicaldisk" | "physicalmemory" | "diskio"
         | "powerprofile" | "npu" | "opencl" | "codec" | "wifi" | "netio" | "keyboard" | "mouse"
         | "touchpad" | "camera" | "gamepad" | "bluetooth" | "bluetoothradio" | "monitor"
-        | "audioserver" | "sound" => None,
+        | "audioserver" | "sound" | "top" => None,
         _ => super::linux::collect(id, ctx),
     }
 }
@@ -208,6 +208,13 @@ mod tests {
         assert_eq!(parse_cpu_list_count("0-7\n"), Some(8));
         assert_eq!(parse_cpu_list_count("0-1,4,7"), Some(4));
         assert_eq!(parse_cpu_list_count("7-0"), None);
+        // Offline middle core: ids keep the hole, so cpu7 is
+        // still visited for freq/cache; overlaps count once.
+        assert_eq!(parse_cpu_list("0-3,5-7"), Some(vec![0, 1, 2, 3, 5, 6, 7]));
+        assert_eq!(parse_cpu_list("2-5,0-3"), Some(vec![0, 1, 2, 3, 4, 5]));
+        assert_eq!(parse_cpu_list(""), None);
+        assert_eq!(parse_cpu_list("0-"), None);
+        assert_eq!(parse_cpu_list("0-99999"), None);
         assert_eq!(format_ghz(2_000_000), "2 GHz");
         assert_eq!(format_ghz(1_700_000), "1.7 GHz");
     }
@@ -248,6 +255,19 @@ mod tests {
             Some("1080x2400@120")
         );
         assert_eq!(parse_resolution("0,0"), None);
+        assert_eq!(
+            parse_resolution("U:1080x2400p-60").as_deref(),
+            Some("1080x2400")
+        );
+        assert_eq!(
+            parse_resolution("1080x2400@120.00").as_deref(),
+            Some("1080x2400@120")
+        );
+        assert_eq!(
+            parse_resolution("1080x2400@junk").as_deref(),
+            Some("1080x2400")
+        );
+        assert_eq!(parse_resolution("99999x2400"), None);
         assert_eq!(normalize_thermal_raw(45_000), Some(45));
         assert_eq!(normalize_thermal_raw(45), Some(45));
         assert_eq!(normalize_thermal_raw(0), None);
@@ -257,6 +277,25 @@ mod tests {
             Some("/data/data/com.termux/files/home")
         ));
         assert!(!is_termux_env(Some("/usr"), Some("/home/user")));
+    }
+
+    #[test]
+    fn battery_selector_skips_unsuitable_candidates() {
+        assert_eq!(
+            battery_candidate("87", Some("1"), Some("System"), Some("Battery")),
+            Some(87)
+        );
+        assert_eq!(battery_candidate("87", None, None, None), Some(87));
+        // Each of these used to end the search with an empty row
+        // even when a later name was the real battery.
+        assert_eq!(battery_candidate("87", Some("0"), None, None), None);
+        assert_eq!(
+            battery_candidate("87", None, Some("Device"), Some("Battery")),
+            None
+        );
+        assert_eq!(battery_candidate("87", None, None, Some("USB")), None);
+        assert_eq!(battery_candidate("255", None, None, None), None);
+        assert_eq!(battery_candidate("junk", None, None, None), None);
     }
 
     #[test]

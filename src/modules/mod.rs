@@ -1151,6 +1151,7 @@ pub fn android_unavailable(id: &str) -> bool {
             | "dns"
             | "git"
             | "devenv"
+            | "top"
     )
 }
 
@@ -1317,6 +1318,7 @@ mod tests {
             "dns",
             "git",
             "devenv",
+            "top",
         ] {
             assert!(android_unavailable(id), "{id}");
         }
