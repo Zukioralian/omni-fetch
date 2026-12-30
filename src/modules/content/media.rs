@@ -563,8 +563,10 @@ struct Reader<'a> {
 /// art bytes (`mpris:artUrl` is a string, but some players embed
 /// `ay` data); we never read the contents, so anything larger is
 /// skipped over without copying.
+#[cfg(any(target_os = "linux", test))]
 const MAX_DBUS_BYTE_ARRAY: usize = 64 * 1024;
 /// Most values parsed from one D-Bus message (header + body).
+#[cfg(any(target_os = "linux", test))]
 const MAX_DBUS_VALUES: usize = 100_000;
 
 #[cfg(any(target_os = "linux", test))]
