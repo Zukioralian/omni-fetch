@@ -970,7 +970,8 @@ pub(crate) fn read_fd_full(fd: i32, buf: *mut u8, len: usize) -> usize {
 #[cfg(unix)]
 pub(crate) fn fd_is_fifo(fd: i32) -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    (unsafe { raw_sys::sys_fstat(fd, &mut st) }) == 0 && st.st_mode & libc::S_IFMT == libc::S_IFIFO
+    (unsafe { raw_sys::sys_fstat(fd, &mut st) }) == 0
+        && st.st_mode as u32 & libc::S_IFMT as u32 == libc::S_IFIFO as u32
 }
 
 /// File size from `fstat`, or `None` when the fd is unusable.
@@ -1949,7 +1950,7 @@ pub fn is_dir_bytes(path: &[u8]) -> bool {
         };
         unsafe { raw_sys::sys_newfstatat(AT_FDCWD, c.as_ptr().cast::<u8>(), &mut st, 0) }
     };
-    rc == 0 && st.st_mode & libc::S_IFMT == libc::S_IFDIR
+    rc == 0 && st.st_mode as u32 & libc::S_IFMT as u32 == libc::S_IFDIR as u32
 }
 
 /// `Path::is_file` equivalent for a byte path (follows links).
@@ -1966,7 +1967,7 @@ pub fn is_file_bytes(path: &[u8]) -> bool {
         };
         unsafe { raw_sys::sys_newfstatat(AT_FDCWD, c.as_ptr().cast::<u8>(), &mut st, 0) }
     };
-    rc == 0 && st.st_mode & libc::S_IFMT == libc::S_IFREG
+    rc == 0 && st.st_mode as u32 & libc::S_IFMT as u32 == libc::S_IFREG as u32
 }
 
 /// Whether a directory entry is a directory, using the `d_type` from
@@ -1991,7 +1992,7 @@ pub fn entry_is_dir(dirfd: i32, name: &[u8], d_type: u8) -> bool {
                         &mut st,
                         libc::AT_SYMLINK_NOFOLLOW,
                     ) == 0
-                        && st.st_mode & libc::S_IFMT == libc::S_IFDIR
+                        && st.st_mode as u32 & libc::S_IFMT as u32 == libc::S_IFDIR as u32
                 };
             }
             path[..name.len()].copy_from_slice(name);
@@ -1999,7 +2000,7 @@ pub fn entry_is_dir(dirfd: i32, name: &[u8], d_type: u8) -> bool {
             unsafe {
                 raw_sys::sys_newfstatat(dirfd, path.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW)
                     == 0
-                    && st.st_mode & libc::S_IFMT == libc::S_IFDIR
+                    && st.st_mode as u32 & libc::S_IFMT as u32 == libc::S_IFDIR as u32
             }
         }
         _ => false,
@@ -3638,10 +3639,15 @@ pub fn passwd_entry() -> &'static PasswdEntry {
                 Some(CStr::from_ptr(ptr).to_string_lossy().into_owned())
             }
         };
+        // 32-bit Android's passwd has no pw_gecos field.
+        #[cfg(not(all(target_os = "android", target_pointer_width = "32")))]
+        let gecos = field((*pw).pw_gecos);
+        #[cfg(all(target_os = "android", target_pointer_width = "32"))]
+        let gecos = None;
         PasswdEntry {
             name: field((*pw).pw_name),
             shell: field((*pw).pw_shell),
-            gecos: field((*pw).pw_gecos),
+            gecos,
         }
     })
 }

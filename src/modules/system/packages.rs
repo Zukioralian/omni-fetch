@@ -805,11 +805,11 @@ fn entry_matches(dirfd: i32, name: &[u8], d_type: u8, want_dir: bool) -> bool {
             if rc != 0 {
                 return false;
             }
-            let kind = st.st_mode & libc::S_IFMT;
+            let kind = st.st_mode as u32 & libc::S_IFMT as u32;
             kind == if want_dir {
-                libc::S_IFDIR
+                libc::S_IFDIR as u32
             } else {
-                libc::S_IFREG
+                libc::S_IFREG as u32
             }
         }
         _ => false,
@@ -861,7 +861,7 @@ fn file_exists_at(dirfd: i32, name: &[u8], suffix: &[u8]) -> bool {
             Err(_) => return false,
         }
     };
-    rc == 0 && st.st_mode & libc::S_IFMT == libc::S_IFREG
+    rc == 0 && st.st_mode as u32 & libc::S_IFMT as u32 == libc::S_IFREG as u32
 }
 
 // --- Minimal JSON scanning (object key counts / element spans only) -------
