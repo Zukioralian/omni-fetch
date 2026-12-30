@@ -185,6 +185,10 @@ mod tests {
                       Package: coreutils\nStatus: install ok installed\n\n\
                       Package: removed\nStatus: deinstall ok config-files\n";
         assert_eq!(count_dpkg_status(status), 2);
+        assert_eq!(
+            count_dpkg_status("Status: hold ok installed\nStatus: purge ok not-installed\n"),
+            1
+        );
         assert_eq!(count_dpkg_status(""), 0);
     }
 
@@ -302,9 +306,14 @@ mod tests {
     fn resolv_conf_parser_dedupes() {
         let mut servers = Vec::new();
         parse_resolv_conf(
-            "nameserver 1.1.1.1\nnameserver 1.1.1.1 # dup\nnameserver 8.8.8.8\n",
+            "nameserver 1.1.1.1\nnameserver 1.1.1.1 # dup\nnameserver 8.8.8.8\nnameserver junk\n",
             &mut servers,
         );
         assert_eq!(servers, ["1.1.1.1", "8.8.8.8"]);
+        assert!(usable_dns_server("2606:4700:4700::1111"));
+        assert!(!usable_dns_server("dns.google"));
+        assert!(usable_driver_token("mali"));
+        assert!(!usable_driver_token("/vendor/lib64/egl/libGLES_mali.so"));
+        assert!(!usable_driver_token(""));
     }
 }

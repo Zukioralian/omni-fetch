@@ -57,7 +57,11 @@ pub fn host() -> Option<(String, FastMap<String, String>)> {
     };
     let display = if !props.marketname.is_empty() {
         props.marketname.clone()
-    } else if vendor.is_empty() || model.starts_with(&vendor) {
+    } else if vendor.is_empty()
+        || model
+            .to_ascii_lowercase()
+            .starts_with(&vendor.to_ascii_lowercase())
+    {
         model.clone()
     } else {
         format!("{vendor} {model}")
@@ -117,15 +121,27 @@ pub(super) fn termux_dpkg_status() -> Option<String> {
     if prefix.is_empty() {
         return None;
     }
+    // A stray $PREFIX from another environment is not Termux;
+    // counting its dpkg database under the termux label would
+    // be a false claim.
+    let home = crate::utils::env_string(c"HOME");
+    if !is_termux_env(Some(&prefix), home.as_deref()) {
+        return None;
+    }
     Some(format!("{prefix}/var/lib/dpkg/status"))
 }
 
 /// Count installed packages in a dpkg status file: one
 /// `Status: install ok installed` line per installed package.
 pub fn count_dpkg_status(content: &str) -> usize {
+    // `hold ok installed` is installed too; counting only the
+    // `install` form undercounts held packages.
     content
         .lines()
-        .filter(|line| line.trim() == "Status: install ok installed")
+        .filter(|line| {
+            let line = line.trim();
+            line == "Status: install ok installed" || line == "Status: hold ok installed"
+        })
         .count()
 }
 

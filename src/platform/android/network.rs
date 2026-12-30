@@ -49,13 +49,19 @@ pub fn netadapter() -> Option<(String, FastMap<String, String>)> {
     }
 }
 
+/// A DNS server entry is only shown when it parses as an IP
+/// address; property/resolv.conf garbage is not a server.
+pub(super) fn usable_dns_server(server: &str) -> bool {
+    server.trim().parse::<std::net::IpAddr>().is_ok()
+}
+
 pub(super) fn parse_resolv_conf(content: &str, servers: &mut Vec<String>) {
     for line in content.lines() {
         let line = line.split(['#', ';']).next().unwrap_or("").trim();
         let mut parts = line.split_whitespace();
         if parts.next() == Some("nameserver")
             && let Some(server) = parts.next()
-            && !server.is_empty()
+            && usable_dns_server(server)
             && !servers.iter().any(|seen| seen == server)
         {
             servers.push(server.to_string());
@@ -70,7 +76,7 @@ pub fn dns() -> Option<(String, FastMap<String, String>)> {
     let mut servers: Vec<String> = Vec::new();
     for server in &props().dns {
         let server = server.trim();
-        if !server.is_empty() && !servers.iter().any(|seen| seen == server) {
+        if usable_dns_server(server) && !servers.iter().any(|seen| seen == server) {
             servers.push(server.to_string());
         }
     }

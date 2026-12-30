@@ -1,10 +1,21 @@
 use super::*;
 
+/// A driver property is a short token (`mali`, `adreno`, ...).
+/// Anything with spaces, slashes or other punctuation is not a
+/// driver name and must not be capitalised into one.
+pub(super) fn usable_driver_token(driver: &str) -> bool {
+    !driver.is_empty()
+        && driver.len() <= 32
+        && driver
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 pub(super) fn gpu_driver_name(props: &AndroidProps) -> Option<String> {
     for candidate in [&props.vulkan, &props.egl] {
         let driver = candidate.trim().to_ascii_lowercase();
         // `meow` is Xiaomi's EGL wrapper, not the GPU driver name.
-        if !driver.is_empty() && driver != "meow" {
+        if driver != "meow" && usable_driver_token(&driver) {
             return Some(driver);
         }
     }

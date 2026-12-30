@@ -18,7 +18,9 @@ pub fn terminal() -> Option<(String, FastMap<String, String>)> {
     if let Some(program) = crate::utils::env_trimmed_str(c"TERM_PROGRAM") {
         return Some((program.to_string(), FastMap::new()));
     }
-    crate::utils::env_trimmed_str(c"TERM").map(|term| (term.to_string(), FastMap::new()))
+    // $TERM (xterm-256color) is a terminfo name, not a terminal
+    // emulator; showing it as the terminal was a false value.
+    None
 }
 
 /// `locale` on Android: the system locale property wins over the

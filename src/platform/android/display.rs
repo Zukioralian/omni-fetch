@@ -10,6 +10,7 @@ pub fn brightness() -> Option<(String, FastMap<String, String>)> {
         "lcd0-backlight",
         "disp-bl",
         "mtk-backlight",
+        "panel",
     ] {
         let current = direct_file(base, name, "actual_brightness")
             .or_else(|| direct_file(base, name, "brightness"))
