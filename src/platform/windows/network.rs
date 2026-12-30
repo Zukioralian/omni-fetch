@@ -115,27 +115,79 @@ fn ip_from_sockaddr(sa: *mut Sockaddr) -> Option<String> {
     }
 }
 
+/// Candidate score for `localip`, higher wins. The first
+/// unicast address of the first up adapter used to win, which
+/// is an APIPA 169.254 address, a VPN tunnel address, or a
+/// virtual-switch address as often as the LAN one. A gateway
+/// on the adapter is the strongest signal it carries the
+/// default route; APIPA/link-local/loopback never win over a
+/// real address.
+fn ip_candidate_score(ip: &str, has_gateway: bool, if_type: u32) -> Option<i32> {
+    use std::net::IpAddr;
+    let addr: IpAddr = ip.parse().ok()?;
+    let mut score = match addr {
+        IpAddr::V4(v4) => {
+            if v4.is_loopback() || v4.is_unspecified() || v4.is_multicast() || v4.is_broadcast() {
+                return None;
+            }
+            let o = v4.octets();
+            if o[0] == 169 && o[1] == 254 {
+                10 // APIPA: no DHCP lease, last resort
+            } else if v4.is_private() {
+                100
+            } else if o[0] == 100 && (64..128).contains(&o[1]) {
+                80 // CGNAT
+            } else {
+                90
+            }
+        }
+        IpAddr::V6(v6) => {
+            if v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() {
+                return None;
+            }
+            let seg = v6.segments();
+            if seg[0] & 0xffc0 == 0xfe80 {
+                return None; // link-local
+            }
+            if seg[0] & 0xfe00 == 0xfc00 {
+                60 // unique local
+            } else {
+                70
+            }
+        }
+    };
+    if has_gateway {
+        score += 20;
+    }
+    match if_type {
+        6 | 71 => score += 5,    // ethernet / 802.11
+        23 | 131 => score -= 20, // PPP / tunnel (VPN)
+        _ => {}
+    }
+    Some(score)
+}
+
 pub(super) fn localip() -> Collected {
-    let mut found: Option<(String, String)> = None;
+    let mut best: Option<(i32, String, String)> = None;
     foreach_adapter(|a| {
-        if found.is_some() || a.if_type == IF_TYPE_SOFTWARE_LOOPBACK || a.oper_status != IF_OPER_UP
-        {
+        if a.if_type == IF_TYPE_SOFTWARE_LOOPBACK || a.oper_status != IF_OPER_UP {
             return;
         }
         let name = utf16_to_string(a.friendly_name).unwrap_or_default();
+        let has_gateway = !a.first_gateway.is_null();
         let mut uni = a.first_unicast;
         while !uni.is_null() {
             let u = unsafe { &*uni };
             if let Some(ip) = ip_from_sockaddr(u.addr)
-                && !ip.starts_with("127.")
+                && let Some(score) = ip_candidate_score(&ip, has_gateway, a.if_type)
+                && best.as_ref().is_none_or(|(s, _, _)| score > *s)
             {
-                found = Some((ip, name.clone()));
-                break;
+                best = Some((score, ip, name.clone()));
             }
             uni = u.next;
         }
     });
-    let (ip, ifname) = found?;
+    let (_, ip, ifname) = best?;
     let display = format!("{ip} ({ifname})");
     with_vars(display.clone(), &[("ip", display), ("ifname", ifname)])
 }
@@ -160,7 +212,8 @@ pub(super) fn dns() -> Collected {
     if servers.is_empty() {
         None
     } else {
-        display_only(servers.join(", "))
+        let display = servers.join(", ");
+        with_vars(display.clone(), &[("dns", display)])
     }
 }
 
@@ -356,9 +409,20 @@ pub(super) fn netio() -> Collected {
         proc_addr(h, b"GetIfEntry2\0")
     });
     if let Some(get) = *get {
+        let mut seen_luids: Vec<u64> = Vec::new();
         foreach_adapter(|a| {
-            if a.if_type == IF_TYPE_SOFTWARE_LOOPBACK {
+            // Linux netio counts operstate-up interfaces only;
+            // counting every adapter summed stale counters from
+            // disconnected and virtual adapters on top of the
+            // live ones. Dedup by LUID for the same reason.
+            if a.if_type == IF_TYPE_SOFTWARE_LOOPBACK || a.oper_status != IF_OPER_UP {
                 return;
+            }
+            if a.luid != 0 {
+                if seen_luids.contains(&a.luid) {
+                    return;
+                }
+                seen_luids.push(a.luid);
             }
             let mut row: MibIfRow2 = unsafe { std::mem::zeroed() };
             row.luid = a.luid;
@@ -380,7 +444,7 @@ pub(super) fn netio() -> Collected {
         &[
             ("rx", rx_fmt),
             ("tx", tx_fmt),
-            ("total", utils::format_bytes(rx + tx)),
+            ("total", utils::format_bytes(rx.saturating_add(tx))),
         ],
     )
 }
@@ -466,7 +530,56 @@ fn wait_fd(api: &WsApi, fd: usize, events: i16, deadline: Instant) -> bool {
         if rc == 0 {
             return false;
         }
+        // Poll error: back off briefly instead of spinning
+        // until the deadline; the loop re-checks the deadline.
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
+}
+
+/// Resolve `host` with the caller's deadline honoured.
+/// `GetAddrInfoW` has no timeout parameter and can block for
+/// tens of seconds on a dead DNS server, blowing the network
+/// budget the deadline exists to enforce. The lookup runs on a
+/// detached thread; on timeout the caller gives up and the
+/// thread frees its result when it eventually returns (the
+/// channel send fails and the copied sockaddr is dropped).
+fn resolve_ipv4(api: &WsApi, host: &str, deadline: Instant) -> Option<Vec<u8>> {
+    let remaining = deadline.checked_duration_since(Instant::now())?;
+    if remaining.is_zero() {
+        return None;
+    }
+    let getaddrinfo = api.getaddrinfo;
+    let freeaddrinfo = api.freeaddrinfo;
+    let host_w = wide(host);
+    let port_w = wide("80");
+    let (tx, rx) = std::sync::mpsc::channel::<Option<Vec<u8>>>();
+    std::thread::spawn(move || {
+        let mut hint = unsafe { std::mem::zeroed::<AddrinfoW>() };
+        hint.family = AF_INET;
+        hint.socktype = SOCK_STREAM;
+        hint.protocol = IPPROTO_TCP;
+        let mut result: *mut AddrinfoW = ptr::null_mut();
+        let resolved =
+            if unsafe { getaddrinfo(host_w.as_ptr(), port_w.as_ptr(), &hint, &mut result) } == 0
+                && !result.is_null()
+            {
+                let addr = unsafe { &*result };
+                let copied = if addr.addr.is_null() || addr.addrlen == 0 || addr.addrlen > 128 {
+                    None
+                } else {
+                    Some(
+                        unsafe { std::slice::from_raw_parts(addr.addr as *const u8, addr.addrlen) }
+                            .to_vec(),
+                    )
+                };
+                unsafe { freeaddrinfo(result) };
+                copied
+            } else {
+                None
+            };
+        let _ = tx.send(resolved);
+    });
+    rx.recv_timeout(remaining).ok().flatten()
 }
 
 fn http_get(host: &str, path: &str, deadline: Instant) -> Option<String> {
@@ -474,37 +587,22 @@ fn http_get(host: &str, path: &str, deadline: Instant) -> Option<String> {
     if Instant::now() >= deadline {
         return None;
     }
-    let host_w = wide(host);
-    let port_w = wide("80");
-    let mut hint = unsafe { std::mem::zeroed::<AddrinfoW>() };
-    hint.family = AF_INET;
-    hint.socktype = SOCK_STREAM;
-    hint.protocol = IPPROTO_TCP;
-    let mut result: *mut AddrinfoW = ptr::null_mut();
-    if unsafe { (api.getaddrinfo)(host_w.as_ptr(), port_w.as_ptr(), &hint, &mut result) } != 0
-        || result.is_null()
-    {
-        return None;
-    }
-    let addr = unsafe { &*result };
+    let sockaddr = resolve_ipv4(api, host, deadline)?;
     let fd = unsafe { (api.socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP) };
     if fd == WSA_INVALID as usize {
-        unsafe { (api.freeaddrinfo)(result) };
         return None;
     }
     let mut nb = 1u32;
     unsafe {
         let _ = (api.ioctlsocket)(fd, FIONBIO, &mut nb);
     }
-    let _ = unsafe { (api.connect)(fd, addr.addr, addr.addrlen as i32) };
+    let _ = unsafe { (api.connect)(fd, sockaddr.as_ptr().cast(), sockaddr.len() as i32) };
     if !wait_fd(api, fd, POLLOUT, deadline) {
         unsafe {
             let _ = (api.closesocket)(fd);
-            (api.freeaddrinfo)(result);
         }
         return None;
     }
-    unsafe { (api.freeaddrinfo)(result) };
     let req = format!(
         "GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: curl/8.0\r\nConnection: close\r\n\r\n"
     );
@@ -630,6 +728,20 @@ mod tests {
         buf[524..527].copy_from_slice(&[b'A', 0xFF, b'B']);
         let (ssid, _) = super::parse_wlan_connection(&buf).unwrap();
         assert!(ssid.starts_with('A') && ssid.ends_with('B'), "{ssid}");
+    }
+
+    #[test]
+    fn localip_scoring_prefers_routed_lan_over_apipa_and_vpn() {
+        use super::ip_candidate_score;
+        let lan = ip_candidate_score("192.168.1.20", true, 6).unwrap();
+        let apipa = ip_candidate_score("169.254.10.5", false, 6).unwrap();
+        let vpn = ip_candidate_score("10.8.0.2", false, 131).unwrap();
+        let v6 = ip_candidate_score("2001:db8::1", true, 71).unwrap();
+        assert!(lan > vpn && vpn > apipa && lan > v6);
+        assert_eq!(ip_candidate_score("127.0.0.1", true, 6), None);
+        assert_eq!(ip_candidate_score("fe80::1", true, 71), None);
+        assert_eq!(ip_candidate_score("0.0.0.0", true, 6), None);
+        assert_eq!(ip_candidate_score("junk", true, 6), None);
     }
 
     #[test]
