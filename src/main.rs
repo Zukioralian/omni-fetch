@@ -1048,7 +1048,13 @@ fn select_modules(
     if let Some(mods) = modules_arg {
         return (mods, true);
     }
-    if let Some(mods) = preset_modules {
+    if let Some(mut mods) = preset_modules {
+        // `--git` appends to a preset/`--all`/`--fast` selection just
+        // as it does to the config list; only an explicit `-m` list
+        // above is taken exactly as named.
+        if git_enabled && !mods.iter().any(|id| id == "git") {
+            mods.push("git".to_string());
+        }
         return (mods, preset_explicit);
     }
     if git_enabled && !cfg.modules.iter().any(|id| id == "git") {
@@ -1063,6 +1069,283 @@ fn select_modules(
 /// when a user file shadows the name).
 fn builtin_preset_modules(name: &str) -> Option<Vec<String>> {
     presets::find_preset(name).map(|preset| preset.module_ids().map(str::to_string).collect())
+}
+
+/// Config diagnostics as run notices. `--show-errors` gets every
+/// diagnostic in detail, with its `path:line` location; ordinary
+/// output keeps the compact one-line summary (location stripped, so
+/// a screenshot does not carry the config path) pointing at
+/// `--check-config`.
+fn config_notices(
+    diagnostics: &[String],
+    cfg_path: Option<&std::path::Path>,
+    detailed: bool,
+) -> Vec<String> {
+    if detailed {
+        return diagnostics
+            .iter()
+            .map(|diagnostic| format!("invalid configuration: {diagnostic}"))
+            .collect();
+    }
+    let Some(first) = diagnostics.first() else {
+        return Vec::new();
+    };
+    let first = match cfg_path {
+        Some(path) => first
+            .strip_prefix(&format!("{}:", path.display()))
+            .map(|rest| {
+                // Drop the `line: ` part too.
+                rest.split_once(": ").map_or(rest, |(_, message)| message)
+            })
+            .unwrap_or(first),
+        None => first,
+    };
+    let more = diagnostics.len() - 1;
+    vec![if more > 0 {
+        format!("invalid configuration: {first} (and {more} more); run --check-config for details")
+    } else {
+        format!("invalid configuration: {first}; run --check-config for details")
+    }]
+}
+
+/// Long options that take no value. `--config-schema` is the hidden
+/// alias of `--print-config-schema`.
+const BOOL_LONG_FLAGS: &[&str] = &[
+    "--help",
+    "--version",
+    "--list-modules",
+    "--list-presets",
+    "--list-logos",
+    "--list-themes",
+    "--gen-config-force",
+    "--logo-mini",
+    "--logo-top",
+    "--border",
+    "--nerd",
+    "--nerd-only",
+    "--json",
+    "--no-color",
+    "--privacy",
+    "--no-privacy",
+    "--timing",
+    "--no-cache",
+    "--show-errors",
+    "--fast",
+    "--all",
+    "--check-config",
+    "--print-config-schema",
+    "--config-schema",
+    "--network",
+    "--media",
+    "--git",
+];
+/// Long options that require a value (`--flag value` or `--flag=value`).
+const VALUE_LONG_FLAGS: &[&str] = &[
+    "--completion",
+    "--logo",
+    "--logo-file",
+    "--image",
+    "--image-cols",
+    "--image-rows",
+    "--image-protocol",
+    "--border-title",
+    "--key-language",
+    "--export",
+    "--theme",
+    "--gradient",
+    "--preset",
+    "--modules",
+    "--exclude",
+    "--quotes-file",
+    "--config",
+];
+
+fn cli_error(message: String) -> String {
+    format!("omni-fetch: {message} (see --help)")
+}
+
+/// Validate the values whose legal set is known at parse time, so a
+/// typo is an error instead of a silently ignored flag. The supplied
+/// value is never echoed: it may be a path or other private text.
+fn validate_cli_value(flag: &str, value: &std::ffi::OsStr) -> Result<(), String> {
+    if value.is_empty() {
+        return Err(cli_error(format!("{flag} requires a non-empty value")));
+    }
+    let text = value.to_string_lossy();
+    let invalid = match flag {
+        "--completion" => (!matches!(
+            text.to_ascii_lowercase().as_str(),
+            "bash" | "zsh" | "fish" | "powershell" | "pwsh"
+        ))
+        .then_some("must be bash, zsh, fish, or powershell"),
+        "--border-title" => (!matches!(
+            text.to_ascii_lowercase().as_str(),
+            "left" | "center" | "right"
+        ))
+        .then_some("must be left, center, or right"),
+        "--theme" => crate::ui::themes::find_theme(&text)
+            .is_none()
+            .then_some("unknown theme (see --list-themes)"),
+        "--gradient" => crate::ui::themes::find_gradient(&text)
+            .is_none()
+            .then_some("unknown gradient"),
+        "--modules" | "--exclude" => module_ids(text.as_bytes())
+            .next()
+            .is_none()
+            .then_some("requires a list of module IDs"),
+        _ => None,
+    };
+    match invalid {
+        Some(why) => Err(cli_error(format!("{flag}: {why}"))),
+        None => Ok(()),
+    }
+}
+
+/// Normalize argv into the plain `--flag value` token stream the main
+/// loop consumes, rejecting anything it would otherwise silently
+/// ignore: unknown options, missing values, `--flag=value` on a
+/// boolean flag, and positional arguments (there are none). Short
+/// boolean flags may bundle (`-ja`); a short value flag takes the
+/// rest of its token (`-mos`, `-m=os`) or the next argument. A
+/// separate value may not start with `-` (use `--flag=-value` for a
+/// value that does), so `--theme --json` reports the missing theme
+/// instead of swallowing the next flag. `--gen-config` keeps its
+/// optional target: a following non-flag argument (or `-`, or the
+/// force flag, as historically) is its target.
+fn normalize_cli_args(
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Result<Vec<std::ffi::OsString>, String> {
+    use std::ffi::OsString;
+    let mut input = args.into_iter().peekable();
+    let mut out: Vec<OsString> = Vec::new();
+    let mut gen_config_seen = false;
+    // Take the value for `flag`: the `=value` part when present,
+    // otherwise the next argument, which must exist and not look
+    // like another option.
+    macro_rules! take_value {
+        ($flag:expr, $inline:expr) => {{
+            let flag: &str = $flag;
+            let value = match $inline {
+                Some(value) => OsString::from(value),
+                None => match input.next() {
+                    Some(value)
+                        if !(value.len() > 1
+                            && value.to_string_lossy().starts_with('-')) =>
+                    {
+                        value
+                    }
+                    _ => {
+                        return Err(cli_error(format!(
+                            "{flag} requires a value (use {flag}=<value> for a value starting with '-')"
+                        )));
+                    }
+                },
+            };
+            validate_cli_value(flag, &value)?;
+            out.push(OsString::from(flag));
+            out.push(value);
+        }};
+    }
+    while let Some(arg) = input.next() {
+        let text = arg.to_string_lossy().into_owned();
+        // `--gen-config` is a standalone mode: only its optional
+        // target and `--gen-config-force` may accompany it, in any
+        // order. Anything else would be silently ignored by the
+        // generator, so reject the combination instead.
+        if gen_config_seen && text != "--gen-config-force" {
+            return Err(cli_error(
+                "--gen-config cannot be combined with other options".to_string(),
+            ));
+        }
+        if text == "--" {
+            return Err(cli_error(
+                "unexpected positional argument (omni-fetch takes no positional arguments)"
+                    .to_string(),
+            ));
+        }
+        if let Some(long) = text.strip_prefix("--") {
+            let (name, inline) = match long.split_once('=') {
+                Some((name, value)) => (format!("--{name}"), Some(value.to_string())),
+                None => (text.clone(), None),
+            };
+            if BOOL_LONG_FLAGS.contains(&name.as_str()) {
+                if inline.is_some() {
+                    return Err(cli_error(format!("{name} does not take a value")));
+                }
+                out.push(OsString::from(name));
+            } else if VALUE_LONG_FLAGS.contains(&name.as_str()) {
+                take_value!(&name.clone(), inline);
+            } else if name == "--gen-config" {
+                if out.iter().any(|seen| seen != "--gen-config-force") {
+                    return Err(cli_error(
+                        "--gen-config cannot be combined with other options".to_string(),
+                    ));
+                }
+                gen_config_seen = true;
+                out.push(OsString::from("--gen-config"));
+                if let Some(target) = inline {
+                    if target.is_empty() {
+                        return Err(cli_error(
+                            "--gen-config requires a non-empty path".to_string(),
+                        ));
+                    }
+                    out.push(OsString::from(target));
+                } else if let Some(next) = input.peek() {
+                    let next = next.to_string_lossy();
+                    if next == "-" || !next.starts_with('-') {
+                        out.push(input.next().expect("peeked argument"));
+                    }
+                }
+            } else {
+                return Err(cli_error(format!("unknown option '{name}'")));
+            }
+            continue;
+        }
+        if text.len() > 1 && text.starts_with('-') {
+            // Short flags, possibly bundled. Bytes, not chars: a
+            // non-ASCII token is an unknown option, not a panic.
+            let bytes = text.as_bytes();
+            let mut i = 1;
+            while i < bytes.len() {
+                let short = bytes[i] as char;
+                let (flag, takes_value) = match short {
+                    'h' => ("--help", false),
+                    'V' => ("--version", false),
+                    'j' => ("--json", false),
+                    'T' => ("--timing", false),
+                    'f' => ("--fast", false),
+                    'a' => ("--all", false),
+                    'l' => ("--logo", true),
+                    'i' => ("--image", true),
+                    't' => ("--theme", true),
+                    'p' => ("--preset", true),
+                    'm' => ("--modules", true),
+                    'c' => ("--config", true),
+                    _ => {
+                        return Err(cli_error(format!("unknown option '-{short}'")));
+                    }
+                };
+                if takes_value {
+                    let rest = &text[i + 1..];
+                    let inline = if rest.is_empty() {
+                        None
+                    } else {
+                        Some(rest.strip_prefix('=').unwrap_or(rest).to_string())
+                    };
+                    take_value!(flag, inline);
+                    i = bytes.len();
+                } else {
+                    out.push(std::ffi::OsString::from(flag));
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        return Err(cli_error(
+            "unexpected positional argument (omni-fetch takes no positional arguments)".to_string(),
+        ));
+    }
+    Ok(out)
 }
 
 fn main() {
@@ -1082,7 +1365,14 @@ fn main() {
         let rest: Vec<String> = args.map(|arg| arg.to_string_lossy().into_owned()).collect();
         std::process::exit(refresh::run(&rest));
     }
-    let mut args = first_arg.into_iter().chain(args);
+    let args = match normalize_cli_args(first_arg.into_iter().chain(args)) {
+        Ok(args) => args,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    let mut args = args.into_iter();
 
     let mut custom_config: Option<PathBuf> = None;
     let mut custom_logo: Option<String> = None;
@@ -1226,33 +1516,40 @@ fn main() {
                 return;
             }
             b"--completion" => {
-                let sh = args.next().map(|s| s.to_string_lossy().into_owned());
-                print!(
-                    "{}",
-                    completion::generate_completion(sh.as_deref().unwrap_or("bash"))
-                );
+                // normalize_cli_args guarantees a valid shell value.
+                let sh = args
+                    .next()
+                    .expect("completion value")
+                    .to_string_lossy()
+                    .into_owned();
+                print!("{}", completion::generate_completion(&sh));
                 return;
             }
             b"--gen-config-force" => gen_config_force = true,
             b"--gen-config" => {
-                // The next argument is the target (even if it spells
-                // the force flag); force is set if the flag appears
-                // before or after it. The target stays an OsString so
-                // non-UTF-8 paths write where the user pointed.
-                let target = args
-                    .next()
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| PathBuf::from("~/.config/omni-fetch/config.toml"));
-                let force = gen_config_force
-                    || target.as_os_str() == std::ffi::OsStr::new("--gen-config-force")
-                    || args.any(|a| a == "--gen-config-force");
+                // The optional next argument is the target; the force
+                // flag may appear before or after it (normalize_cli_args
+                // rejects any other combination). The target stays an
+                // OsString so non-UTF-8 paths write where pointed.
+                let mut target = PathBuf::from("~/.config/omni-fetch/config.toml");
+                let mut force = gen_config_force;
+                for arg in args.by_ref() {
+                    if arg == "--gen-config-force" {
+                        force = true;
+                    } else {
+                        target = PathBuf::from(arg);
+                    }
+                }
                 tui::run_generator(&target, force);
                 return;
             }
-            b"-l" | b"--logo" => {
-                if let Some(val) = args.next() {
-                    custom_logo = Some(val.to_string_lossy().into_owned());
-                }
+            b"--logo" => {
+                custom_logo = Some(
+                    args.next()
+                        .expect("logo value")
+                        .to_string_lossy()
+                        .into_owned(),
+                );
             }
             b"--logo-file" => {
                 let Some(val) = args
@@ -1312,9 +1609,12 @@ fn main() {
             }
             b"--border" => border = true,
             b"--border-title" => {
-                if let Some(val) = args.next() {
-                    border_title_align = Some(val.to_string_lossy().into_owned());
-                }
+                border_title_align = Some(
+                    args.next()
+                        .expect("border-title value")
+                        .to_string_lossy()
+                        .to_ascii_lowercase(),
+                );
             }
             b"--nerd" => nerd = true,
             b"--nerd-only" => nerd_only = true,
@@ -1331,9 +1631,7 @@ fn main() {
             }
             b"-j" | b"--json" => json_mode = true,
             b"--export" => {
-                if let Some(val) = args.next() {
-                    export_target = Some(PathBuf::from(val));
-                }
+                export_target = Some(PathBuf::from(args.next().expect("export value")));
             }
             b"--no-color" => no_color = true,
             b"--privacy" => privacy_arg = Some(true),
@@ -1341,32 +1639,40 @@ fn main() {
             b"-T" | b"--timing" => timing = true,
             b"--no-cache" => no_cache = true,
             b"--show-errors" => show_errors = true,
-            b"-t" | b"--theme" => {
-                if let Some(val) = args.next() {
-                    theme_arg = Some(val.to_string_lossy().into_owned());
-                }
+            b"--theme" => {
+                theme_arg = Some(
+                    args.next()
+                        .expect("theme value")
+                        .to_string_lossy()
+                        .into_owned(),
+                );
             }
             b"--gradient" => {
-                if let Some(val) = args.next() {
-                    gradient_arg = Some(val.to_string_lossy().into_owned());
-                }
+                gradient_arg = Some(
+                    args.next()
+                        .expect("gradient value")
+                        .to_string_lossy()
+                        .into_owned(),
+                );
             }
             b"-f" | b"--fast" => fast_mode = true,
             b"-a" | b"--all" => all_mode = true,
-            b"-p" | b"--preset" => {
-                if let Some(val) = args.next() {
-                    preset_arg = Some(val.to_string_lossy().into_owned());
-                }
+            b"--preset" => {
+                preset_arg = Some(
+                    args.next()
+                        .expect("preset value")
+                        .to_string_lossy()
+                        .into_owned(),
+                );
             }
-            b"-m" | b"--modules" => {
-                if let Some(val) = args.next() {
-                    let val = val.to_string_lossy();
-                    modules_arg = Some(
-                        module_ids(val.as_bytes())
-                            .map(|id| String::from_utf8_lossy(id).to_ascii_lowercase())
-                            .collect(),
-                    );
-                }
+            b"--modules" => {
+                let val = args.next().expect("modules value");
+                let val = val.to_string_lossy();
+                modules_arg = Some(
+                    module_ids(val.as_bytes())
+                        .map(|id| String::from_utf8_lossy(id).to_ascii_lowercase())
+                        .collect(),
+                );
             }
             b"--exclude" => {
                 let Some(list) = args
@@ -1385,7 +1691,7 @@ fn main() {
                 for id in ids {
                     let id = String::from_utf8_lossy(id);
                     let Some(module) = find_module(&id) else {
-                        eprintln!("omni-fetch: --exclude: unknown module '{id}'");
+                        eprintln!("omni-fetch: --exclude: unknown module ID (see --list-modules)");
                         std::process::exit(2);
                     };
                     excluded.push(module.id);
@@ -1400,9 +1706,7 @@ fn main() {
             b"--media" => media_enabled = true,
             b"--git" => git_enabled = true,
             b"--quotes-file" => {
-                if let Some(val) = args.next() {
-                    quotes_file = Some(PathBuf::from(val));
-                }
+                quotes_file = Some(PathBuf::from(args.next().expect("quotes-file value")));
             }
             b"-c" | b"--config" => {
                 let Some(val) = args
@@ -1414,21 +1718,35 @@ fn main() {
                 };
                 custom_config = Some(PathBuf::from(val));
             }
-            _ => {}
+            // normalize_cli_args rejects unknown options and
+            // positionals before this loop, so nothing else can
+            // arrive here; fail loudly rather than silently if the
+            // two ever drift apart.
+            _ => {
+                eprintln!("omni-fetch: unknown option (see --help)");
+                std::process::exit(2);
+            }
         }
     }
 
     if check_config {
         let outcome = config::check_config(custom_config.as_deref());
+        let scrub = |text: &str| {
+            if privacy_arg == Some(true) {
+                privacy::scrub_diagnostic(text)
+            } else {
+                text.to_string()
+            }
+        };
         // Always name the file that was actually checked (or say
         // honestly that defaults apply), whatever the outcome;
         // warnings/errors and exit codes are unchanged.
         match &outcome.config_path {
-            Some(path) => println!("Config file: {}", path.display()),
+            Some(path) => println!("Config file: {}", scrub(&path.display().to_string())),
             None => println!("Config file: none (no config file found; built-in defaults)"),
         }
         for warning in &outcome.warnings {
-            eprintln!("{warning}");
+            eprintln!("{}", scrub(warning));
         }
         if outcome.errors.is_empty() {
             if let Some(message) = outcome.message {
@@ -1436,7 +1754,7 @@ fn main() {
             }
         } else {
             for error in &outcome.errors {
-                eprintln!("{error}");
+                eprintln!("{}", scrub(error));
             }
             std::process::exit(1);
         }
@@ -1455,22 +1773,17 @@ fn main() {
     let (mut cfg, cfg_path) = match Config::load(custom_config.as_deref()) {
         Ok(loaded) => loaded,
         Err(message) => {
-            eprintln!("{message}");
+            if privacy_arg == Some(true) {
+                eprintln!("{}", privacy::scrub_diagnostic(&message));
+            } else {
+                eprintln!("{message}");
+            }
             std::process::exit(2);
         }
     };
-    if let Some(first) = cfg.diagnostics.first() {
-        let more = cfg.diagnostics.len() - 1;
-        if more > 0 {
-            notices.push(format!(
-                "invalid configuration: {first} (and {more} more); run --check-config for details"
-            ));
-        } else {
-            notices.push(format!(
-                "invalid configuration: {first}; run --check-config for details"
-            ));
-        }
-    }
+    // Config diagnostic notices are built after preset resolution
+    // and CLI overrides below, when `show_errors`/`privacy` are
+    // final: detailed under --show-errors, one compact line else.
     // Image logo: CLI beats config, like every other override. The
     // file itself is only touched at render time, and only for a
     // colour tty table (see below).
@@ -1504,14 +1817,23 @@ fn main() {
                 preset_explicit = true;
             }
             Err(presets::PresetError::NotFound(name)) => {
-                eprintln!(
+                let message = format!(
                     "omni-fetch: unknown preset `{name}` \
                      (no built-in and no user preset file; see --list-presets)"
                 );
+                if privacy_arg.unwrap_or(cfg.privacy) {
+                    eprintln!("{}", privacy::scrub_diagnostic(&message));
+                } else {
+                    eprintln!("{message}");
+                }
                 std::process::exit(2);
             }
             Err(presets::PresetError::Invalid(message)) => {
-                eprintln!("{message}");
+                if privacy_arg.unwrap_or(cfg.privacy) {
+                    eprintln!("{}", privacy::scrub_diagnostic(&message));
+                } else {
+                    eprintln!("{message}");
+                }
                 std::process::exit(2);
             }
         }
@@ -1599,6 +1921,11 @@ fn main() {
     if let Some(language) = key_language_arg {
         cfg.key_language = language;
     }
+    notices.extend(config_notices(
+        &cfg.diagnostics,
+        cfg_path.as_deref(),
+        cfg.show_errors,
+    ));
 
     // Select module set: -m > resolved preset > config modules.
     let use_config_or_preset = modules_arg.is_none();
@@ -1640,10 +1967,15 @@ fn main() {
         modules_to_run.retain(|id| available_on_host(id) || cfg.values.contains_key(id.as_str()));
         if cfg.show_errors {
             for id in &dropped_unavailable {
-                eprintln!(
+                let line = format!(
                     "omni-fetch: module '{id}': {}",
                     empty_module_reason(id, find_module(id), network_enabled, media_enabled)
                 );
+                if cfg.privacy {
+                    eprintln!("{}", privacy::scrub_diagnostic(&line));
+                } else {
+                    eprintln!("{line}");
+                }
             }
         }
     }
@@ -2266,10 +2598,19 @@ fn main() {
         // Detailed diagnostics are the point of this flag: one
         // reason per empty module, plus every non-fatal notice.
         for (id, reason) in &errors {
-            eprintln!("omni-fetch: module '{id}': {reason}");
+            let line = format!("omni-fetch: module '{id}': {reason}");
+            if cfg.privacy {
+                eprintln!("{}", privacy::scrub_diagnostic(&line));
+            } else {
+                eprintln!("{line}");
+            }
         }
         for notice in &notices {
-            eprintln!("omni-fetch: warning: {notice}");
+            if cfg.privacy {
+                eprintln!("omni-fetch: warning: {}", privacy::scrub_diagnostic(notice));
+            } else {
+                eprintln!("omni-fetch: warning: {notice}");
+            }
         }
     } else if !json_mode {
         // Ordinary text and export output carry the compact
@@ -2277,7 +2618,7 @@ fn main() {
         let notices = if cfg.privacy {
             notices
                 .iter()
-                .map(|notice| privacy::scrub_text(notice))
+                .map(|notice| privacy::scrub_diagnostic(notice))
                 .collect::<Vec<_>>()
         } else {
             notices
@@ -2317,10 +2658,15 @@ fn main() {
             "ppm" => export::export_raster(&rendered, export::RasterFormat::Ppm),
             "txt" | "text" => export::export_text(&rendered).into_bytes(),
             _ => {
-                eprintln!(
+                let message = format!(
                     "omni-fetch: --export: unknown format for {}; use .svg, .html, .png, .jpg, .gif, .bmp, .ppm or .txt",
                     target.display()
                 );
+                if cfg.privacy {
+                    eprintln!("{}", privacy::scrub_diagnostic(&message));
+                } else {
+                    eprintln!("{message}");
+                }
                 std::process::exit(2);
             }
         };
@@ -2329,12 +2675,17 @@ fn main() {
             use std::io::Write as _;
             let _ = std::io::stdout().write_all(&content);
         } else if let Err(e) = std::fs::write(&target, content) {
-            eprintln!("Failed to write export to {}: {}", target.display(), e);
+            let message = format!("Failed to write export to {}: {}", target.display(), e);
+            if cfg.privacy {
+                eprintln!("{}", privacy::scrub_diagnostic(&message));
+            } else {
+                eprintln!("{message}");
+            }
         } else {
             if cfg.privacy {
                 println!(
                     "Exported output to {}",
-                    privacy::scrub_text(&target.display().to_string())
+                    privacy::scrub_diagnostic(&target.display().to_string())
                 );
             } else {
                 println!("Exported output to {}", target.display());
@@ -2835,5 +3186,125 @@ mod tests {
         let cfg = config("disk_folders = [\"relative\"]\ntitle_fqdn = yes\n");
         assert_eq!(cfg.diagnostics.len(), 2, "{:?}", cfg.diagnostics);
         assert!(cfg.disk_folders.is_empty());
+    }
+
+    #[test]
+    fn cli_normalization_table() {
+        let norm = |args: &[&str]| {
+            normalize_cli_args(args.iter().map(std::ffi::OsString::from)).map(|tokens| {
+                tokens
+                    .iter()
+                    .map(|t| t.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+            })
+        };
+        // Accepted forms: separate, =value, bundled shorts, attached
+        // short values, dash values via =, gen-config target/force.
+        for (args, expected) in [
+            (vec!["--json"], vec!["--json"]),
+            (vec!["-ja"], vec!["--json", "--all"]),
+            (vec!["--theme=nord"], vec!["--theme", "nord"]),
+            (vec!["-t", "nord"], vec!["--theme", "nord"]),
+            (vec!["-tnord"], vec!["--theme", "nord"]),
+            (vec!["-t=nord"], vec!["--theme", "nord"]),
+            (vec!["-jm", "os,cpu"], vec!["--json", "--modules", "os,cpu"]),
+            (vec!["--logo=-odd"], vec!["--logo", "-odd"]),
+            (vec!["--export=out.svg"], vec!["--export", "out.svg"]),
+            (vec!["--config-schema"], vec!["--config-schema"]),
+            (
+                vec!["--gen-config", "x.toml", "--gen-config-force"],
+                vec!["--gen-config", "x.toml", "--gen-config-force"],
+            ),
+            (
+                vec!["--gen-config-force", "--gen-config"],
+                vec!["--gen-config-force", "--gen-config"],
+            ),
+            (vec!["--gen-config", "-"], vec!["--gen-config", "-"]),
+            (vec!["--completion", "fish"], vec!["--completion", "fish"]),
+        ] {
+            assert_eq!(norm(&args).unwrap(), expected, "{args:?}");
+        }
+        // Rejected forms: unknown, missing/swallowed values, boolean
+        // with a value, positionals, invalid enumerated values.
+        for (args, needle) in [
+            (vec!["--bogus"], "unknown option '--bogus'"),
+            (vec!["--bogus=secret"], "unknown option '--bogus'"),
+            (vec!["-x"], "unknown option '-x'"),
+            (vec!["-jx"], "unknown option '-x'"),
+            (vec!["--theme"], "--theme requires a value"),
+            (vec!["--theme", "--json"], "--theme requires a value"),
+            (vec!["-t"], "--theme requires a value"),
+            (vec!["--logo"], "--logo requires a value"),
+            (vec!["--export"], "--export requires a value"),
+            (vec!["--preset"], "--preset requires a value"),
+            (vec!["--modules"], "--modules requires a value"),
+            (vec!["--quotes-file"], "--quotes-file requires a value"),
+            (vec!["--completion"], "--completion requires a value"),
+            (vec!["--json=true"], "--json does not take a value"),
+            (vec!["positional"], "unexpected positional"),
+            (vec!["--", "--json"], "unexpected positional"),
+            (vec!["-"], "unexpected positional"),
+            (vec!["--theme="], "non-empty"),
+            (vec!["--theme", "nope"], "unknown theme"),
+            (vec!["--gradient", "nope"], "unknown gradient"),
+            (vec!["--border-title", "middle"], "left, center, or right"),
+            (vec!["--completion", "tcsh"], "bash, zsh, fish"),
+            (vec!["--modules", ",,"], "list of module IDs"),
+            (vec!["--exclude", ""], "non-empty"),
+            (vec!["--gen-config", "--json"], "cannot be combined"),
+            (vec!["--json", "--gen-config"], "cannot be combined"),
+        ] {
+            let error = norm(&args).expect_err(&format!("{args:?} must fail"));
+            assert!(error.contains(needle), "{args:?}: {error}");
+            assert!(!error.contains("secret"), "value echoed: {error}");
+        }
+    }
+
+    #[test]
+    fn git_module_joins_preset_selection() {
+        // --git with a preset (or --all/--fast, which resolve to
+        // preset lists) appends git instead of being dropped.
+        let mut cfg = config("");
+        let (mods, _) = select_modules(
+            None,
+            builtin_preset_modules("minimal"),
+            true,
+            true,
+            &mut cfg,
+        );
+        assert_eq!(mods.last().map(String::as_str), Some("git"), "{mods:?}");
+        // Already present: no duplicate.
+        let mut cfg = config("");
+        let (mods, _) = select_modules(
+            None,
+            Some(vec!["os".into(), "git".into()]),
+            true,
+            true,
+            &mut cfg,
+        );
+        assert_eq!(mods, ["os", "git"]);
+        // Explicit -m stays exactly as named.
+        let mut cfg = config("");
+        let (mods, _) = select_modules(Some(vec!["os".into()]), None, false, true, &mut cfg);
+        assert_eq!(mods, ["os"]);
+    }
+
+    #[test]
+    fn config_notices_detailed_vs_compact() {
+        let diagnostics = vec![
+            "/home/u/.config/omni-fetch/config.toml:2: `color` must be a boolean (true or false)"
+                .to_string(),
+            "/home/u/.config/omni-fetch/config.toml:5: unknown theme `nope`".to_string(),
+        ];
+        let path = std::path::Path::new("/home/u/.config/omni-fetch/config.toml");
+        let detailed = config_notices(&diagnostics, Some(path), true);
+        assert_eq!(detailed.len(), 2);
+        assert!(detailed[0].contains("config.toml:2:"), "{detailed:?}");
+        assert!(detailed[1].contains("unknown theme"), "{detailed:?}");
+        let compact = config_notices(&diagnostics, Some(path), false);
+        assert_eq!(compact.len(), 1);
+        assert!(!compact[0].contains("/home/u"), "{compact:?}");
+        assert!(compact[0].contains("(and 1 more)"), "{compact:?}");
+        assert!(config_notices(&[], Some(path), true).is_empty());
     }
 }
