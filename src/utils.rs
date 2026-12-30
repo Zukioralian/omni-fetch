@@ -5,7 +5,9 @@
 use std::ffi::CStr;
 #[cfg(unix)]
 use std::ffi::CString;
+#[cfg(windows)]
 use std::fs::File;
+#[cfg(windows)]
 use std::io::Read;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
@@ -81,8 +83,8 @@ pub fn parse_u64_bytes(bytes: &[u8]) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::{
-        QtSource, SizeUnits, format_bytes_with, parse_gtk_content, parse_qt_content,
-        parse_u64_bytes, toolkit_pair,
+        QtSource, SizeUnits, format_bytes_with, iface_is_up, parse_gtk_content, parse_qt_content,
+        parse_u64_bytes, sanitize_external_text, toolkit_pair,
     };
 
     #[test]
@@ -208,6 +210,78 @@ mod tests {
     }
 
     #[test]
+    fn sanitize_strips_terminal_sequences_from_external_text() {
+        assert_eq!(sanitize_external_text("\x1b[31mred\x1b[0m"), "red");
+        assert_eq!(
+            sanitize_external_text("\x1b]8;;http://x\x07link\x1b]8;;\x07"),
+            "link"
+        );
+        assert_eq!(sanitize_external_text("\x1b]0;title\x07name"), "name");
+        assert_eq!(sanitize_external_text("a\nb\tc\rd\x07e"), "a b c d e");
+        assert_eq!(sanitize_external_text("evil\u{202e}name"), "evilname");
+        assert_eq!(sanitize_external_text("  plain text  "), "plain text");
+        assert_eq!(sanitize_external_text("Київ — 20°C"), "Київ — 20°C");
+        assert_eq!(sanitize_external_text("\x1b[?25l"), "");
+    }
+
+    #[test]
+    fn iface_up_needs_flag_for_unknown_operstate() {
+        assert!(iface_is_up(Some("up"), None));
+        // WireGuard/tun: unknown + IFF_UP is up.
+        assert!(iface_is_up(Some("unknown"), Some(0x1 | 0x40)));
+        // Unknown without IFF_UP (admin down) is not.
+        assert!(!iface_is_up(Some("unknown"), Some(0x40)));
+        assert!(!iface_is_up(Some("unknown"), None));
+        assert!(!iface_is_up(Some("down"), Some(0x1)));
+        assert!(!iface_is_up(Some("dormant"), Some(0x1)));
+        assert!(!iface_is_up(Some("lowerlayerdown"), Some(0x1)));
+        assert!(!iface_is_up(None, Some(0x1)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fifo_in_place_of_file_does_not_block() {
+        let dir = std::env::temp_dir().join(format!("omni-fifo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let fifo = dir.join("resolv.conf");
+        let c_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        // No writer: every reader must fail fast, not hang on open.
+        assert_eq!(super::read_to_string(&fifo), None);
+        let mut buf = [0u8; 64];
+        assert_eq!(super::read_small_file(&c_path, &mut buf), None);
+        assert_eq!(super::read_first_line(&fifo), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_fd_full_loops_over_short_reads() {
+        // A pipe whose writer dribbles two chunks: one read would
+        // return only the first chunk, the loop must collect both.
+        let mut fds = [0i32; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let writer = std::thread::spawn(move || {
+            let first = b"model name : Exam";
+            unsafe {
+                libc::write(fds[1], first.as_ptr().cast(), first.len());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            let second = b"ple CPU\n";
+            unsafe {
+                libc::write(fds[1], second.as_ptr().cast(), second.len());
+                libc::close(fds[1]);
+            }
+        });
+        let mut buf = [0u8; 64];
+        let n = super::read_fd_full(fds[0], buf.as_mut_ptr(), buf.len());
+        unsafe { libc::close(fds[0]) };
+        writer.join().unwrap();
+        assert_eq!(&buf[..n], b"model name : Example CPU\n");
+    }
+
+    #[test]
     fn parses_meminfo_values_with_units_and_rejects_overflow() {
         assert_eq!(parse_u64_bytes(b"\t 8388608 kB"), Some(8_388_608));
         assert_eq!(parse_u64_bytes(b"12345678 kB"), Some(12_345_678));
@@ -306,6 +380,73 @@ pub fn skip_ansi(bytes: &[u8], mut i: usize) -> usize {
         }
     }
     i
+}
+
+/// Strip terminal control sequences from text that came from outside
+/// the process (procfs/sysfs strings, EDID names, `comm`, resolv.conf,
+/// HTTP bodies, environment fallbacks) before it reaches the
+/// terminal, JSON, or an export. Whole ANSI sequences (CSI/OSC/two-
+/// byte escapes) are removed, remaining C0/C1 controls and DEL become
+/// spaces, and bidi override/isolate marks are dropped so a crafted
+/// name cannot reorder the row around it. Ordinary text — including
+/// the user's own config values, which never pass through here — is
+/// returned unchanged apart from trimming.
+pub fn sanitize_external_text(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == 0x1B {
+            i = skip_ansi(bytes, i).max(i + 1);
+            continue;
+        }
+        let ch_len = utf8_len(bytes[i]).min(bytes.len() - i);
+        let ch = text[i..i + ch_len].chars().next().unwrap_or('\u{fffd}');
+        i += ch_len;
+        match ch {
+            c if c.is_control() => out.push(' '),
+            // Bidi embeddings/overrides/isolates and the BOM/zero-
+            // width space: invisible reordering is not display text.
+            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{200b}' => {}
+            c => out.push(c),
+        }
+    }
+    out.trim().to_string()
+}
+
+fn utf8_len(first: u8) -> usize {
+    match first {
+        0x00..=0x7F => 1,
+        0xC0..=0xDF => 2,
+        0xE0..=0xEF => 3,
+        _ => 4,
+    }
+}
+
+/// An XDG base-directory variable (`XDG_CONFIG_HOME` and friends) as
+/// bytes, only when it is absolute. The XDG spec says relative paths
+/// must be ignored; honouring them would let the current directory
+/// (an untrusted checkout) supply config, themes, or package data.
+pub fn xdg_dir_bytes(name: &CStr) -> Option<&'static [u8]> {
+    env_bytes(name).filter(|value| value.first() == Some(&b'/'))
+}
+
+/// An XDG search-path variable (`XDG_DATA_DIRS`, `XDG_CONFIG_DIRS`)
+/// split on `:`, keeping only absolute components, deduplicated in
+/// order. Empty components and relative entries are ignored per spec
+/// (they do not mean the current directory here).
+pub fn xdg_dirs_bytes(name: &CStr) -> Vec<Vec<u8>> {
+    let mut dirs: Vec<Vec<u8>> = Vec::new();
+    if let Some(raw) = env_bytes(name)
+        && std::str::from_utf8(raw).is_ok()
+    {
+        for part in raw.split(|&b| b == b':') {
+            if part.first() == Some(&b'/') && !dirs.iter().any(|d| d == part) {
+                dirs.push(part.to_vec());
+            }
+        }
+    }
+    dirs
 }
 
 /// Direct Linux syscalls. On x86_64 these trap with `syscall` and skip the
@@ -767,8 +908,14 @@ pub mod raw_sys {
 
 #[cfg(unix)]
 const AT_FDCWD: i32 = libc::AT_FDCWD;
+/// `O_NONBLOCK` on every collector open: a FIFO planted where a
+/// config/sysfs/proc file is expected (symlinked `resolv.conf`,
+/// crafted repo `.git/HEAD`, user-writable package DB) must fail
+/// fast instead of hanging the run on open. Regular files, procfs
+/// and sysfs ignore the flag; a FIFO with no writer reads as
+/// `EAGAIN`, which the readers below treat as "unavailable".
 #[cfg(unix)]
-const O_RDONLY_CLOEXEC: i32 = libc::O_RDONLY | libc::O_CLOEXEC;
+const O_RDONLY_CLOEXEC: i32 = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NONBLOCK;
 #[cfg(unix)]
 const O_DIR_CLOEXEC: i32 = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
 
@@ -795,6 +942,36 @@ pub(crate) fn read_fd(fd: i32, buf: *mut u8, count: usize) -> isize {
             return n;
         }
     }
+}
+
+/// Read until EOF or `len` bytes, whichever comes first. A single
+/// `read` is not enough for procfs/sysfs: seq_file and some drivers
+/// return short reads well before EOF, and the old one-read callers
+/// silently parsed a truncated prefix (cpuinfo without the model,
+/// mounts without the root device). Stops at the first error; an
+/// `EAGAIN` from a writerless FIFO yields whatever was read so far
+/// (usually nothing) instead of blocking.
+#[cfg(unix)]
+pub(crate) fn read_fd_full(fd: i32, buf: *mut u8, len: usize) -> usize {
+    let mut filled = 0usize;
+    while filled < len {
+        let n = read_fd(fd, unsafe { buf.add(filled) }, len - filled);
+        if n <= 0 {
+            break;
+        }
+        filled += n as usize;
+    }
+    filled
+}
+
+/// Whether an open fd is a FIFO. A writerless FIFO opened
+/// `O_NONBLOCK` reads as immediate EOF, indistinguishable from an
+/// empty file without this check; callers must not mistake a planted
+/// FIFO for empty-but-valid content.
+#[cfg(unix)]
+pub(crate) fn fd_is_fifo(fd: i32) -> bool {
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    (unsafe { raw_sys::sys_fstat(fd, &mut st) }) == 0 && st.st_mode & libc::S_IFMT == libc::S_IFIFO
 }
 
 /// File size from `fstat`, or `None` when the fd is unusable.
@@ -890,13 +1067,9 @@ pub fn read_small_file<'a>(path: &CStr, buf: &'a mut [u8]) -> Option<&'a [u8]> {
     if fd < 0 {
         return None;
     }
-    let n = read_fd(fd, buf.as_mut_ptr(), buf.len());
+    let n = read_fd_full(fd, buf.as_mut_ptr(), buf.len());
     close_fd(fd);
-    if n > 0 {
-        Some(&buf[..n as usize])
-    } else {
-        None
-    }
+    if n > 0 { Some(&buf[..n]) } else { None }
 }
 
 /// Same as [`read_small_file`], but without zero-initializing the stack buffer first.
@@ -912,22 +1085,61 @@ pub fn read_small_file_uninit<'a, const N: usize>(
         return None;
     }
     let ptr = buf.as_mut_ptr() as *mut u8;
-    let n = read_fd(fd, ptr, N);
+    let n = read_fd_full(fd, ptr, N);
     close_fd(fd);
     if n > 0 {
-        Some(unsafe { std::slice::from_raw_parts(ptr, n as usize) })
+        Some(unsafe { std::slice::from_raw_parts(ptr, n) })
     } else {
         None
     }
 }
 
-/// Reads an entire file into a String with a preallocated small buffer.
+/// Upper bound for [`read_to_string`]: the largest legitimate inputs
+/// are many-core cpuinfo and container mounts tables (a few MiB).
+/// Anything bigger is treated as unavailable rather than letting a
+/// crafted file allocate without limit.
+const READ_TO_STRING_MAX: usize = 32 * 1024 * 1024;
+
+/// Reads an entire file into a String. Opens with `O_NONBLOCK` on
+/// Unix so a FIFO in place of the expected file cannot hang the run,
+/// reads to EOF (short reads are not EOF), and caps the size.
 #[inline]
 pub fn read_to_string<P: AsRef<Path>>(path: P) -> Option<String> {
-    let mut file = File::open(path).ok()?;
-    let mut s = String::with_capacity(256);
-    file.read_to_string(&mut s).ok()?;
-    Some(s)
+    #[cfg(unix)]
+    {
+        let raw = path.as_ref().as_os_str().as_bytes();
+        if raw.contains(&0) {
+            return None;
+        }
+        let mut stack = [0u8; 512];
+        let fd = if raw.len() < stack.len() {
+            stack[..raw.len()].copy_from_slice(raw);
+            openat_fd(AT_FDCWD, stack.as_ptr(), O_RDONLY_CLOEXEC)
+        } else {
+            let c_path = CString::new(raw).ok()?;
+            openat_fd(AT_FDCWD, c_path.as_ptr().cast::<u8>(), O_RDONLY_CLOEXEC)
+        };
+        if fd < 0 || fd_is_fifo(fd) {
+            if fd >= 0 {
+                close_fd(fd);
+            }
+            return None;
+        }
+        let hint = fstat_size(fd).unwrap_or(4096);
+        let bytes = read_fd_to_vec(fd, hint, READ_TO_STRING_MAX);
+        close_fd(fd);
+        String::from_utf8(bytes?).ok()
+    }
+    #[cfg(windows)]
+    {
+        let mut file = File::open(path).ok()?;
+        let mut s = String::with_capacity(256);
+        file.by_ref()
+            .take(READ_TO_STRING_MAX as u64 + 1)
+            .read_to_string(&mut s)
+            .ok()?;
+        (s.len() <= READ_TO_STRING_MAX).then_some(s)
+    }
 }
 
 /// Why [`read_regular_file_capped`] refused a file.
@@ -1009,6 +1221,13 @@ pub fn read_first_line<P: AsRef<Path>>(path: P) -> Option<String> {
         let c_path = CString::new(raw).ok()?;
         read_small_file_uninit(&c_path, &mut buf)?
     };
+    // A full buffer without a newline may be a truncated first line;
+    // re-read whole (capped, non-blocking) instead of returning a
+    // silently cut value.
+    if bytes.len() == 4096 && find_byte(bytes, b'\n').is_none() {
+        let content = read_to_string(path)?;
+        return Some(content.lines().next()?.trim().to_string());
+    }
     let end = find_byte(bytes, b'\n').unwrap_or(bytes.len());
     let line = std::str::from_utf8(&bytes[..end]).ok()?.trim();
     Some(line.to_string())
@@ -1029,8 +1248,16 @@ pub fn read_small_file_uninit<'a, const N: usize>(
     let mut file = File::open(path).ok()?;
     let ptr = buf.as_mut_ptr() as *mut u8;
     let dest = unsafe { std::slice::from_raw_parts_mut(ptr, N) };
-    let n = file.read(dest).ok()?;
-    (n > 0).then_some(&dest[..n])
+    let mut filled = 0usize;
+    while filled < N {
+        match file.read(&mut dest[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    (filled > 0).then_some(&dest[..filled])
 }
 
 /// How byte sizes are rendered (`[units]` in the config).
@@ -1165,7 +1392,12 @@ pub fn meminfo_bytes() -> Option<&'static [u8]> {
     CACHE
         .get_or_init(|| {
             let mut buf = std::mem::MaybeUninit::<[u8; 4096]>::uninit();
-            read_small_file_uninit(c"/proc/meminfo", &mut buf).map(|b| b.to_vec())
+            match read_small_file_uninit(c"/proc/meminfo", &mut buf) {
+                Some(b) if b.len() < 4096 => Some(b.to_vec()),
+                // Full buffer: a truncated meminfo would silently
+                // drop the swap fields at the end; read it whole.
+                _ => read_to_string("/proc/meminfo").map(String::into_bytes),
+            }
         })
         .as_deref()
 }
@@ -1386,12 +1618,12 @@ pub fn read_line_at(dirfd: i32, name: &[u8], suffix: &[u8], out: &mut [u8]) -> O
     }
     let mut buf = std::mem::MaybeUninit::<[u8; 1024]>::uninit();
     let ptr = buf.as_mut_ptr() as *mut u8;
-    let n = read_fd(fd, ptr, 1024);
+    let n = read_fd_full(fd, ptr, 1024);
     close_fd(fd);
-    if n <= 0 {
+    if n == 0 {
         return None;
     }
-    let bytes = unsafe { std::slice::from_raw_parts(ptr, n as usize) };
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, n) };
     let end = find_byte(bytes, b'\n').unwrap_or(bytes.len());
     let line = &bytes[..end];
     let start = line
@@ -1947,24 +2179,12 @@ pub fn read_file_bytes(path: &[u8], buf: &mut [u8]) -> Option<usize> {
     read_file_at(libc::AT_FDCWD, path, b"", buf)
 }
 
-/// Split `XDG_DATA_DIRS` once per process (empty components dropped,
-/// duplicates removed keeping first occurrence, invalid UTF-8 treated
-/// as unset to match the previous `env::var` callers).
+/// Split `XDG_DATA_DIRS` once per process. Relative components are
+/// ignored per the XDG spec (see [`xdg_dirs_bytes`]); invalid UTF-8
+/// is treated as unset to match the previous `env::var` callers.
 pub fn xdg_data_dirs() -> &'static [Vec<u8>] {
     static CACHE: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| {
-        let mut dirs: Vec<Vec<u8>> = Vec::new();
-        if let Some(raw) = env_bytes(c"XDG_DATA_DIRS")
-            && std::str::from_utf8(raw).is_ok()
-        {
-            for part in raw.split(|&b| b == b':') {
-                if !part.is_empty() && !dirs.iter().any(|d| d == part) {
-                    dirs.push(part.to_vec());
-                }
-            }
-        }
-        dirs
-    })
+    CACHE.get_or_init(|| xdg_dirs_bytes(c"XDG_DATA_DIRS"))
 }
 
 // --- Shared collector snapshots -------------------------------------------
@@ -2287,6 +2507,22 @@ pub struct NetIface {
     pub name: String,
     dirfd: i32,
     state: std::sync::OnceLock<Option<String>>,
+    flags: std::sync::OnceLock<Option<u32>>,
+}
+
+/// Whether an interface counts as up for display/traffic purposes.
+/// `operstate` alone is not enough: tunnel devices (WireGuard, tun)
+/// report `unknown` while fully up, and the old `starts_with('u')`
+/// check counted every `unknown` device including administratively
+/// down ones. `unknown` therefore needs the `IFF_UP` flag bit;
+/// `dormant` (e.g. Wi-Fi power save / 802.1X pending) is up but not
+/// passing traffic yet, so it is not counted either.
+pub fn iface_is_up(operstate: Option<&str>, flags: Option<u32>) -> bool {
+    match operstate {
+        Some("up") => true,
+        Some("unknown") => flags.is_some_and(|f| f & 0x1 != 0), // IFF_UP
+        _ => false,
+    }
 }
 
 impl NetIface {
@@ -2299,6 +2535,22 @@ impl NetIface {
                     .map(|n| String::from_utf8_lossy(&line[..n]).into_owned())
             })
             .as_deref()
+    }
+
+    /// `IFF_*` flags from `/sys/class/net/<iface>/flags` (hex).
+    #[cfg(unix)]
+    pub fn flags(&self) -> Option<u32> {
+        *self.flags.get_or_init(|| {
+            let mut line = [0u8; 64];
+            let n = read_line_at(self.dirfd, self.name.as_bytes(), b"/flags", &mut line)?;
+            let text = std::str::from_utf8(&line[..n]).ok()?.trim();
+            u32::from_str_radix(text.strip_prefix("0x").unwrap_or(text), 16).ok()
+        })
+    }
+
+    #[cfg(unix)]
+    pub fn is_up(&self) -> bool {
+        iface_is_up(self.operstate(), self.flags())
     }
 }
 
@@ -2315,6 +2567,7 @@ pub fn net_ifaces() -> &'static [NetIface] {
                     name: String::from_utf8_lossy(name).into_owned(),
                     dirfd,
                     state: std::sync::OnceLock::new(),
+                    flags: std::sync::OnceLock::new(),
                 });
                 true
             });
@@ -2498,7 +2751,7 @@ pub fn gtk_settings() -> &'static GtkSettings {
         };
         let mut icon_rank = 0usize;
         let mut font_rank = 0usize;
-        if let Some(xdg) = env_bytes(c"XDG_CONFIG_HOME").filter(|s| !s.is_empty()) {
+        if let Some(xdg) = xdg_dir_bytes(c"XDG_CONFIG_HOME") {
             for gtk in [b"gtk-4.0/settings.ini".as_slice(), b"gtk-3.0/settings.ini"] {
                 // Font ranks follow the same XDG-first order as
                 // icon/theme; the font collector historically only
@@ -2534,8 +2787,9 @@ pub fn gtk_settings() -> &'static GtkSettings {
                 icon_rank += 1;
             }
         }
-        if let Some(dirs) = env_bytes(c"XDG_CONFIG_DIRS").filter(|s| !s.is_empty()) {
-            for dir in dirs.split(|&b| b == b':') {
+        {
+            for dir in &xdg_dirs_bytes(c"XDG_CONFIG_DIRS") {
+                let dir = dir.as_slice();
                 for gtk in [b"gtk-4.0/settings.ini".as_slice(), b"gtk-3.0/settings.ini"] {
                     add(
                         join(dir, gtk),
@@ -2672,7 +2926,7 @@ pub fn qt_settings() -> &'static QtSettings {
     CACHE.get_or_init(|| {
         // Config dirs in XDG order, as byte paths like gtk_settings.
         let mut dirs: Vec<Vec<u8>> = Vec::with_capacity(2);
-        if let Some(xdg) = env_bytes(c"XDG_CONFIG_HOME").filter(|s| !s.is_empty()) {
+        if let Some(xdg) = xdg_dir_bytes(c"XDG_CONFIG_HOME") {
             dirs.push(xdg.to_vec());
         }
         if let Some(home) = env_bytes(c"HOME").filter(|s| !s.is_empty()) {
@@ -3104,7 +3358,7 @@ pub fn meminfo() -> Option<&'static MemInfo> {
                     if !seen[slot]
                         && let Some(num) = parse_u64_bytes(&line[skip..])
                     {
-                        *field = num * 1024;
+                        *field = num.saturating_mul(1024);
                         seen[slot] = true;
                     }
                 }
@@ -3225,7 +3479,11 @@ pub fn loadavg_bytes() -> Option<&'static [u8]> {
             #[cfg(linux_like)]
             {
                 let mut buf = [0u8; 128];
-                read_small_file(c"/proc/loadavg", &mut buf).map(Box::from)
+                match read_small_file(c"/proc/loadavg", &mut buf) {
+                    Some(b) if b.len() < 128 => Some(Box::from(b)),
+                    _ => read_to_string("/proc/loadavg")
+                        .map(|s| s.into_bytes().into_boxed_slice()),
+                }
             }
             #[cfg(windows)]
             {
@@ -3254,9 +3512,15 @@ pub fn cpu_online_bytes() -> Option<&'static [u8]> {
             #[cfg(linux_like)]
             {
                 let mut buf = [0u8; 4096];
-                read_small_file(c"/sys/devices/system/cpu/online", &mut buf)
-                    .filter(|bytes| bytes.ends_with(b"\n"))
-                    .map(Box::from)
+                match read_small_file(c"/sys/devices/system/cpu/online", &mut buf) {
+                    Some(b) if b.len() < 4096 && b.ends_with(b"\n") => Some(Box::from(b)),
+                    // Many-core machines overflow the stack buffer;
+                    // the old completeness check then reported no
+                    // online CPUs at all instead of reading whole.
+                    _ => read_to_string("/sys/devices/system/cpu/online")
+                        .filter(|s| s.ends_with('\n'))
+                        .map(|s| s.into_bytes().into_boxed_slice()),
+                }
             }
         })
         .as_deref()
@@ -3437,6 +3701,10 @@ pub fn read_file_at_cow<'a>(
     if fd < 0 {
         return None;
     }
+    if fd_is_fifo(fd) {
+        close_fd(fd);
+        return None;
+    }
     let mut filled = 0usize;
     while filled < buf.len() {
         let n = read_fd(fd, buf[filled..].as_mut_ptr(), buf.len() - filled);
@@ -3462,6 +3730,10 @@ pub fn read_file_at_cow<'a>(
     let mut content = Vec::with_capacity(buf.len() * 2);
     content.extend_from_slice(buf);
     loop {
+        if content.len() > READ_TO_STRING_MAX {
+            close_fd(fd);
+            return None;
+        }
         if content.len() == content.capacity() {
             content.reserve(content.capacity());
         }
