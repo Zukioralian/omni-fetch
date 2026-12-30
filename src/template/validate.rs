@@ -1,6 +1,7 @@
 use super::{
-    Conditional, Filter, MAX_CONDITIONAL_DEPTH, Syntax, TemplateEngine, arithmetic_operator,
-    call_head, conditional_token, expression_end, pipeline_separator, size_number, split_top_level,
+    Conditional, Filter, MAX_CALL_DEPTH, MAX_CONDITIONAL_DEPTH, Syntax, TemplateEngine,
+    arithmetic_operator, call_head, conditional_token, expression_end, pipeline_separator,
+    size_number, split_top_level,
 };
 
 pub(super) fn template(mut source: &str) -> Result<(), String> {
@@ -69,6 +70,7 @@ pub(super) fn template(mut source: &str) -> Result<(), String> {
 }
 
 fn expression(mut expr: &str) -> Result<(), String> {
+    let mut call_depth = 0usize;
     loop {
         if expr.is_empty() {
             return Err("empty expression".into());
@@ -110,6 +112,10 @@ fn expression(mut expr: &str) -> Result<(), String> {
                 let Some(base) = base else {
                     return Err(format!("function '{name}' needs an input argument"));
                 };
+                call_depth += 1;
+                if call_depth > MAX_CALL_DEPTH {
+                    return Err("function calls nested too deeply".into());
+                }
                 // A pipeline evaluates its primary directly, but the first
                 // argument of a generic call starts a new full expression.
                 expr = base;
@@ -361,13 +367,13 @@ pub(super) fn variables(template: &str) -> Vec<String> {
         let Ok(end) = expression_end(rest, true) else {
             break;
         };
-        collect_variables(rest[..end].trim(), &mut out);
+        collect_variables(rest[..end].trim(), &mut out, 0);
         rest = &rest[end + 1..];
     }
     out
 }
 
-fn collect_variables(expr: &str, out: &mut Vec<String>) {
+fn collect_variables(expr: &str, out: &mut Vec<String>, depth: usize) {
     if expr.is_empty() || expr.starts_with(['\'', '"']) {
         return;
     }
@@ -382,7 +388,7 @@ fn collect_variables(expr: &str, out: &mut Vec<String>) {
     if let Some(separator) = pipeline_separator(expr) {
         let mut stages = split_top_level(expr, separator);
         if let Some(primary) = stages.next() {
-            collect_variables(primary, out);
+            collect_variables(primary, out, depth);
         }
         return;
     }
@@ -398,7 +404,9 @@ fn collect_variables(expr: &str, out: &mut Vec<String>) {
             _ => {
                 let first =
                     super::split_top_level_once(inner, b',').map_or(inner, |(first, _)| first);
-                collect_variables(first.trim(), out);
+                if depth < MAX_CALL_DEPTH {
+                    collect_variables(first.trim(), out, depth + 1);
+                }
                 return;
             }
         }

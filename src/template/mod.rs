@@ -23,6 +23,14 @@ const MAX_REPLACE_RESULT: usize = 64 * 1024;
 /// rendering, so a pathological config cannot grow an unbounded stack.
 pub(crate) const MAX_CONDITIONAL_DEPTH: usize = 64;
 
+/// Deepest generic-call nesting (`upper(upper(…(name)))`) the
+/// renderer evaluates and the checker accepts. The generic call form
+/// recurses on its first argument, so without a cap a pathological
+/// config template overflows the stack; past the cap the checker
+/// reports it and the renderer leaves the expression as literal
+/// text, like other malformed templates.
+pub(crate) const MAX_CALL_DEPTH: usize = 32;
+
 /// One conditional marker inside a template: `{?var}` / `{/var}` open
 /// a block, `{?}` / `{/}` close the innermost open block of the same
 /// kind. The syntax is exact — no spaces inside the braces — so the
@@ -411,7 +419,7 @@ impl<'e> TemplateEngine<'e> {
             let start = i + 1;
             let end = start + expression_end(&template[start..], false).unwrap_or(len - start);
             let expr = template[start..end].trim();
-            result.push_str(&self.eval_expr(expr, vars));
+            result.push_str(&self.eval_expr(expr, vars, 0));
             last = if end < len { end + 1 } else { end }; // skip '}'
         }
         if last < len {
@@ -469,7 +477,7 @@ impl<'e> TemplateEngine<'e> {
                 Some(Err(())) => return None,
                 None => {
                     if inactive == 0 {
-                        result.push_str(&self.eval_expr(raw_expr.trim(), vars));
+                        result.push_str(&self.eval_expr(raw_expr.trim(), vars, 0));
                     }
                 }
             }
@@ -484,7 +492,12 @@ impl<'e> TemplateEngine<'e> {
         Some(result)
     }
 
-    fn eval_expr<'a>(&self, expr: &'a str, vars: &'a FastMap<String, String>) -> Cow<'a, str> {
+    fn eval_expr<'a>(
+        &self,
+        expr: &'a str,
+        vars: &'a FastMap<String, String>,
+        depth: usize,
+    ) -> Cow<'a, str> {
         // 1. Color codes and attributes
         match expr {
             "red" => return Cow::Borrowed("\x1b[31m"),
@@ -518,7 +531,7 @@ impl<'e> TemplateEngine<'e> {
                     expr == "bar_color",
                 ))
             } else {
-                self.eval_primary(expr, vars)
+                self.eval_primary(expr, vars, depth)
             };
         };
         let mut stages = split_top_level(expr, separator);
@@ -530,7 +543,7 @@ impl<'e> TemplateEngine<'e> {
             return Cow::Owned(self.render_custom_bar(pct, stages, primary == "bar_color"));
         }
 
-        let mut current_val = self.eval_primary(primary, vars);
+        let mut current_val = self.eval_primary(primary, vars, depth);
 
         for stage in stages {
             let (name, args) = call_head(stage)
@@ -542,7 +555,12 @@ impl<'e> TemplateEngine<'e> {
         current_val
     }
 
-    fn eval_primary<'a>(&self, expr: &'a str, vars: &'a FastMap<String, String>) -> Cow<'a, str> {
+    fn eval_primary<'a>(
+        &self,
+        expr: &'a str,
+        vars: &'a FastMap<String, String>,
+        depth: usize,
+    ) -> Cow<'a, str> {
         if let Some((name, rest)) = call_head(expr)
             && let Some(inner) = rest.strip_suffix(')')
         {
@@ -580,7 +598,11 @@ impl<'e> TemplateEngine<'e> {
                 Some((first, extra)) => (first, Some(extra)),
                 None => (inner, None),
             };
-            let base = self.eval_expr(first.trim(), vars);
+            if depth >= MAX_CALL_DEPTH {
+                // Too deeply nested: literal text, no recursion.
+                return Cow::Borrowed(expr);
+            }
+            let base = self.eval_expr(first.trim(), vars, depth + 1);
             return self.apply_filter(base, name, extra, vars);
         }
 
@@ -1415,5 +1437,34 @@ mod tests {
             render("{used + 1 GiB}", &[("used", "1.00 GiB")]),
             "2.00 GiB"
         );
+    }
+
+    #[test]
+    fn deeply_nested_calls_do_not_overflow() {
+        // Moderate nesting still evaluates.
+        assert_eq!(
+            render("{upper(lower(upper(name)))}", &[("name", "AbC")]),
+            "ABC"
+        );
+        // Pathological nesting: no stack overflow, the expression
+        // past the depth cap stays literal, and the checker says why.
+        let deep = format!("{{{}name{}}}", "upper(".repeat(10_000), ")".repeat(10_000));
+        let rendered = render(&deep, &[("name", "abc")]);
+        assert!(
+            rendered.to_ascii_lowercase().contains("upper("),
+            "literal fallback: {rendered:.80}"
+        );
+        let error = validate(&deep).expect_err("too deep must be diagnosed");
+        assert!(error.contains("nested too deeply"), "{error}");
+        // Variable collection over the same template also terminates.
+        let _ = template_variables(&deep);
+        // Exactly at the cap evaluates; one past it does not.
+        let at_cap = format!(
+            "{{{}name{}}}",
+            "upper(".repeat(MAX_CALL_DEPTH),
+            ")".repeat(MAX_CALL_DEPTH)
+        );
+        assert_eq!(render(&at_cap, &[("name", "abc")]), "ABC");
+        assert_eq!(validate(&at_cap), Ok(()));
     }
 }
