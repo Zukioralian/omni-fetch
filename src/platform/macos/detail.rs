@@ -23,27 +23,40 @@ pub(super) fn containers() -> Collected {
     crate::modules::detail::containers::collect()
 }
 
+/// `proc_listpids` returns bytes written, capped at the buffer size:
+/// a return that exactly fills the buffer may be truncated (the
+/// common case once a Mac passes 512 processes), so only a return
+/// with a spare slot proves the list is complete. `None` = grow and
+/// retry; `Some(0)` = the call failed.
+pub(super) fn pid_count_or_grow(returned: i32, capacity: usize) -> Option<usize> {
+    if returned <= 0 {
+        return Some(0);
+    }
+    let count = returned as usize / size_of::<i32>();
+    (count < capacity).then_some(count)
+}
+
 pub(super) fn list_pids(buf: &mut Vec<i32>) -> usize {
     if buf.len() < 512 {
         buf.resize(512, 0);
     }
     loop {
-        let n = unsafe {
-            proc_listpids(
-                PROC_ALL_PIDS,
-                0,
-                buf.as_mut_ptr().cast(),
-                (buf.len() * size_of::<i32>()) as i32,
-            )
-        };
-        if n <= 0 {
+        let Ok(bytes) = i32::try_from(buf.len() * size_of::<i32>()) else {
             return 0;
+        };
+        let n = unsafe { proc_listpids(PROC_ALL_PIDS, 0, buf.as_mut_ptr().cast(), bytes) };
+        match pid_count_or_grow(n, buf.len()) {
+            Some(count) => return count,
+            None => {
+                // Doubling also absorbs processes spawned between
+                // the two calls. The cap is far above any real pid
+                // table; hitting it means the return is nonsense.
+                let Some(grown) = buf.len().checked_mul(2).filter(|&len| len <= 1 << 20) else {
+                    return 0;
+                };
+                buf.resize(grown, 0);
+            }
         }
-        let need = n as usize / size_of::<i32>();
-        if need <= buf.len() {
-            return need;
-        }
-        buf.resize(need + 64, 0);
     }
 }
 
@@ -102,7 +115,11 @@ pub(crate) fn top(_budget: usize) -> Collected {
             ("rss", formatted),
             ("rss_bytes", best_rss.to_string()),
             ("top", display),
-            ("count", count.to_string()),
+            // Zero entries pad the pid list; they are not processes.
+            (
+                "count",
+                pids[..count].iter().filter(|&&p| p > 0).count().to_string(),
+            ),
         ],
     )
 }

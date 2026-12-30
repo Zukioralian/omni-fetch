@@ -188,17 +188,12 @@ pub(super) fn initsystem() -> Collected {
 }
 
 pub(super) fn security() -> Collected {
-    // csr_config: 0 means SIP fully enabled. Missing sysctl still
-    // reports SIP as the macOS default.
-    let sip = match sysctl_i32(c"kern.sip") {
-        Some(0) => "SIP disabled",
-        Some(_) => "SIP",
-        None => match sysctl_u64(c"kern.secure_kernel") {
-            Some(0) => "SIP disabled",
-            _ => "SIP",
-        },
-    };
-    display_only(sip.into())
+    // The kernel's active CSR config is the only honest source:
+    // config 0 is SIP fully enabled, CSR_DISABLE_FLAGS is disabled,
+    // anything else is partial. When it cannot be read the module
+    // is unavailable instead of claiming SIP is on.
+    let config = csr_active_config()?;
+    display_only(sip_label(config).into())
 }
 
 // ---------------------------------------------------------------------------

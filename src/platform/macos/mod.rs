@@ -195,6 +195,49 @@ mod tests {
     }
 
     #[test]
+    fn sip_label_from_csr_config() {
+        assert_eq!(super::sip_label(0), "SIP");
+        // csrutil disable: CSR_DISABLE_FLAGS, with and without the
+        // Apple-internal bit (0x10) and unauthenticated-root (0x800).
+        assert_eq!(super::sip_label(0x7f), "SIP disabled");
+        assert_eq!(super::sip_label(0x67), "SIP disabled");
+        assert_eq!(super::sip_label(0x867), "SIP disabled");
+        // Partial configs are not "SIP" and not fully disabled.
+        assert_eq!(super::sip_label(0x02), "SIP partially disabled");
+        assert_eq!(super::sip_label(0x800), "SIP partially disabled");
+    }
+
+    #[test]
+    fn pid_list_exactly_full_buffer_grows() {
+        // 512 pids in a 512-slot buffer may be truncated: grow.
+        assert_eq!(super::pid_count_or_grow(512 * 4, 512), None);
+        assert_eq!(super::pid_count_or_grow(1024 * 4, 1024), None);
+        // A spare slot proves the list is complete.
+        assert_eq!(super::pid_count_or_grow(511 * 4, 512), Some(511));
+        assert_eq!(super::pid_count_or_grow(4, 512), Some(1));
+        assert_eq!(super::pid_count_or_grow(0, 512), Some(0));
+        assert_eq!(super::pid_count_or_grow(-1, 512), Some(0));
+    }
+
+    #[test]
+    fn netio_counts_only_physical_up_interfaces() {
+        let up = libc::IFF_UP;
+        assert!(super::netio_counted("en0", up));
+        assert!(super::netio_counted("en5", up | libc::IFF_RUNNING));
+        assert!(!super::netio_counted("en0", 0));
+        assert!(!super::netio_counted("lo0", up | libc::IFF_LOOPBACK));
+        for virtual_iface in [
+            "awdl0", "llw0", "utun3", "bridge0", "gif0", "stf0", "anpi1", "ap1", "p2p0", "vmenet0",
+            "vlan0", "bond0",
+        ] {
+            assert!(
+                !super::netio_counted(virtual_iface, up),
+                "{virtual_iface} must not be counted"
+            );
+        }
+    }
+
+    #[test]
     fn version_maps_to_codename() {
         assert_eq!(macos_codename("26.6.2"), Some("Tahoe"));
         assert_eq!(macos_codename("15.2"), Some("Sequoia"));

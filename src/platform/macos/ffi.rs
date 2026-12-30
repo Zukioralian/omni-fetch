@@ -482,6 +482,47 @@ pub fn sysctl_i32(name: &CStr) -> Option<i32> {
     (rc == 0 && len > 0).then_some(v)
 }
 
+/// Active CSR (SIP) configuration from the kernel, via the libSystem
+/// `csr_get_active_config` wrapper around the csrctl syscall. There
+/// is no `kern.sip` sysctl, and `kern.secure_kernel` says nothing
+/// about SIP, so neither can stand in for this. `None` when the
+/// symbol or the call fails: the caller must not guess a state.
+pub(super) fn csr_active_config() -> Option<u32> {
+    static FN: OnceLock<Option<unsafe extern "C" fn(*mut u32) -> i32>> = OnceLock::new();
+    let f = FN.get_or_init(|| unsafe {
+        let h = dlopen_fw(c"/usr/lib/libSystem.B.dylib");
+        if h.is_null() {
+            None
+        } else {
+            dlsym_fn(h, c"csr_get_active_config")
+        }
+    });
+    let mut config = 0u32;
+    match f {
+        Some(f) if unsafe { f(&mut config) } == 0 => Some(config),
+        _ => None,
+    }
+}
+
+/// SIP state for a CSR config bitmask (`sys/csr.h`). Zero means every
+/// protection is on. `csrutil disable` sets CSR_DISABLE_FLAGS
+/// (untrusted kexts, unrestricted FS, task_for_pid, kernel debugger,
+/// Apple internal, unrestricted dtrace, unrestricted NVRAM); the
+/// internal bit is not required to call SIP disabled, since a config
+/// without it still lifts every user-facing protection. Anything in
+/// between is a partial/custom configuration, which `csrutil status`
+/// reports as unknown rather than enabled.
+pub(super) fn sip_label(config: u32) -> &'static str {
+    const CSR_DISABLE_FLAGS: u32 = 0x01 | 0x02 | 0x04 | 0x08 | 0x20 | 0x40;
+    if config == 0 {
+        "SIP"
+    } else if config & CSR_DISABLE_FLAGS == CSR_DISABLE_FLAGS {
+        "SIP disabled"
+    } else {
+        "SIP partially disabled"
+    }
+}
+
 pub(super) fn hw_model() -> Option<&'static str> {
     static CACHE: OnceLock<Option<String>> = OnceLock::new();
     CACHE.get_or_init(|| sysctl_str(c"hw.model")).as_deref()
@@ -675,6 +716,17 @@ pub(super) fn iokit_scan(
         {
             row.insert("Class".into(), class.to_string());
         }
+        // Registry name: some facts live only there (a disk image's
+        // media is "Apple Disk Image Media" while its Product
+        // property is often absent).
+        let mut name_buf = [0u8; 128];
+        if unsafe { IORegistryEntryGetName(obj, name_buf.as_mut_ptr().cast()) } == KERN_SUCCESS
+            && let Some(n) = name_buf.iter().position(|&b| b == 0)
+            && let Ok(name) = std::str::from_utf8(&name_buf[..n])
+            && !name.is_empty()
+        {
+            row.insert("Registry Name".into(), name.to_string());
+        }
         for (key, cfkey) in &cfkeys {
             let prop = unsafe { IORegistryEntryCreateCFProperty(obj, *cfkey, alloc, 0) };
             if !prop.is_null() {
@@ -687,7 +739,14 @@ pub(super) fn iokit_scan(
             }
         }
         unsafe { IOObjectRelease(obj) };
-        if !row.is_empty() {
+        // A row carrying only Class/Registry Name does not satisfy a
+        // first_only scan: the first matching object often lacks the
+        // requested property while a later one has it, and stopping
+        // there made iokit_first report "absent" for present values.
+        let has_key = keys
+            .iter()
+            .any(|k| k.to_str().is_ok_and(|name| row.contains_key(name)));
+        if has_key || (!first_only && !row.is_empty()) {
             out.push(row);
             if first_only {
                 break;
