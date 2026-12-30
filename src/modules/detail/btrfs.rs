@@ -28,14 +28,14 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
         }
         let stat = unsafe { stat.assume_init() };
         // f_frsize/f_bsize are i64 on Linux x86_64, u64 on Android.
-        #[allow(clippy::useless_conversion)]
+        #[allow(clippy::useless_conversion, clippy::unnecessary_fallible_conversions)]
         #[cfg(target_os = "linux")]
         let block = if stat.f_frsize > 0 {
             u64::try_from(stat.f_frsize).unwrap_or(0)
         } else {
             u64::try_from(stat.f_bsize).unwrap_or(0)
         };
-        #[allow(clippy::useless_conversion)]
+        #[allow(clippy::useless_conversion, clippy::unnecessary_fallible_conversions)]
         #[cfg(not(target_os = "linux"))]
         let block = u64::try_from(stat.f_bsize).unwrap_or(0);
         let total = stat.f_blocks * block;
