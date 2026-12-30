@@ -448,10 +448,10 @@ fn prefetch(
             continue;
         }
         let ttl = cache_ttl(id);
-        // Non-volatile locals with no TTL (cpucache, gpu,
-        // physicaldisk) are cached without expiry on the inline
-        // path; check here too or prefetch would bypass that cache
-        // and recollect on every run. Volatile disk/top skip it.
+        // Non-volatile locals (cpucache without a TTL, gpu and
+        // physicaldisk with one) are cached on the inline path;
+        // check here too or prefetch would bypass that cache and
+        // recollect on every run. Volatile disk/top skip it.
         if id == "lm" || ttl.is_some() || !is_volatile(id) {
             // Decode metadata only when a `[format]` template needs
             // the raw variables; otherwise borrow the value.
@@ -605,6 +605,15 @@ fn is_volatile(id: &str) -> bool {
             // different LANG/LC_* must never be served (cache_ttl None
             // means no expiry, so volatile is the only safe class).
             | "locale"
+            // Working-directory / per-run content: git depends on
+            // where the process runs and on the checkout state,
+            // quote is random per run by design. Caching either as
+            // session-static served the first directory's branch
+            // (and the same quote) for the whole boot.
+            | "git" | "quote"
+            // The binary's own version: an upgrade mid-boot must not
+            // keep reporting the old release from the session cache.
+            | "version"
     )
 }
 
@@ -625,7 +634,8 @@ fn negative_cache_ttl(id: &str) -> Option<u64> {
         // runtimes, GTK font/wallpaper and the audio server. All can
         // appear (hotplug, session start, daemon start), so the same
         // one-minute bound as the peripherals above.
-        | "board" | "touchpad" | "lm" | "font" | "wallpaper" | "audioserver"
+        | "board" | "touchpad" | "lm" | "font" | "wallpaper" | "audioserver" | "monitor"
+        | "sound" | "npu" | "physicaldisk" | "btrfs" | "zpool" | "codec" | "wmtheme"
         // Session/visual absence: proving there is no WM costs a
         // /proc scan, theme/icons/cursor/de re-open their candidate
         // files. A graphical session started meanwhile shows up
@@ -658,11 +668,33 @@ fn negative_cache_ttl(id: &str) -> Option<u64> {
 fn cache_ttl(id: &str) -> Option<u64> {
     match id {
         "publicip" | "weather" => Some(3600),
-        "packages" | "devenv" => Some(900),
-        "theme" | "icons" | "cursor" | "wallpaper" | "wm" | "de" => Some(300),
-        "display" | "resolution" | "displayserver" | "bluetooth" | "bluetoothradio" | "gamepad"
-        | "mouse" | "keyboard" | "camera" | "dns" => Some(60),
+        "packages" => Some(900),
+        // Toolchains appear/disappear without touching a tracked
+        // package database (rustup, nvm, manual installs).
+        "devenv" => Some(300),
+        // Session/visual state and hotpluggable hardware: a theme
+        // switch, a new monitor, an eGPU, a USB disk or a started
+        // audio server must show up within a minute, not at the
+        // next reboot. Positive entries used to be eternal for
+        // several of these while their negative entries expired
+        // in 60 s — the asymmetry hid plugged-in hardware forever.
+        "theme" | "icons" | "cursor" | "wallpaper" | "wm" | "de" | "wmtheme" | "font"
+        | "display" | "resolution" | "displayserver" | "bluetooth" | "bluetoothradio"
+        | "gamepad" | "mouse" | "keyboard" | "camera" | "touchpad" | "monitor" | "sound"
+        | "audioserver" | "physicaldisk" | "btrfs" | "zpool" => Some(60),
+        // PCI-class hardware and sensor/codec stacks: eGPU and
+        // driver changes are rare, and these collectors scan sysfs,
+        // so five minutes bounds staleness without re-scanning on
+        // every run. LSM mode and the EFI boot entry can also
+        // change mid-boot.
+        "gpu" | "gpudriver" | "npu" | "vulkan" | "opengl" | "opencl" | "codec" | "lm"
+        | "security" | "bootmgr" => Some(300),
+        "dns" => Some(30),
         "powerprofile" | "localip" | "netadapter" | "containers" | "users" => Some(30),
+        // Everything else is boot-static hardware identity (os,
+        // kernel, host, board, bios, chassis, tpm, cpu, cpucache,
+        // physicalmemory, initsystem): the cache's boot-epoch check
+        // already invalidates it across reboots.
         _ => None,
     }
 }
@@ -2806,6 +2838,68 @@ mod tests {
         let mut cfg = config("preset = imaginary\nmodules = [os]\n");
         let (mods, _) = select_modules(None, None, false, false, &mut cfg);
         assert_eq!(mods, ["os"]);
+    }
+
+    #[test]
+    fn every_module_is_volatile_ttl_or_boot_static() {
+        // Boot-static identity is the only class allowed an eternal
+        // (no-TTL) cache entry. Anything session-, directory- or
+        // hotplug-dependent must be volatile or carry a TTL, or the
+        // first value of the boot is served until reboot.
+        const BOOT_STATIC: &[&str] = &[
+            "os",
+            "kernel",
+            "initsystem",
+            "host",
+            "board",
+            "bios",
+            "tpm",
+            "chassis",
+            "cpu",
+            "cpucache",
+            "physicalmemory",
+            // Layout/custom placeholders never collect.
+            "title",
+            "separator",
+            "break",
+            "colors",
+            "custom",
+        ];
+        for module in crate::modules::ALL_MODULES {
+            let id = module.id;
+            assert!(
+                is_volatile(id) || cache_ttl(id).is_some() || BOOT_STATIC.contains(&id),
+                "{id} would be cached forever"
+            );
+            assert!(
+                !(is_volatile(id) && cache_ttl(id).is_some()),
+                "{id} is both volatile and TTL-cached"
+            );
+        }
+        // The historical eternal-cache bugs, named explicitly.
+        for id in ["git", "quote", "version"] {
+            assert!(is_volatile(id), "{id} must never be cached");
+        }
+        for id in [
+            "battery",
+            "display",
+            "dns",
+            "localip",
+            "netadapter",
+            "wifi",
+            "monitor",
+            "sound",
+            "touchpad",
+            "gpu",
+            "physicaldisk",
+            "font",
+            "wmtheme",
+        ] {
+            assert!(
+                is_volatile(id) || cache_ttl(id).is_some_and(|ttl| ttl <= 300),
+                "{id} needs a short TTL or volatile"
+            );
+        }
     }
 
     #[test]
