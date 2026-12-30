@@ -160,6 +160,6 @@ Ports are planned one operating system per patch release. This is a plan, not a 
 | 0.2.10 | ReactOS, mostly for fun |
 | 0.2.11 | Plan 9 / 9front, mostly for fun |
 | 0.2.12 | AROS, mostly for fun. Classic AmigaOS will be tried if it proves practical. If it does not, the release will say plainly that it was tested on AROS and that classic AmigaOS is not guaranteed to work. Reports, issues, and pull requests from Amiga users are welcome |
-| 0.3.0 | The next larger update, after the ports |
+| 0.3.0 | The next larger update, after the ports. The denser the forest, the if else if else |
 
 The main optimization work targets Linux. Other systems may get no deep optimization at all. That may change in later releases if omni-fetch picks up users who can test those systems on real hardware and in their own setups. Without that testing, guessing at fast paths would be theatre.
