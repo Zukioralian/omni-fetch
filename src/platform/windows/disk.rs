@@ -72,9 +72,9 @@ fn disk_at(root: &str) -> Option<String> {
     }
     let used = total.saturating_sub(free);
     let pct = ((used as u128 * 100) / total as u128) as u64;
-    let mount = root.trim_end_matches('\\');
+    let mount = mount_label(root);
     Some(format!(
-        "{mount}: {} / {} ({}%)",
+        "{mount} {} / {} ({}%)",
         utils::format_bytes(used),
         utils::format_bytes(total),
         pct
@@ -317,4 +317,32 @@ fn offset_str(buf: &[u8], off: u32) -> Option<&str> {
     let rest = &buf[off as usize..];
     let end = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
     std::str::from_utf8(&rest[..end]).ok()
+}
+
+/// Row label for a volume root or a configured folder, colon
+/// included. A drive root already ends in a colon (`C:\` ->
+/// `C:`); appending the separator colon unconditionally gave
+/// `C::`. A folder path gets the separator colon after the
+/// whole path (`E:\\Games:`), as a Linux mount point does.
+fn mount_label(root: &str) -> String {
+    let trimmed = root.trim_end_matches('\\');
+    let trimmed = if trimmed.is_empty() { root } else { trimmed };
+    if trimmed.ends_with(':') {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}:")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mount_label;
+
+    #[test]
+    fn mount_label_keeps_one_drive_colon() {
+        assert_eq!(mount_label("C:\\"), "C:");
+        assert_eq!(mount_label("D:"), "D:");
+        assert_eq!(mount_label("E:\\Games\\"), "E:\\Games:");
+        assert_eq!(mount_label("\\\\server\\share\\"), "\\\\server\\share:");
+    }
 }
