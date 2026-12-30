@@ -15,6 +15,7 @@ PROJECT="omni-fetch"
 ALIAS="fetch"
 CRATE="omni-fetch-rs"
 GITHUB_USER="Zukioralian"
+TERMUX_PREFIX="${PREFIX:-}"
 PREFIX="${HOME:-.}/.local/bin"
 PREFIX_SET=0
 MODE=""
@@ -175,12 +176,27 @@ mkdir -p "$PREFIX" || { err "cannot create $PREFIX"; exit 1; }
 OS=$(uname -s)
 ARCH=$(uname -m)
 TARGET=""
-case "$OS/$ARCH" in
-    Linux/x86_64|Linux/amd64)    TARGET="x86_64-unknown-linux-musl" ;;
-    Linux/aarch64|Linux/arm64)   TARGET="aarch64-unknown-linux-musl" ;;
-    Darwin/x86_64)               TARGET="x86_64-apple-darwin" ;;
-    Darwin/arm64)                TARGET="aarch64-apple-darwin" ;;
+# Android reports Linux from uname. Termux sets $PREFIX under
+# com.termux; plain Android shells have /system/build.prop.
+IS_ANDROID=0
+case "$TERMUX_PREFIX" in
+    *com.termux*) IS_ANDROID=1 ;;
 esac
+if [ "$IS_ANDROID" = 0 ] && [ -f /system/build.prop ]; then
+    IS_ANDROID=1
+fi
+if [ "$IS_ANDROID" = 1 ]; then
+    case "$ARCH" in
+        aarch64|arm64) TARGET="aarch64-linux-android" ;;
+    esac
+else
+    case "$OS/$ARCH" in
+        Linux/x86_64|Linux/amd64)    TARGET="x86_64-unknown-linux-musl" ;;
+        Linux/aarch64|Linux/arm64)   TARGET="aarch64-unknown-linux-musl" ;;
+        Darwin/x86_64)               TARGET="x86_64-apple-darwin" ;;
+        Darwin/arm64)                TARGET="aarch64-apple-darwin" ;;
+    esac
+fi
 
 download() { # download URL DEST
     if command -v curl >/dev/null 2>&1; then
@@ -200,16 +216,18 @@ install_release() { # project
         err "$_proj: no prebuilt archive for $OS/$ARCH, try --from-source"
         return 1
     fi
-    # Release assets keep the old omnifetch-* names.
     case "$TARGET" in
-        x86_64-unknown-linux-musl)  _asset="omnifetch-linux-x86_64-musl-stable.tar.gz" ;;
-        aarch64-apple-darwin)       _asset="omnifetch-macos-aarch64.tar.gz" ;;
+        x86_64-unknown-linux-musl)  _asset="omni-fetch-linux-x86_64-musl-stable.tar.gz" ;;
+        aarch64-unknown-linux-musl) _asset="omni-fetch-linux-aarch64-musl-stable.tar.gz" ;;
+        aarch64-apple-darwin)       _asset="omni-fetch-macos-aarch64.tar.gz" ;;
+        x86_64-apple-darwin)        _asset="omni-fetch-macos-x86_64.tar.gz" ;;
+        aarch64-linux-android)      _asset="omni-fetch-android-aarch64.tar.gz" ;;
         *)
             err "omni-fetch: no release archive for $TARGET, try --from-source or --from-crates"
             return 1
             ;;
     esac
-    _bin_names="omnifetch omni-fetch"
+    _bin_names="omni-fetch"
 
     _url="https://github.com/$GITHUB_USER/$_proj/releases/latest/download/$_asset"
     _tmp=$(mktemp -d) || return 1
