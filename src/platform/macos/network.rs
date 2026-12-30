@@ -58,39 +58,28 @@ pub(super) fn netadapter() -> Collected {
     }
 }
 
+/// An SSID worth printing. macOS redacts the SSID without location
+/// permission and IORegistry can carry placeholder values; neither
+/// is a network name.
+pub(super) fn valid_ssid(ssid: &str) -> bool {
+    let ssid = ssid.trim();
+    !ssid.is_empty()
+        && !ssid.eq_ignore_ascii_case("<redacted>")
+        && !ssid.eq_ignore_ascii_case("redacted")
+        && ssid != "<unknown ssid>"
+}
+
 pub(super) fn wifi() -> Collected {
-    // SSID via IO80211 / AppleBCMWLAN. Best-effort: interface name only
-    // when the SSID is not in IORegistry (common in VMs).
-    let ssid =
-        iokit_first(c"IO80211Interface", c"SSID").or_else(|| iokit_first(c"Airport", c"SSID"));
-    if let Some(ssid) = ssid {
-        return with_vars(ssid.clone(), &[("ssid", ssid)]);
-    }
-    unsafe {
-        let mut ifap: *mut libc::ifaddrs = ptr::null_mut();
-        if libc::getifaddrs(&mut ifap) != 0 || ifap.is_null() {
-            return None;
-        }
-        let mut found = None;
-        let mut cur = ifap;
-        while !cur.is_null() {
-            let ifa = &*cur;
-            if !ifa.ifa_name.is_null() {
-                let name = CStr::from_ptr(ifa.ifa_name).to_string_lossy();
-                if name.starts_with("en") && (ifa.ifa_flags as i32 & libc::IFF_UP) != 0 {
-                    found = Some(name.into_owned());
-                    break;
-                }
-            }
-            cur = ifa.ifa_next;
-        }
-        libc::freeifaddrs(ifap);
-        found.filter(|n| n == "en0").map(|n| {
-            let mut vars = FastMap::new();
-            vars.insert("ssid".into(), n.clone());
-            (n, vars)
-        })
-    }
+    // SSID via IO80211 / AppleBCMWLAN registry properties. When it
+    // is not published (VMs, redaction, Ethernet-only Macs) the
+    // module is unavailable: the old fallback printed "en0" as if
+    // it were an SSID, which is wrong even when en0 is Wi-Fi and
+    // doubly wrong on Macs where en0 is Ethernet.
+    let ssid = iokit_first(c"IO80211Interface", c"SSID")
+        .or_else(|| iokit_first(c"Airport", c"SSID"))
+        .filter(|s| valid_ssid(s))?;
+    let ssid = ssid.trim().to_string();
+    with_vars(ssid.clone(), &[("ssid", ssid)])
 }
 
 /// `struct if_data64` from <net/if_var.h>: the 64-bit counterpart of

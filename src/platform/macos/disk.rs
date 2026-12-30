@@ -11,32 +11,50 @@ pub(super) fn disk(ctx: &CollectContext<'_>) -> Collected {
     )
 }
 
+/// Display name for a whole IOMedia: the Product/Model property
+/// when published, else the registry name with its " Media" suffix
+/// stripped ("APPLE SSD AP0512Z Media" -> "APPLE SSD AP0512Z"),
+/// else the BSD name. Generic registry names carry no model info.
+pub(super) fn physical_disk_name(product: &str, registry: &str, bsd: &str) -> String {
+    let product = product.trim();
+    if !product.is_empty() {
+        return product.to_string();
+    }
+    let registry = registry.trim();
+    let stripped = registry.strip_suffix(" Media").unwrap_or(registry).trim();
+    if !stripped.is_empty()
+        && stripped != "IOMedia"
+        && !stripped.starts_with("Container ")
+        && !(stripped.starts_with("disk") && stripped[4..].chars().all(|c| c.is_ascii_digit()))
+    {
+        return stripped.to_string();
+    }
+    if bsd.is_empty() {
+        "Disk".into()
+    } else {
+        bsd.to_string()
+    }
+}
+
 pub(super) fn physicaldisk() -> Collected {
     let rows = iokit_scan(
         c"IOMedia",
-        &[
-            c"BSD Name",
-            c"Size",
-            c"Whole",
-            c"Product",
-            c"Model",
-            c"Removable",
-        ],
+        &[c"BSD Name", c"Size", c"Whole", c"Product", c"Model"],
         true,
         false,
     );
     let mut parts = Vec::new();
+    let mut seen_bsd: Vec<String> = Vec::new();
     for row in rows {
         if !row.get("Whole").is_some_and(|w| w == "true" || w == "1") {
             continue;
         }
-        if row
-            .get("Removable")
-            .is_some_and(|r| r == "true" || r == "1")
+        let class = row.get("Class").map(String::as_str).unwrap_or("");
+        if class.contains("APFS")
+            || class.contains("CDMedia")
+            || class.contains("DVDMedia")
+            || class.contains("Optical")
         {
-            continue;
-        }
-        if row.get("Class").is_some_and(|c| c.contains("APFS")) {
             continue;
         }
         let product = row
@@ -44,17 +62,23 @@ pub(super) fn physicaldisk() -> Collected {
             .or_else(|| row.get("Model"))
             .map(String::as_str)
             .unwrap_or("");
+        let registry = row.get("Registry Name").map(String::as_str).unwrap_or("");
         // Disk images are synthesized from the real block device.
-        if product.to_ascii_lowercase().contains("disk image") {
+        // Product is often absent for them, so the registry name is
+        // checked too (same signal diskio uses).
+        if is_disk_image_label(product) || is_disk_image_label(registry) {
             continue;
         }
-        let name = if product.is_empty() {
-            row.get("BSD Name")
-                .cloned()
-                .unwrap_or_else(|| "Disk".into())
-        } else {
-            product.to_string()
-        };
+        // Removable media are still physical disks (external SSDs);
+        // they are included like on Linux/Windows.
+        let bsd = row.get("BSD Name").map(String::as_str).unwrap_or("");
+        if !bsd.is_empty() {
+            if seen_bsd.iter().any(|seen| seen == bsd) {
+                continue;
+            }
+            seen_bsd.push(bsd.to_string());
+        }
+        let name = physical_disk_name(product, registry, bsd);
         if let Some(sz) = row.get("Size").and_then(|s| s.parse::<u64>().ok()) {
             if sz == 0 {
                 continue;
@@ -70,7 +94,10 @@ pub(super) fn physicaldisk() -> Collected {
         None
     } else {
         let display = parts.join(", ");
-        with_vars(display.clone(), &[("name", display)])
+        with_vars(
+            display.clone(),
+            &[("disks", display.clone()), ("name", display)],
+        )
     }
 }
 

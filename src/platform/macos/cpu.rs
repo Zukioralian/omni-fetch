@@ -343,15 +343,54 @@ pub(super) fn cputemp() -> Collected {
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GpuKind {
+    Integrated,
+    Discrete,
+    Unknown,
+}
+
+/// Classify a Mac GPU by its IOKit product name: Intel/Apple parts
+/// are integrated, AMD/NVIDIA parts in Intel Macs are discrete
+/// (including eGPUs). Anything else stays unknown and is only
+/// hidden when both kinds are hidden.
+pub(super) fn gpu_kind(name: &str) -> GpuKind {
+    let name = name.to_ascii_lowercase();
+    if name.contains("intel") || name.contains("apple") {
+        GpuKind::Integrated
+    } else if name.contains("amd")
+        || name.contains("radeon")
+        || name.contains("nvidia")
+        || name.contains("geforce")
+        || name.contains("ati ")
+    {
+        GpuKind::Discrete
+    } else {
+        GpuKind::Unknown
+    }
+}
+
+pub(super) fn gpu_hidden(kind: GpuKind, hide_igpu: bool, hide_dgpu: bool) -> bool {
+    match kind {
+        GpuKind::Integrated => hide_igpu,
+        GpuKind::Discrete => hide_dgpu,
+        GpuKind::Unknown => hide_igpu && hide_dgpu,
+    }
+}
+
 pub(super) fn gpu(hide_igpu: bool, hide_dgpu: bool) -> Collected {
-    if hide_igpu && !hide_dgpu {
-        // Apple GPUs are integrated; honour hide-integrated.
+    if hide_igpu && hide_dgpu {
         return None;
     }
-    // Apple Silicon: the GPU name is the SoC brand. Skip IOKit on the
-    // default path so dyld never maps the framework.
+    // Apple Silicon: the GPU is integrated in the SoC and named by
+    // its brand. Skip IOKit on the default path so dyld never maps
+    // the framework.
     let mut names = if is_apple_silicon() {
+        if hide_igpu {
+            return None;
+        }
         cpu_brand()
+            .filter(|brand| brand.starts_with("Apple"))
             .map(|brand| vec![format!("{brand} GPU")])
             .unwrap_or_default()
     } else {
@@ -361,16 +400,20 @@ pub(super) fn gpu(hide_igpu: bool, hide_dgpu: bool) -> Collected {
         }
         names
     };
-    if names.is_empty()
-        && let Some(brand) = cpu_brand()
-    {
-        names.push(format!("{brand} GPU"));
-    }
+    // No "<CPU brand> GPU" fallback on Intel: that invented a GPU
+    // named after the processor when IOKit had nothing to say.
+    names.retain(|name| !gpu_hidden(gpu_kind(name), hide_igpu, hide_dgpu));
+    names.dedup();
     if names.is_empty() {
         return None;
     }
     let display = names.join(", ");
-    with_vars(display.clone(), &[("name", display)])
+    let kind = match names.first().map(|n| gpu_kind(n)) {
+        Some(GpuKind::Integrated) => "Integrated",
+        Some(GpuKind::Discrete) => "Discrete",
+        _ => "",
+    };
+    with_vars(display.clone(), &[("name", display), ("type", kind.into())])
 }
 
 pub(super) fn gpudriver() -> Collected {

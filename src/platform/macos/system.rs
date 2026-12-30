@@ -84,27 +84,50 @@ pub(super) fn board() -> Collected {
 }
 
 pub(super) fn bios() -> Collected {
-    let build = sysctl_str(c"kern.osversion")?;
-    let release = sysctl_str(c"kern.osproductversion").unwrap_or_default();
-    let display = if release.is_empty() {
-        format!("iBoot {build}")
-    } else {
-        format!("iBoot {release} ({build})")
+    // kern.osversion/osproductversion are the macOS build, not
+    // firmware; printing them as "iBoot <version> (<build>)" was a
+    // fabricated firmware version (and Intel Macs have no iBoot at
+    // all). The real system firmware version is the
+    // IOPlatformExpertDevice "firmware-version" property
+    // ("iBoot-…"/"mBoot-…" on Apple silicon, a dotted EFI version
+    // on Intel). Without it the module is unavailable.
+    let firmware = iokit_first(c"IOPlatformExpertDevice", c"firmware-version")?;
+    let firmware = firmware.trim().trim_end_matches('\0').trim();
+    if firmware.is_empty() {
+        return None;
+    }
+    let (kind, version) = match firmware.split_once('-') {
+        Some((kind @ ("iBoot" | "mBoot"), version)) if !version.is_empty() => {
+            (kind, version.to_string())
+        }
+        _ if is_apple_silicon() => ("iBoot", firmware.to_string()),
+        _ => ("UEFI", firmware.to_string()),
     };
+    let display = format!("Apple {kind} {version}");
     with_vars(
         display,
         &[
             ("vendor", "Apple".into()),
-            ("version", build.clone()),
+            ("version", version.clone()),
             ("date", String::new()),
-            ("firmware", build),
+            ("type", kind.into()),
+            ("release", version),
         ],
     )
 }
 
 pub(super) fn chassis() -> Collected {
     let model = hw_model().unwrap_or_default();
-    let name = chassis_from_model(model);
+    // Unknown identifier: an internal battery still proves a laptop
+    // (future MacBooks), but nothing proves a desktop, so that case
+    // stays unavailable instead of defaulting to "Desktop".
+    let name = chassis_from_model(model).or_else(|| {
+        if has_internal_battery() {
+            Some("Laptop")
+        } else {
+            None
+        }
+    })?;
     with_vars(
         name.into(),
         &[

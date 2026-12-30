@@ -111,6 +111,7 @@ pub(super) struct IokitApi {
     pub(super) ps_info: Option<unsafe extern "C" fn() -> CfTypeRef>,
     pub(super) ps_list: Option<unsafe extern "C" fn(CfTypeRef) -> CfTypeRef>,
     pub(super) ps_desc: Option<unsafe extern "C" fn(CfTypeRef, CfTypeRef) -> CfDictRef>,
+    pub(super) ps_adapter: Option<unsafe extern "C" fn() -> CfDictRef>,
     // Optional: only cputemp/diskio/brightness need these, and a missing
     // symbol must not take down the collectors above.
     pub(super) get_matching_service: Option<unsafe extern "C" fn(MachPort, CfDictRef) -> IoObject>,
@@ -150,6 +151,12 @@ pub(super) struct CgApi {
     pub(super) copy_mode: unsafe extern "C" fn(u32) -> *mut libc::c_void,
     pub(super) mode_hz: unsafe extern "C" fn(*mut libc::c_void) -> f64,
     pub(super) mode_release: unsafe extern "C" fn(*mut libc::c_void),
+    // Logical (points) and framebuffer (pixels) mode sizes. Optional
+    // so a missing symbol degrades to the points-only display.
+    pub(super) mode_width: Option<unsafe extern "C" fn(*mut libc::c_void) -> usize>,
+    pub(super) mode_height: Option<unsafe extern "C" fn(*mut libc::c_void) -> usize>,
+    pub(super) mode_pixel_width: Option<unsafe extern "C" fn(*mut libc::c_void) -> usize>,
+    pub(super) mode_pixel_height: Option<unsafe extern "C" fn(*mut libc::c_void) -> usize>,
 }
 
 pub(super) unsafe fn dlopen_fw(path: &CStr) -> *mut libc::c_void {
@@ -231,6 +238,7 @@ pub(super) fn iokit_api() -> Option<&'static IokitApi> {
             ps_info: dlsym_fn(h, c"IOPSCopyPowerSourcesInfo"),
             ps_list: dlsym_fn(h, c"IOPSCopyPowerSourcesList"),
             ps_desc: dlsym_fn(h, c"IOPSGetPowerSourceDescription"),
+            ps_adapter: dlsym_fn(h, c"IOPSCopyExternalPowerAdapterDetails"),
             get_matching_service: dlsym_fn(h, c"IOServiceGetMatchingService"),
             service_open: dlsym_fn(h, c"IOServiceOpen"),
             service_close: dlsym_fn(h, c"IOServiceClose"),
@@ -260,6 +268,10 @@ pub(super) fn cg_api() -> Option<&'static CgApi> {
             copy_mode: dlsym_fn(h, c"CGDisplayCopyDisplayMode")?,
             mode_hz: dlsym_fn(h, c"CGDisplayModeGetRefreshRate")?,
             mode_release: dlsym_fn(h, c"CGDisplayModeRelease")?,
+            mode_width: dlsym_fn(h, c"CGDisplayModeGetWidth"),
+            mode_height: dlsym_fn(h, c"CGDisplayModeGetHeight"),
+            mode_pixel_width: dlsym_fn(h, c"CGDisplayModeGetPixelWidth"),
+            mode_pixel_height: dlsym_fn(h, c"CGDisplayModeGetPixelHeight"),
         })
     })
     .as_ref()
@@ -422,6 +434,12 @@ pub(super) unsafe fn IOPSGetPowerSourceDescription(blob: CfTypeRef, ps: CfTypeRe
     iokit_api()
         .and_then(|a| a.ps_desc)
         .map(|f| f(blob, ps))
+        .unwrap_or(ptr::null())
+}
+pub(super) unsafe fn IOPSCopyExternalPowerAdapterDetails() -> CfDictRef {
+    iokit_api()
+        .and_then(|a| a.ps_adapter)
+        .map(|f| f())
         .unwrap_or(ptr::null())
 }
 
@@ -805,30 +823,32 @@ pub fn macos_codename(version: &str) -> Option<&'static str> {
     })
 }
 
-pub fn chassis_from_model(model: &str) -> &'static str {
-    let m = model.to_ascii_lowercase();
-    if m.contains("macbook") || m.contains("macbookair") || m.contains("macbookpro") {
-        "Laptop"
-    } else if m.contains("imac") {
-        "All in One"
-    } else if m.contains("macpro") || m.contains("macmini") || m.contains("macstudio") {
-        "Desktop"
-    } else if m.contains("virtual") || m.starts_with("vma") || m.contains("vmapple") {
-        "Virtual Machine"
-    } else {
-        "Desktop"
-    }
-}
-
+/// Product family for a hw.model identifier. Apple silicon Macs
+/// share the generic Mac<generation>,<variant> scheme across
+/// laptops, desktops and all-in-ones, so the family is only known
+/// for exact identifiers; a prefix guess would call most MacBooks
+/// desktops. Unknown identifiers return `None` and callers fall
+/// back to the raw identifier / other evidence instead of inventing
+/// a family.
 pub fn marketing_name(model: &str) -> Option<&'static str> {
-    // Compact table: identifier prefix -> marketing name. Unknown
-    // identifiers keep the raw hw.model string.
     Some(match model {
         "VirtualMac2,1" | "VirtualMac2,2" => "Apple Virtual Mac",
-        m if m.starts_with("Mac16,") => "Mac",
-        m if m.starts_with("Mac15,") => "Mac",
-        m if m.starts_with("Mac14,") => "Mac",
-        m if m.starts_with("Mac13,") => "Mac Studio",
+        // MacBook Air (M2/M3/M4/M5)
+        "Mac14,2" | "Mac14,15" | "Mac15,12" | "Mac15,13" | "Mac16,12" | "Mac16,13" | "Mac17,3"
+        | "Mac17,4" => "MacBook Air",
+        // MacBook Neo
+        "Mac17,5" => "MacBook Neo",
+        // MacBook Pro (M2/M3/M4/M5 generations)
+        "Mac14,5" | "Mac14,6" | "Mac14,7" | "Mac14,9" | "Mac14,10" | "Mac15,3" | "Mac15,6"
+        | "Mac15,7" | "Mac15,8" | "Mac15,9" | "Mac15,10" | "Mac15,11" | "Mac16,1" | "Mac16,5"
+        | "Mac16,6" | "Mac16,7" | "Mac16,8" | "Mac17,1" | "Mac17,2" | "Mac17,6" | "Mac17,7"
+        | "Mac17,8" | "Mac17,9" => "MacBook Pro",
+        // Mac mini (M2/M4), Mac Studio (M1/M2/M3/M4), Mac Pro (M2)
+        "Mac14,3" | "Mac14,12" | "Mac16,10" | "Mac16,11" => "Mac mini",
+        "Mac13,1" | "Mac13,2" | "Mac14,13" | "Mac14,14" | "Mac15,14" | "Mac16,9" => "Mac Studio",
+        "Mac14,8" => "Mac Pro",
+        // iMac (M3/M4)
+        "Mac15,4" | "Mac15,5" | "Mac16,2" | "Mac16,3" => "iMac",
         m if m.starts_with("MacBookPro") => "MacBook Pro",
         m if m.starts_with("MacBookAir") => "MacBook Air",
         m if m.starts_with("MacBook") => "MacBook",
@@ -837,6 +857,18 @@ pub fn marketing_name(model: &str) -> Option<&'static str> {
         m if m.starts_with("iMac") => "iMac",
         _ => return None,
     })
+}
+
+pub fn chassis_from_model(model: &str) -> Option<&'static str> {
+    if model.starts_with("VirtualMac") {
+        return Some("Virtual Machine");
+    }
+    match marketing_name(model)? {
+        "MacBook Air" | "MacBook Neo" | "MacBook Pro" | "MacBook" => Some("Laptop"),
+        "iMac" => Some("All in One"),
+        "Mac mini" | "Mac Studio" | "Mac Pro" => Some("Desktop"),
+        _ => None,
+    }
 }
 
 pub(super) fn count_dir_children(path: &CStr) -> usize {

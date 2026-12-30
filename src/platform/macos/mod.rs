@@ -255,13 +255,127 @@ mod tests {
 
     #[test]
     fn chassis_and_marketing_from_hw_model() {
-        assert_eq!(chassis_from_model("VirtualMac2,1"), "Virtual Machine");
-        assert_eq!(chassis_from_model("MacBookPro18,3"), "Laptop");
-        assert_eq!(chassis_from_model("Macmini9,1"), "Desktop");
-        assert_eq!(chassis_from_model("iMac21,1"), "All in One");
+        assert_eq!(chassis_from_model("VirtualMac2,1"), Some("Virtual Machine"));
+        assert_eq!(chassis_from_model("MacBookPro18,3"), Some("Laptop"));
+        assert_eq!(chassis_from_model("Macmini9,1"), Some("Desktop"));
+        assert_eq!(chassis_from_model("iMac21,1"), Some("All in One"));
+        // Generic Apple silicon identifiers: exact table, not prefix.
+        assert_eq!(chassis_from_model("Mac14,2"), Some("Laptop")); // Air M2
+        assert_eq!(chassis_from_model("Mac15,12"), Some("Laptop")); // Air M3
+        assert_eq!(chassis_from_model("Mac16,1"), Some("Laptop")); // Pro M4
+        assert_eq!(chassis_from_model("Mac16,10"), Some("Desktop")); // mini M4
+        assert_eq!(chassis_from_model("Mac16,9"), Some("Desktop")); // Studio
+        assert_eq!(chassis_from_model("Mac16,2"), Some("All in One")); // iMac
+        assert_eq!(chassis_from_model("Mac14,8"), Some("Desktop")); // Pro
+        // Unknown generation/variant: no invented Desktop.
+        assert_eq!(chassis_from_model("Mac99,1"), None);
+        assert_eq!(chassis_from_model("Mac16,99"), None);
+        assert_eq!(chassis_from_model(""), None);
         assert_eq!(marketing_name("VirtualMac2,1"), Some("Apple Virtual Mac"));
         assert_eq!(marketing_name("MacBookPro18,3"), Some("MacBook Pro"));
+        assert_eq!(marketing_name("Mac14,2"), Some("MacBook Air"));
+        assert_eq!(marketing_name("Mac16,11"), Some("Mac mini"));
+        assert_eq!(marketing_name("Mac99,1"), None);
         assert_eq!(marketing_name("UnknownBoard1,1"), None);
+    }
+
+    #[test]
+    fn display_mode_pixels_and_scale() {
+        // Retina: framebuffer pixels, logical points, 2x scale.
+        assert_eq!(
+            super::format_display_mode(3024, 1964, 1512, 982, 120.0),
+            "3024x1964 @ 120 Hz (1512x982 @ 2x)"
+        );
+        // Scaled mode: non-integer backing scale.
+        assert_eq!(
+            super::format_display_mode(2560, 1440, 2048, 1152, 60.0),
+            "2560x1440 @ 60 Hz (2048x1152 @ 1.25x)"
+        );
+        // Non-Retina: no scale suffix.
+        assert_eq!(
+            super::format_display_mode(1920, 1080, 1920, 1080, 60.0),
+            "1920x1080 @ 60 Hz"
+        );
+        assert_eq!(
+            super::format_display_mode(1920, 1080, 1920, 1080, 0.0),
+            "1920x1080"
+        );
+    }
+
+    #[test]
+    fn wifi_ssid_validation() {
+        assert!(super::valid_ssid("HomeNet"));
+        assert!(!super::valid_ssid(""));
+        assert!(!super::valid_ssid("  "));
+        assert!(!super::valid_ssid("<redacted>"));
+        assert!(!super::valid_ssid("<unknown ssid>"));
+    }
+
+    #[test]
+    fn battery_pct_and_status() {
+        assert_eq!(super::battery_pct(Some(85), Some(100)), Some(85));
+        assert_eq!(super::battery_pct(Some(1), Some(3)), Some(33));
+        assert_eq!(super::battery_pct(Some(2), Some(3)), Some(67));
+        // Calibration overshoot clamps instead of printing 104%.
+        assert_eq!(super::battery_pct(Some(104), Some(100)), Some(100));
+        assert_eq!(super::battery_pct(Some(0), Some(100)), Some(0));
+        assert_eq!(super::battery_pct(Some(85), None), Some(85));
+        assert_eq!(super::battery_pct(Some(4200), None), None);
+        assert_eq!(super::battery_pct(None, Some(100)), None);
+        assert_eq!(super::battery_status(true, false, "AC Power"), "Charging");
+        assert_eq!(super::battery_status(false, true, "AC Power"), "Full");
+        assert_eq!(super::battery_status(false, false, "AC Power"), "AC");
+        assert_eq!(
+            super::battery_status(false, false, "Battery Power"),
+            "Discharging"
+        );
+        assert_eq!(super::battery_status(false, false, ""), "Unknown");
+    }
+
+    #[test]
+    fn powerprofile_label_states() {
+        assert_eq!(super::powerprofile_label(Some(1), None), Some("Low Power"));
+        assert_eq!(
+            super::powerprofile_label(Some(0), Some(1)),
+            Some("High Power")
+        );
+        assert_eq!(super::powerprofile_label(Some(0), None), Some("Automatic"));
+        assert_eq!(super::powerprofile_label(None, None), None);
+        assert_eq!(super::powerprofile_label(Some(2), None), None);
+    }
+
+    #[test]
+    fn gpu_hide_filtering() {
+        use super::{GpuKind, gpu_hidden, gpu_kind};
+        assert_eq!(gpu_kind("Intel Iris Plus Graphics"), GpuKind::Integrated);
+        assert_eq!(gpu_kind("Apple M4 Pro GPU"), GpuKind::Integrated);
+        assert_eq!(gpu_kind("AMD Radeon Pro 5500M"), GpuKind::Discrete);
+        assert_eq!(gpu_kind("NVIDIA GeForce GT 750M"), GpuKind::Discrete);
+        assert_eq!(gpu_kind("Mystery Accelerator"), GpuKind::Unknown);
+        assert!(gpu_hidden(GpuKind::Integrated, true, false));
+        assert!(!gpu_hidden(GpuKind::Discrete, true, false));
+        assert!(gpu_hidden(GpuKind::Discrete, false, true));
+        assert!(!gpu_hidden(GpuKind::Integrated, false, true));
+        assert!(gpu_hidden(GpuKind::Unknown, true, true));
+        assert!(!gpu_hidden(GpuKind::Unknown, true, false));
+    }
+
+    #[test]
+    fn physical_disk_naming() {
+        assert_eq!(
+            super::physical_disk_name("APPLE SSD AP0512Z", "x Media", "disk0"),
+            "APPLE SSD AP0512Z"
+        );
+        assert_eq!(
+            super::physical_disk_name("", "APPLE SSD AP0512Z Media", "disk0"),
+            "APPLE SSD AP0512Z"
+        );
+        assert_eq!(super::physical_disk_name("", "disk0", "disk0"), "disk0");
+        assert_eq!(
+            super::physical_disk_name("", "Container disk3", "disk3"),
+            "disk3"
+        );
+        assert_eq!(super::physical_disk_name("", "", ""), "Disk");
     }
 
     fn test_ctx<'a>(

@@ -80,6 +80,37 @@ pub(super) fn brightness() -> Collected {
     with_vars(display, &[("pct", pct.to_string())])
 }
 
+/// One display mode as `pixels @ Hz`, plus the logical size and
+/// backing scale when they differ. CGDisplayPixelsWide/High return
+/// points despite the name, so a Retina panel used to report half
+/// its framebuffer; the mode's pixel size is the real resolution
+/// and the points size is what the scale applies to.
+pub(super) fn format_display_mode(
+    pixel_w: usize,
+    pixel_h: usize,
+    logical_w: usize,
+    logical_h: usize,
+    hz: f64,
+) -> String {
+    let mut out = format!("{pixel_w}x{pixel_h}");
+    if hz > 0.0 {
+        use std::fmt::Write;
+        let _ = write!(out, " @ {hz:.0} Hz");
+    }
+    if logical_w > 0 && logical_h > 0 && (logical_w != pixel_w || logical_h != pixel_h) {
+        let scale = pixel_w as f64 / logical_w as f64;
+        let scale = if (scale - scale.round()).abs() < 0.01 {
+            format!("{:.0}", scale.round())
+        } else {
+            let s = format!("{scale:.2}");
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        };
+        use std::fmt::Write;
+        let _ = write!(out, " ({logical_w}x{logical_h} @ {scale}x)");
+    }
+    out
+}
+
 pub(super) fn display_lines() -> Option<&'static str> {
     static CACHE: OnceLock<Option<String>> = OnceLock::new();
     CACHE
@@ -93,24 +124,40 @@ pub(super) fn display_lines() -> Option<&'static str> {
             }
             let mut parts = Vec::new();
             for id in ids.iter().copied().take(n as usize) {
-                let w = unsafe { (api.wide)(id) };
-                let h = unsafe { (api.high)(id) };
-                if w == 0 || h == 0 {
+                // Points, despite the names.
+                let logical_w = unsafe { (api.wide)(id) };
+                let logical_h = unsafe { (api.high)(id) };
+                if logical_w == 0 || logical_h == 0 {
                     continue;
                 }
                 let mode = unsafe { (api.copy_mode)(id) };
-                let hz = if mode.is_null() {
-                    0.0
-                } else {
-                    let r = unsafe { (api.mode_hz)(mode) };
+                let (mut pixel_w, mut pixel_h, mut hz) = (logical_w, logical_h, 0.0);
+                if !mode.is_null() {
+                    hz = unsafe { (api.mode_hz)(mode) };
+                    if let (Some(get_w), Some(get_h)) = (api.mode_width, api.mode_height) {
+                        let (w, h) = unsafe { (get_w(mode), get_h(mode)) };
+                        if w > 0 && h > 0 {
+                            // Mode points are authoritative; the
+                            // display-wide values can lag a mode
+                            // switch.
+                            pixel_w = w;
+                            pixel_h = h;
+                        }
+                    }
+                    if let (Some(get_pw), Some(get_ph)) =
+                        (api.mode_pixel_width, api.mode_pixel_height)
+                    {
+                        let (pw, ph) = unsafe { (get_pw(mode), get_ph(mode)) };
+                        if pw > 0 && ph > 0 {
+                            let logical = (pixel_w, pixel_h);
+                            parts.push(format_display_mode(pw, ph, logical.0, logical.1, hz));
+                            unsafe { (api.mode_release)(mode) };
+                            continue;
+                        }
+                    }
                     unsafe { (api.mode_release)(mode) };
-                    r
-                };
-                if hz > 0.0 {
-                    parts.push(format!("{w}x{h} @ {hz:.0} Hz"));
-                } else {
-                    parts.push(format!("{w}x{h}"));
                 }
+                parts.push(format_display_mode(pixel_w, pixel_h, pixel_w, pixel_h, hz));
             }
             (!parts.is_empty()).then(|| parts.join(", "))
         })
@@ -119,7 +166,14 @@ pub(super) fn display_lines() -> Option<&'static str> {
 
 pub(super) fn display() -> Collected {
     let display = display_lines()?.to_string();
-    with_vars(display.clone(), &[("resolution", display)])
+    with_vars(
+        display.clone(),
+        &[
+            ("display", display.clone()),
+            ("resolution", display.clone()),
+            ("res", display),
+        ],
+    )
 }
 
 pub(super) fn displayserver() -> Collected {
