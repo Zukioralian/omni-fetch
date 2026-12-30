@@ -1080,6 +1080,14 @@ fn should_warn_unavailable(
     explicit_selection && (warn_unavailable || !is_android || !android_unavailable(module_id))
 }
 
+/// Naming modules with `-m` and asking for `--show-errors` is a
+/// diagnostic run: recheck the collector instead of answering from
+/// the negative cache. Preset and default runs keep the cache, so
+/// their speed does not change.
+fn should_bypass_negative_cache(explicit_modules: bool, show_errors: bool) -> bool {
+    explicit_modules && show_errors
+}
+
 /// Turn a collected (or cache-fetched) result into a slot: formatted
 /// output or unavailable marker, plus the cache write and timing line
 /// to replay at flush time, in module order.
@@ -1750,7 +1758,9 @@ fn main() {
     // A preset (`--all` included) asks for the whole catalogue, so
     // known Android absences stay quiet there. Naming modules with
     // `-m`, or listing them in the config, keeps the warning.
-    let warn_unavailable = modules_arg.is_some() || preset_modules.is_none();
+    let explicit_modules = modules_arg.is_some();
+    let warn_unavailable = explicit_modules || preset_modules.is_none();
+    let bypass_negative_cache = should_bypass_negative_cache(explicit_modules, cfg.show_errors);
     let (mut modules_to_run, explicit_selection) = select_modules(
         modules_arg,
         preset_modules,
@@ -2285,8 +2295,10 @@ fn main() {
                 };
                 match cached {
                     Some(entry) => (Some(entry), None, false, None, None),
-                    None if negative_cache_ttl(mod_id)
-                        .is_some_and(|ttl| cache.negative_fresh_at(Some(index), mod_id, ttl)) =>
+                    None if !bypass_negative_cache
+                        && negative_cache_ttl(mod_id).is_some_and(|ttl| {
+                            cache.negative_fresh_at(Some(index), mod_id, ttl)
+                        }) =>
                     {
                         let reason = cfg.show_errors.then(|| {
                             std::borrow::Cow::Owned(format!(
@@ -2895,6 +2907,23 @@ mod tests {
         // `--all` on Android: explicit preset, warn_unavailable off.
         assert!(!should_warn_unavailable(true, false, "battery", true));
         assert!(!should_warn_unavailable(true, false, "wm", true));
+        // Environment-dependent rows stay quiet in `--all` too: a
+        // Termux install without $EDITOR, readable DNS properties, a
+        // git checkout or dev tools is not a broken collector.
+        for id in ["editor", "dns", "git", "devenv"] {
+            assert!(
+                !should_warn_unavailable(true, false, id, true),
+                "{id} warned in an Android preset"
+            );
+            assert!(
+                should_warn_unavailable(true, true, id, true),
+                "{id} lost its explicit -m warning"
+            );
+            assert!(
+                should_warn_unavailable(true, false, id, false),
+                "{id} lost its preset warning off Android"
+            );
+        }
         // Naming the module with `-m` keeps the warning.
         assert!(should_warn_unavailable(true, true, "battery", true));
         // Modules Android can collect still warn in a preset.
@@ -2903,6 +2932,18 @@ mod tests {
         assert!(should_warn_unavailable(true, false, "battery", false));
         // A non-explicit selection never warns.
         assert!(!should_warn_unavailable(false, true, "battery", true));
+    }
+
+    #[test]
+    fn explicit_show_errors_bypasses_negative_cache() {
+        // `-m display --show-errors` rechecks the collector and
+        // reports the real reason, not a cache skip.
+        assert!(should_bypass_negative_cache(true, true));
+        // Naming modules without diagnostics keeps the cache.
+        assert!(!should_bypass_negative_cache(true, false));
+        // `--all --show-errors` and default runs keep it too.
+        assert!(!should_bypass_negative_cache(false, true));
+        assert!(!should_bypass_negative_cache(false, false));
     }
 
     #[test]

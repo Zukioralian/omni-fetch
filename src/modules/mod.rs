@@ -1088,9 +1088,11 @@ pub fn available_on_host(id: &str) -> bool {
     (!linux_only(id) || cfg!(target_os = "linux")) && (!unix_only(id) || cfg!(unix))
 }
 
-/// Modules with no honest Android source for an unprivileged app, or
-/// whose only source is a direct sysfs file that SELinux may deny.
-/// They stay in the registry and still collect when a direct path is
+/// Modules with no honest Android source for an unprivileged app,
+/// whose only source is a direct sysfs file that SELinux may deny,
+/// or whose value depends on what the Termux environment happens to
+/// provide (`$EDITOR`, DNS properties, a git checkout, dev tools).
+/// They stay in the registry and still collect when a source is
 /// readable; the list only keeps preset runs (`--all`) from warning
 /// about every known absence. An explicit `-m` selection and
 /// `--show-errors` still report them.
@@ -1144,6 +1146,10 @@ pub fn android_unavailable(id: &str) -> bool {
             | "containers"
             | "media"
             | "player"
+            | "editor"
+            | "dns"
+            | "git"
+            | "devenv"
     )
 }
 
@@ -1306,6 +1312,10 @@ mod tests {
             "wm",
             "wifi",
             "media",
+            "editor",
+            "dns",
+            "git",
+            "devenv",
         ] {
             assert!(android_unavailable(id), "{id}");
         }
@@ -1319,10 +1329,6 @@ mod tests {
             "terminal",
             "locale",
             "netadapter",
-            "dns",
-            "editor",
-            "git",
-            "devenv",
             "command",
             "custom",
         ] {
