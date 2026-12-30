@@ -17,62 +17,72 @@ fn get_cpu_model_cpuid() -> Option<String> {
         }
     }
 
-    let s = std::str::from_utf8(&brand).ok()?.trim_matches('\0').trim();
-    (!s.is_empty()).then(|| s.to_owned())
-}
-
-#[cfg(not(target_arch = "x86_64"))]
-#[cfg(target_arch = "x86_64")]
-fn get_cpu_model_cpuid() -> Option<String> {
-    let max_ext: u32;
-    unsafe {
-        core::arch::asm!(
-            "mov {tmp:r}, rbx",
-            "cpuid",
-            "xchg {tmp:r}, rbx",
-            tmp = out(reg) _,
-            inout("eax") 0x8000_0000u32 => max_ext,
-            lateout("ecx") _,
-            lateout("edx") _,
-            options(nostack, preserves_flags)
-        );
-    }
-    if max_ext < 0x8000_0004 {
-        return None;
-    }
-    let mut brand = [0u8; 48];
-    for (i, leaf) in (0x8000_0002u32..=0x8000_0004u32).enumerate() {
-        let (eax, ebx, ecx, edx): (u32, u32, u32, u32);
-        unsafe {
-            core::arch::asm!(
-                "mov {tmp:r}, rbx",
-                "cpuid",
-                "xchg {tmp:r}, rbx",
-                tmp = out(reg) ebx,
-                inout("eax") leaf => eax,
-                lateout("ecx") ecx,
-                lateout("edx") edx,
-                options(nostack, preserves_flags)
-            );
-        }
-        let off = i * 16;
-        brand[off..off + 4].copy_from_slice(&eax.to_le_bytes());
-        brand[off + 4..off + 8].copy_from_slice(&ebx.to_le_bytes());
-        brand[off + 8..off + 12].copy_from_slice(&ecx.to_le_bytes());
-        brand[off + 12..off + 16].copy_from_slice(&edx.to_le_bytes());
-    }
-    let end = brand.iter().position(|&b| b == 0).unwrap_or(brand.len());
-    let s = std::str::from_utf8(&brand[..end]).ok()?.trim();
-    if s.is_empty() {
-        None
-    } else {
-        Some(s.to_string())
-    }
+    let s = std::str::from_utf8(&brand).ok()?.trim_matches('\0');
+    let s = crate::utils::sanitize_external_text(s);
+    (!s.is_empty()).then_some(s)
 }
 
 #[cfg(not(target_arch = "x86_64"))]
 fn get_cpu_model_cpuid() -> Option<String> {
     None
+}
+
+
+/// Human name for an ARM `CPU implementer`/`CPU part` pair from
+/// /proc/cpuinfo. Most arm64 kernels print no `model name` at all,
+/// so without this the module was simply unavailable on ARM64.
+/// Unknown parts fall back to the implementer name plus the part
+/// code, which is still more useful than nothing.
+fn arm_part_name(implementer: u64, part: u64) -> Option<String> {
+    let known = match (implementer, part) {
+        (0x41, 0xd03) => "ARM Cortex-A53",
+        (0x41, 0xd04) => "ARM Cortex-A35",
+        (0x41, 0xd05) => "ARM Cortex-A55",
+        (0x41, 0xd07) => "ARM Cortex-A57",
+        (0x41, 0xd08) => "ARM Cortex-A72",
+        (0x41, 0xd09) => "ARM Cortex-A73",
+        (0x41, 0xd0a) => "ARM Cortex-A75",
+        (0x41, 0xd0b) => "ARM Cortex-A76",
+        (0x41, 0xd0c) => "ARM Neoverse-N1",
+        (0x41, 0xd0d) => "ARM Cortex-A77",
+        (0x41, 0xd40) => "ARM Neoverse-V1",
+        (0x41, 0xd41) => "ARM Cortex-A78",
+        (0x41, 0xd44) => "ARM Cortex-X1",
+        (0x41, 0xd46) => "ARM Cortex-A510",
+        (0x41, 0xd47) => "ARM Cortex-A710",
+        (0x41, 0xd48) => "ARM Cortex-X2",
+        (0x41, 0xd49) => "ARM Neoverse-N2",
+        (0x41, 0xd4d) => "ARM Cortex-A715",
+        (0x41, 0xd4e) => "ARM Cortex-X3",
+        (0x51, 0x800..=0x805) => "Qualcomm Kryo",
+        (0x51, 0xc00) => "Qualcomm Falkor",
+        (0x51, 0xc01) => "Qualcomm Saphira",
+        _ => {
+            let vendor = match implementer {
+                0x41 => "ARM",
+                0x42 => "Broadcom",
+                0x43 => "Cavium",
+                0x4e => "NVIDIA",
+                0x50 => "APM",
+                0x51 => "Qualcomm",
+                0x53 => "Samsung",
+                0x56 => "Marvell",
+                0x61 => "Apple",
+                0x66 => "Faraday",
+                0x69 => "Intel",
+                0xc0 => "Ampere",
+                _ => return None,
+            };
+            return Some(format!("{vendor} (part 0x{part:03x})"));
+        }
+    };
+    Some(known.to_string())
+}
+
+fn parse_hex_field(line: &[u8]) -> Option<u64> {
+    let pos = line.iter().position(|&b| b == b':')?;
+    let value = std::str::from_utf8(&line[pos + 1..]).ok()?.trim();
+    u64::from_str_radix(value.strip_prefix("0x").unwrap_or(value), 16).ok()
 }
 
 struct CpuInfo {
@@ -89,9 +99,12 @@ fn parse_cpuinfo(content: &str) -> CpuInfo {
 /// splitting every line on ':' (the flags line alone is ~1 KiB per CPU).
 fn parse_cpuinfo_bytes(content: &[u8]) -> CpuInfo {
     let mut model = None;
+    let mut hardware = None;
     let mut mhz = None;
     let mut seen: Vec<(u32, u32)> = Vec::new();
     let mut physical_id = 0;
+    let mut implementer: Option<u64> = None;
+    let mut arm_parts: Vec<(u64, u64)> = Vec::new();
 
     for line in content.split(|&b| b == b'\n') {
         let Some(&first) = line.first() else { continue };
@@ -100,7 +113,30 @@ fn parse_cpuinfo_bytes(content: &[u8]) -> CpuInfo {
                 if let Some(pos) = line.iter().position(|&b| b == b':')
                     && let Ok(value) = std::str::from_utf8(&line[pos + 1..])
                 {
-                    model = Some(value.trim().to_owned());
+                    let value = crate::utils::sanitize_external_text(value);
+                    if !value.is_empty() {
+                        model = Some(value);
+                    }
+                }
+            }
+            b'H' if hardware.is_none() && line.starts_with(b"Hardware") => {
+                if let Some(pos) = line.iter().position(|&b| b == b':')
+                    && let Ok(value) = std::str::from_utf8(&line[pos + 1..])
+                {
+                    let value = crate::utils::sanitize_external_text(value);
+                    if !value.is_empty() {
+                        hardware = Some(value);
+                    }
+                }
+            }
+            b'C' if line.starts_with(b"CPU implementer") => {
+                implementer = parse_hex_field(line);
+            }
+            b'C' if line.starts_with(b"CPU part") => {
+                if let (Some(imp), Some(part)) = (implementer, parse_hex_field(line))
+                    && !arm_parts.contains(&(imp, part))
+                {
+                    arm_parts.push((imp, part));
                 }
             }
             b'c' if line.starts_with(b"cpu MHz") => {
@@ -108,7 +144,11 @@ fn parse_cpuinfo_bytes(content: &[u8]) -> CpuInfo {
                     && let Some(pos) = line.iter().position(|&b| b == b':')
                     && let Ok(value) = std::str::from_utf8(&line[pos + 1..])
                 {
-                    mhz = value.trim().parse::<f64>().ok();
+                    mhz = value
+                        .trim()
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|v| v.is_finite() && (50.0..=12000.0).contains(v));
                 }
             }
             b'c' if line.starts_with(b"core id") => {
@@ -131,6 +171,20 @@ fn parse_cpuinfo_bytes(content: &[u8]) -> CpuInfo {
             _ => {}
         }
     }
+
+    // ARM64 fallback chain: distinct core types (big.LITTLE shows
+    // both clusters), then the SoC `Hardware` string.
+    let model = model.or_else(|| {
+        let names: Vec<String> = arm_parts
+            .iter()
+            .filter_map(|&(imp, part)| arm_part_name(imp, part))
+            .collect();
+        if names.is_empty() {
+            hardware
+        } else {
+            Some(names.join(" + "))
+        }
+    });
 
     CpuInfo {
         model,
@@ -169,6 +223,7 @@ fn read_khz(path: &[u8]) -> Option<f64> {
     crate::utils::parse_u64_exact(trimmed)
         .map(|v| v as f64)
         .or_else(|| std::str::from_utf8(trimmed).ok()?.parse::<f64>().ok())
+        .filter(|khz| khz.is_finite() && (50_000.0..=12_000_000.0).contains(khz))
 }
 
 /// Pure topology decision, split out for tests. `smt_threads` and
@@ -240,35 +295,16 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
         model
     })?;
 
-    #[cfg(all(linux_like, target_arch = "x86_64"))]
-    let cores = unsafe {
-        let mut mask: libc::cpu_set_t = std::mem::zeroed();
-        let ret: isize;
-        core::arch::asm!(
-            "syscall",
-            in("rax") 204isize, // SYS_sched_getaffinity
-            in("rdi") 0isize,   // pid 0 = current thread
-            in("rsi") std::mem::size_of::<libc::cpu_set_t>(),
-            in("rdx") &mut mask as *mut _ as usize,
-            lateout("rax") ret,
-            lateout("rcx") _,
-            lateout("r11") _,
-            options(nostack, preserves_flags)
-        );
-        if ret > 0 {
-            let slice = std::slice::from_raw_parts((&raw const mask).cast::<u8>(), ret as usize);
-            slice
-                .iter()
-                .map(|byte| byte.count_ones() as usize)
-                .sum::<usize>()
-                .max(1)
-        } else {
-            libc::sysconf(libc::_SC_NPROCESSORS_ONLN).max(1) as usize
-        }
+    // Thread count is the online CPU count, not this process's
+    // affinity mask: `taskset -c 0 omni-fetch` used to report a
+    // 1-thread machine. Affinity is only the fallback when sysconf
+    // cannot answer.
+    let online = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
+    let cores = if online > 0 {
+        online as usize
+    } else {
+        crate::utils::affinity_cores().max(1)
     };
-
-    #[cfg(not(all(linux_like, target_arch = "x86_64")))]
-    let cores = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }.max(1) as usize;
     let mut cores_buf = [0u8; 24];
     let cores_s = crate::utils::u64_to_ascii(cores as u64, &mut cores_buf);
     let mut display = String::with_capacity(model.len() + 2 + cores_s.len() + 9);
@@ -347,8 +383,11 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
             .unwrap_or_else(|| read_cpuinfo().map(|info| info.physical_cores).unwrap_or(0)),
     };
     if physical == 0 {
-        physical = cores.div_ceil(2).max(1);
+        // No topology data (typical ARM64): assume one thread per
+        // core instead of inventing SMT by halving the count.
+        physical = cores;
     }
+    physical = physical.min(cores).max(1);
     vars.insert("pcores".into(), physical.to_string());
     vars.insert("layout".into(), format!("{}c/{}t", physical, cores));
 
@@ -431,6 +470,41 @@ mod tests {
         assert_eq!(info.model.as_deref(), Some("Example CPU"));
         assert_eq!(info.mhz, Some(2400.5));
         assert_eq!(info.physical_cores, 3);
+    }
+
+    #[test]
+    fn arm64_model_from_implementer_and_part() {
+        // Typical arm64 cpuinfo: no model name at all.
+        let info = parse_cpuinfo(
+            "processor\t: 0\nCPU implementer\t: 0x41\nCPU part\t: 0xd03\n\
+             processor\t: 1\nCPU implementer\t: 0x41\nCPU part\t: 0xd03\n",
+        );
+        assert_eq!(info.model.as_deref(), Some("ARM Cortex-A53"));
+        // big.LITTLE: both clusters, deduplicated.
+        let info = parse_cpuinfo(
+            "CPU implementer : 0x41\nCPU part : 0xd41\n\
+             CPU implementer : 0x41\nCPU part : 0xd05\n\
+             CPU implementer : 0x41\nCPU part : 0xd41\n",
+        );
+        assert_eq!(
+            info.model.as_deref(),
+            Some("ARM Cortex-A78 + ARM Cortex-A55")
+        );
+        // Unknown part still names the vendor; Hardware is the
+        // last fallback; an explicit model name wins over both.
+        let info = parse_cpuinfo("CPU implementer : 0x41\nCPU part : 0xfff\n");
+        assert_eq!(info.model.as_deref(), Some("ARM (part 0xfff)"));
+        let info = parse_cpuinfo("Hardware : BCM2835\n");
+        assert_eq!(info.model.as_deref(), Some("BCM2835"));
+        let info = parse_cpuinfo(
+            "model name : Example\nCPU implementer : 0x41\nCPU part : 0xd03\n",
+        );
+        assert_eq!(info.model.as_deref(), Some("Example"));
+        // Empty/escape-laden model names do not win.
+        let info = parse_cpuinfo(
+            "model name : \x1b[31m\nmodel name : Real CPU\n",
+        );
+        assert_eq!(info.model.as_deref(), Some("Real CPU"));
     }
 
     #[test]
