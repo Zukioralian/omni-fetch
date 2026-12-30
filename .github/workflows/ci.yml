@@ -368,12 +368,13 @@ jobs:
           - name: linux-riscv64-musl-stable
             toolchain: stable
             target: riscv64gc-unknown-linux-musl
-            # cosf lives in libm on riscv64 musl; other targets
-            # resolve it from libc/compiler-rt.
-            rustflags: "-C link-arg=-lm"
-            linker_pkg: gcc-riscv64-linux-gnu
+            # Unlike aarch64/armv7 musl, riscv64 musl does not
+            # default to crt-static: without it the GNU cross
+            # linker pulls dynamic glibc and cosf stays undefined.
+            # rust-lld + crt-static links the self-contained musl.
+            rustflags: "-C target-feature=+crt-static"
             linker_env: CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_LINKER
-            linker_bin: riscv64-linux-gnu-gcc
+            linker_bin: rust-lld
           - name: linux-armv7-musl-stable
             toolchain: stable
             target: armv7-unknown-linux-musleabihf
@@ -403,9 +404,11 @@ jobs:
           fi
 
       - name: Install cross linker
-        if: matrix.linker_pkg
+        if: matrix.linker_env
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq "${{ matrix.linker_pkg }}"
+          if [ -n "${{ matrix.linker_pkg }}" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq "${{ matrix.linker_pkg }}"
+          fi
           echo "${{ matrix.linker_env }}=${{ matrix.linker_bin }}" >> "$GITHUB_ENV"
 
       - name: Cache cargo
