@@ -20,6 +20,7 @@ pub(super) fn os() -> Collected {
     .filter(|s| !s.is_empty());
     let product = product_from_registry
         .clone()
+        .map(|name| corrected_product_name(&name, ver.build))
         .unwrap_or_else(|| windows_product_name(&ver).to_string());
     let display_version = reg_sz(
         HKEY_LOCAL_MACHINE,
@@ -171,9 +172,9 @@ pub(super) fn bios() -> Collected {
 }
 
 pub(super) fn chassis() -> Collected {
-    let name = parse_smbios()
-        .and_then(|s| s.chassis.clone())
-        .unwrap_or_else(|| "Desktop".into());
+    // No SMBIOS chassis record means unknown, not "Desktop":
+    // laptops without the record were misreported as desktops.
+    let name = parse_smbios().and_then(|s| s.chassis.clone())?;
     with_vars(
         name.clone(),
         &[
@@ -191,7 +192,9 @@ pub(super) fn chassis() -> Collected {
 
 pub(super) fn tpm() -> Collected {
     if reg_open(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services\TPM").is_some() {
-        display_only("TPM 2.0".into())
+        // The service key proves a TPM driver is registered, not its
+        // spec version; claiming 2.0 for a 1.2 part was a guess.
+        display_only("TPM".into())
     } else {
         None
     }
@@ -342,13 +345,10 @@ pub(super) fn version() -> Collected {
 }
 
 pub(super) fn bootmgr() -> Collected {
-    let mut kind = 0u32;
-    let name = if unsafe { GetFirmwareType(&mut kind) } != 0 && kind == FIRMWARE_TYPE_UEFI {
-        "Windows Boot Manager"
-    } else {
-        "Windows Boot Manager (BIOS)"
-    };
-    display_only(name.into())
+    // The firmware type does not change the boot manager's name,
+    // and a failed GetFirmwareType does not prove legacy BIOS,
+    // so no "(BIOS)" suffix is guessed here.
+    display_only("Windows Boot Manager".into())
 }
 
 pub(super) fn security() -> Collected {
@@ -366,4 +366,46 @@ pub(super) fn security() -> Collected {
     } else {
         "Windows Defender".into()
     })
+}
+
+/// The registry `ProductName` still says "Windows 10 ..." on
+/// Windows 11 (Microsoft never updated the string); the build
+/// number is the discriminator: 22000+ is Windows 11. Server
+/// product names ("Windows Server 2022") carry no "Windows 10"
+/// and pass through untouched, as does a real Windows 10 build.
+fn corrected_product_name(product: &str, build: u32) -> String {
+    if build >= 22000 {
+        product.replacen("Windows 10", "Windows 11", 1)
+    } else {
+        product.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::corrected_product_name;
+
+    #[test]
+    fn product_name_follows_build_not_registry_string() {
+        assert_eq!(
+            corrected_product_name("Windows 10 Pro", 26100),
+            "Windows 11 Pro"
+        );
+        assert_eq!(
+            corrected_product_name("Windows 10 Home", 22000),
+            "Windows 11 Home"
+        );
+        assert_eq!(
+            corrected_product_name("Windows 10 Pro", 19045),
+            "Windows 10 Pro"
+        );
+        assert_eq!(
+            corrected_product_name("Windows Server 2025 Datacenter", 26100),
+            "Windows Server 2025 Datacenter"
+        );
+        assert_eq!(
+            corrected_product_name("Windows 11 Pro", 26100),
+            "Windows 11 Pro"
+        );
+    }
 }

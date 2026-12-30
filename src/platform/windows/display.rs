@@ -67,7 +67,18 @@ pub(super) fn resolution() -> Collected {
     display_only(display)
 }
 
+/// Monitor names via `EnumDisplayDevicesW`.
+///
+/// The top-level enumeration (`lpDevice = NULL`) lists display
+/// *adapters* — GPUs — so the previous version reported the GPU
+/// as the monitor. Monitors are the second level: enumerate each
+/// attached adapter's device name and collect those entries.
+/// `DISPLAY_DEVICE_ATTACHED_TO_DESKTOP` (0x1) on an adapter means
+/// it drives a desktop; on a monitor entry the same bit is
+/// `DISPLAY_DEVICE_ACTIVE`.
 pub(super) fn monitor() -> Collected {
+    const ATTACHED_TO_DESKTOP: u32 = 0x1;
+    const MIRRORING_DRIVER: u32 = 0x8;
     type EnumDev = unsafe extern "system" fn(*const u16, u32, *mut DisplayDeviceW, u32) -> i32;
     #[repr(C)]
     struct DisplayDeviceW {
@@ -78,31 +89,41 @@ pub(super) fn monitor() -> Collected {
         id: [u16; 128],
         key: [u16; 128],
     }
-    let h = user32()?;
-    let enum_fn: EnumDev = proc_addr(h, b"EnumDisplayDevicesW\0")?;
-    let mut names = Vec::new();
-    let mut i = 0u32;
-    loop {
-        let mut dev = DisplayDeviceW {
+    fn blank() -> DisplayDeviceW {
+        DisplayDeviceW {
             size: size_of::<DisplayDeviceW>() as u32,
             name: [0; 32],
             string: [0; 128],
             flags: 0,
             id: [0; 128],
             key: [0; 128],
-        };
-        if unsafe { enum_fn(ptr::null(), i, &mut dev, 0) } == 0 {
+        }
+    }
+    let h = user32()?;
+    let enum_fn: EnumDev = proc_addr(h, b"EnumDisplayDevicesW\0")?;
+    let mut names: Vec<String> = Vec::new();
+    for adapter_index in 0..32u32 {
+        let mut adapter = blank();
+        if unsafe { enum_fn(ptr::null(), adapter_index, &mut adapter, 0) } == 0 {
             break;
         }
-        if dev.flags & 1 != 0 {
-            let label = from_wide(&dev.string);
-            if !label.is_empty() && !names.contains(&label) {
+        if adapter.flags & ATTACHED_TO_DESKTOP == 0 || adapter.flags & MIRRORING_DRIVER != 0 {
+            continue;
+        }
+        for monitor_index in 0..16u32 {
+            let mut monitor = blank();
+            if unsafe { enum_fn(adapter.name.as_ptr(), monitor_index, &mut monitor, 0) } == 0 {
+                break;
+            }
+            if monitor.flags & ATTACHED_TO_DESKTOP == 0 {
+                continue; // not active on this adapter
+            }
+            let label = monitor_label(&from_wide(&monitor.string));
+            if let Some(label) = label
+                && !names.contains(&label)
+            {
                 names.push(label);
             }
-        }
-        i += 1;
-        if i > 16 {
-            break;
         }
     }
     if names.is_empty() {
@@ -110,6 +131,15 @@ pub(super) fn monitor() -> Collected {
     } else {
         display_only(names.join(", "))
     }
+}
+
+/// A monitor entry's `DeviceString` is the monitor name
+/// ("Generic PnP Monitor", a model name, ...). Adapter-shaped
+/// strings never reach here because only second-level entries
+/// are read; empty strings are dropped.
+fn monitor_label(device_string: &str) -> Option<String> {
+    let label = device_string.trim();
+    (!label.is_empty()).then(|| label.to_owned())
 }
 
 /// Panel brightness, fastfetch's two Windows sources:
@@ -385,5 +415,23 @@ fn brightness_ddcci(panels: &mut Vec<(String, u64)>) {
         unsafe {
             let _ = destroy(count, physical.as_mut_ptr());
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::monitor_label;
+
+    #[test]
+    fn monitor_label_keeps_monitor_names_only() {
+        assert_eq!(
+            monitor_label("Generic PnP Monitor").as_deref(),
+            Some("Generic PnP Monitor")
+        );
+        assert_eq!(
+            monitor_label("  Dell U2723QE ").as_deref(),
+            Some("Dell U2723QE")
+        );
+        assert_eq!(monitor_label(""), None);
+        assert_eq!(monitor_label("   "), None);
     }
 }
