@@ -126,13 +126,13 @@ const BOOT_EPOCH_EPSILON_NS: i64 = 1_000_000_000;
 
 #[cfg(unix)]
 const AT_FDCWD: i32 = libc::AT_FDCWD;
-#[cfg(linux_like)]
+#[cfg(target_os = "linux")]
 const AT_STATX_DONT_SYNC: i32 = 0x4000;
-#[cfg(linux_like)]
+#[cfg(target_os = "linux")]
 const STATX_MTIME: u32 = 0x40;
-#[cfg(linux_like)]
+#[cfg(target_os = "linux")]
 const STATX_INO: u32 = 0x100;
-#[cfg(linux_like)]
+#[cfg(target_os = "linux")]
 const STATX_SIZE: u32 = 0x200;
 
 /// Package databases tracked for invalidation, in probe order. The
@@ -218,7 +218,8 @@ struct StatxInfo {
 /// so editing a config symlink's target changes its fingerprint (the
 /// old `AT_SYMLINK_NOFOLLOW` check missed that).
 fn statx_no_sync(path: &std::ffi::CStr) -> Option<StatxInfo> {
-    #[cfg(linux_like)]
+    // bionic does not export statx; Android takes the fstatat path.
+    #[cfg(target_os = "linux")]
     {
         let mut stx: libc::statx = unsafe { std::mem::zeroed() };
         let rc = unsafe {
@@ -251,7 +252,7 @@ fn statx_no_sync(path: &std::ffi::CStr) -> Option<StatxInfo> {
         let _ = path;
         None
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "android"))]
     {
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
         let rc = unsafe { libc::fstatat(AT_FDCWD, path.as_ptr(), &mut st, 0) };

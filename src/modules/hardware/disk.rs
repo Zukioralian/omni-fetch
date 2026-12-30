@@ -172,7 +172,12 @@ fn is_removable(dev: &str, cache: &mut Vec<(String, bool)>) -> bool {
 /// e.g. some tmpfs/overlay setups) — the caller then leaves the
 /// variables honestly empty instead of inventing a date.
 fn root_birth_time() -> Option<i64> {
-    #[cfg(linux_like)]
+    // bionic does not export statx, and stat has no birth time there.
+    #[cfg(target_os = "android")]
+    {
+        None
+    }
+    #[cfg(target_os = "linux")]
     {
         let mut stx: libc::statx = unsafe { std::mem::zeroed() };
         let rc = unsafe {
