@@ -476,14 +476,30 @@ fn count_records<const N: usize>(
     #[cfg(not(target_arch = "x86_64"))]
     let avx2 = false;
     const BUF_LEN: usize = 64 * 1024;
+    // A pathological database file must not scan forever; real
+    // dpkg/apk status files are single-digit MiB.
+    const MAX_SCAN_BYTES: u64 = 128 * 1024 * 1024;
     let mut raw = std::mem::MaybeUninit::<[u8; BUF_LEN]>::uninit();
     let buf = unsafe { std::slice::from_raw_parts_mut(raw.as_mut_ptr() as *mut u8, BUF_LEN) };
-    let mut carry = 0;
+    // Seed a virtual newline so line-anchored needles also match a
+    // record at the very start of the file (first dpkg/apk/opkg
+    // entry), not only after a preceding record.
+    let mut carry = if needle.len() > 1 && needle.first() == Some(&b'\n') {
+        buf[0] = b'\n';
+        1
+    } else {
+        0
+    };
     let mut count = 0;
+    let mut scanned = 0u64;
     loop {
         match reader.read(&mut buf[carry..]) {
             Ok(0) => break,
             Ok(n) => {
+                scanned += n as u64;
+                if scanned > MAX_SCAN_BYTES {
+                    return 0;
+                }
                 let valid = carry + n;
                 let consumed = scan(&buf[..valid], needle, anchors, &mut count, avx2);
                 carry = valid - consumed;
@@ -496,8 +512,21 @@ fn count_records<const N: usize>(
     count
 }
 
+/// Open a package database file without ever blocking on a FIFO
+/// and only when it is a regular file.
+fn open_regular(path: &[u8]) -> Option<File> {
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(std::ffi::OsStr::from_bytes(path))
+        .ok()?;
+    file.metadata().ok()?.is_file().then_some(file)
+}
+
 fn count_records_path<const N: usize>(path: &str, needle: &[u8; N], anchors: [usize; 2]) -> usize {
-    File::open(path)
+    open_regular(path.as_bytes())
         .map(|f| count_records(f, needle, anchors))
         .unwrap_or(0)
 }
@@ -532,7 +561,7 @@ fn count_dirs(path: &[u8]) -> usize {
 /// semantics are unchanged: an id counts once when some arch/branch
 /// has an `active` entry; `.Locale`/`.Debug`/`.Sources`/`.Docs`
 /// ids are skipped, as are non-directories at the id and arch levels.
-fn count_flatpak_dir(base_fd: i32) -> usize {
+fn count_flatpak_dir(base_fd: i32, seen: &mut Vec<Vec<u8>>) -> usize {
     let mut total = 0;
     for kind in [b"app".as_slice(), b"runtime"] {
         crate::utils::scan_dir_at_typed(base_fd, kind, |entry, kind_fd, d_type| {
@@ -544,6 +573,11 @@ fn count_flatpak_dir(base_fd: i32) -> usize {
                 return;
             }
             if !crate::utils::entry_is_dir(kind_fd, entry, d_type) {
+                return;
+            }
+            // Same app installed in both system and user scopes
+            // counts once.
+            if seen.iter().any(|id| id == entry) {
                 return;
             }
             // Fast path: the overwhelmingly common layout is
@@ -585,6 +619,7 @@ fn count_flatpak_dir(base_fd: i32) -> usize {
                         crate::utils::exists_at(kind_fd, &v, b"")
                     };
                     if exists {
+                        seen.push(entry.to_vec());
                         total += 1;
                         return;
                     }
@@ -619,6 +654,7 @@ fn count_flatpak_dir(base_fd: i32) -> usize {
                 !found
             });
             if found {
+                seen.push(entry.to_vec());
                 total += 1;
             }
         });
@@ -626,10 +662,10 @@ fn count_flatpak_dir(base_fd: i32) -> usize {
     total
 }
 
-fn count_flatpak_at(base: &[u8]) -> usize {
+fn count_flatpak_at(base: &[u8], seen: &mut Vec<Vec<u8>>) -> usize {
     match crate::utils::open_dir_bytes(base) {
         Some(fd) => {
-            let count = count_flatpak_dir(fd);
+            let count = count_flatpak_dir(fd, seen);
             crate::utils::close_fd(fd);
             count
         }
@@ -689,17 +725,17 @@ fn pacman_db_path() -> Vec<u8> {
                 None
             }
         }
-        Some(_) => fs::read_to_string("/etc/pacman.conf")
-            .ok()
+        Some(_) => crate::utils::read_to_string("/etc/pacman.conf")
             .and_then(|conf| pacman_db_path_from_conf(conf.as_bytes())),
         None => None,
     };
     parsed.unwrap_or_else(|| b"/var/lib/pacman/local".to_vec())
 }
 
-fn append_count(display: &mut String, count: usize, manager: &str) {
+fn append_count(display: &mut String, total: &mut usize, count: usize, manager: &str) {
     use std::fmt::Write;
 
+    *total = total.saturating_add(count);
     if !display.is_empty() {
         display.push_str(", ");
     }
@@ -731,11 +767,17 @@ fn env_nonempty(name: &std::ffi::CStr) -> Option<&'static [u8]> {
     crate::utils::env_bytes(name).filter(|value| !value.is_empty())
 }
 
+/// Path-valued environment variables are only honoured when
+/// absolute: a relative value would resolve inside the current
+/// directory, letting an untrusted checkout supply package data.
+fn env_absolute(name: &std::ffi::CStr) -> Option<&'static [u8]> {
+    crate::utils::env_bytes(name).filter(|value| value.first() == Some(&b'/'))
+}
+
 /// Read a whole (small) database/manifest file, refusing anything over
 /// `max` bytes so a pathological file cannot stall the module.
 fn read_path_vec(path: &[u8], max: usize) -> Option<Vec<u8>> {
-    use std::os::unix::ffi::OsStrExt as _;
-    let file = File::open(std::ffi::OsStr::from_bytes(path)).ok()?;
+    let file = open_regular(path)?;
     let mut buf = Vec::new();
     file.take(max as u64 + 1).read_to_end(&mut buf).ok()?;
     if buf.len() > max { None } else { Some(buf) }
@@ -1221,7 +1263,22 @@ fn sqlite_varint(bytes: &[u8], start: usize) -> Option<(u64, usize)> {
     None
 }
 
+/// Hard limits for the SQLite reader: a crafted database (the soar
+/// DB lives under $HOME) must not make the module allocate or scan
+/// without bound. Real package databases are orders of magnitude
+/// below every cap here.
+const SQLITE_MAX_DB_BYTES: usize = 512 * 1024 * 1024;
+const SQLITE_MAX_WAL_BYTES: usize = 256 * 1024 * 1024;
+const SQLITE_MAX_PAYLOAD: usize = 16 * 1024 * 1024;
+const SQLITE_MAX_COLUMNS: usize = 1024;
+const SQLITE_MAX_ROWS: usize = 2_000_000;
+const SQLITE_MAX_PAGES_VISITED: usize = 300_000;
+const SQLITE_MAX_DEPTH: usize = 64;
+
 fn sqlite_record(payload: &[u8]) -> Option<Vec<SqlValue<'_>>> {
+    if payload.len() > SQLITE_MAX_PAYLOAD {
+        return None;
+    }
     let (header_len, mut pos) = sqlite_varint(payload, 0)?;
     let header_len = usize::try_from(header_len).ok()?;
     if header_len > payload.len() || header_len < pos {
@@ -1229,6 +1286,9 @@ fn sqlite_record(payload: &[u8]) -> Option<Vec<SqlValue<'_>>> {
     }
     let mut serials = Vec::new();
     while pos < header_len {
+        if serials.len() >= SQLITE_MAX_COLUMNS {
+            return None;
+        }
         let (serial, next) = sqlite_varint(payload, pos)?;
         serials.push(serial);
         pos = next;
@@ -1255,15 +1315,17 @@ fn sqlite_record(payload: &[u8]) -> Option<Vec<SqlValue<'_>>> {
             9 => (SqlValue::Int(1), 0),
             10 | 11 => return None,
             n if n % 2 == 0 => {
-                let len = (n as usize - 12) / 2;
-                (SqlValue::Blob(payload.get(offset..offset + len)?), len)
+                let len = usize::try_from((n - 12) / 2).ok()?;
+                let end = offset.checked_add(len)?;
+                (SqlValue::Blob(payload.get(offset..end)?), len)
             }
             n => {
-                let len = (n as usize - 13) / 2;
-                (SqlValue::Text(payload.get(offset..offset + len)?), len)
+                let len = usize::try_from((n - 13) / 2).ok()?;
+                let end = offset.checked_add(len)?;
+                (SqlValue::Text(payload.get(offset..end)?), len)
             }
         };
-        offset += len;
+        offset = offset.checked_add(len)?;
         if offset > payload.len() {
             return None;
         }
@@ -1299,6 +1361,24 @@ struct SqliteDb<'a> {
     wal_pages: FastMap<u32, usize>,
 }
 
+struct VisitState {
+    rows: usize,
+    deadline: std::time::Instant,
+}
+
+impl VisitState {
+    fn row(&mut self) -> Option<()> {
+        self.rows += 1;
+        if self.rows > SQLITE_MAX_ROWS {
+            return None;
+        }
+        if self.rows % 4096 == 0 && std::time::Instant::now() >= self.deadline {
+            return None;
+        }
+        Some(())
+    }
+}
+
 impl<'a> SqliteDb<'a> {
     fn new(main: &'a [u8], wal: Option<&'a [u8]>) -> Option<Self> {
         if main.len() < 100 || &main[..16] != b"SQLite format 3\0" {
@@ -1316,6 +1396,11 @@ impl<'a> SqliteDb<'a> {
         }
         let reserved = main[20] as usize;
         if reserved >= page_size {
+            return None;
+        }
+        // Text encoding (bytes 56..60): only UTF-8 (1) is decoded;
+        // a UTF-16 database would silently miscount, so refuse it.
+        if main.len() >= 60 && u32::from_be_bytes(main[56..60].try_into().unwrap()) != 1 {
             return None;
         }
         let mut db = SqliteDb {
@@ -1356,6 +1441,7 @@ impl<'a> SqliteDb<'a> {
         let frame_len = 24 + self.page_size;
         let mut checksum = header_checksum;
         let mut pending: Vec<(u32, usize)> = Vec::new();
+        let mut commit_db_pages = 0u32;
         let mut offset = 32;
         while offset + frame_len <= wal.len() {
             let frame = &wal[offset..offset + frame_len];
@@ -1374,14 +1460,24 @@ impl<'a> SqliteDb<'a> {
             if pgno == 0 {
                 break;
             }
+            if pending.len() >= SQLITE_MAX_PAGES_VISITED {
+                break;
+            }
             pending.push((pgno, offset + 24));
-            if u32::from_be_bytes(frame[4..8].try_into().unwrap()) != 0 {
+            let db_pages = u32::from_be_bytes(frame[4..8].try_into().unwrap());
+            if db_pages != 0 {
                 // Commit frame: everything pending becomes visible.
+                commit_db_pages = db_pages;
                 for (page, at) in pending.drain(..) {
                     self.wal_pages.insert(page, at);
                 }
             }
             offset += frame_len;
+        }
+        // Pages past the committed database size were truncated
+        // away; do not resurrect them from the WAL.
+        if commit_db_pages > 0 {
+            self.wal_pages.retain(|page, _| *page <= commit_db_pages);
         }
         if !self.wal_pages.is_empty() {
             self.wal = Some(wal);
@@ -1407,6 +1503,9 @@ impl<'a> SqliteDb<'a> {
         payload_len: usize,
         index_btree: bool,
     ) -> Option<std::borrow::Cow<'a, [u8]>> {
+        if payload_len > SQLITE_MAX_PAYLOAD {
+            return None;
+        }
         let usable = self.usable;
         let threshold = if index_btree {
             ((usable - 12) * 64 / 255).checked_sub(23)?
@@ -1415,15 +1514,19 @@ impl<'a> SqliteDb<'a> {
         };
         if payload_len <= threshold {
             return page
-                .get(pos..pos + payload_len)
+                .get(pos..pos.checked_add(payload_len)?)
                 .map(std::borrow::Cow::Borrowed);
         }
         let min_local = ((usable - 12) * 32 / 255).checked_sub(23)?;
         let spill = min_local + (payload_len - min_local) % (usable - 4);
         let local = if spill <= threshold { spill } else { min_local };
-        let mut payload = page.get(pos..pos + local)?.to_vec();
+        let mut payload = page.get(pos..pos.checked_add(local)?)?.to_vec();
         let mut overflow =
-            u32::from_be_bytes(page.get(pos + local..pos + local + 4)?.try_into().ok()?);
+            u32::from_be_bytes(
+                page.get(pos + local..pos.checked_add(local + 4)?)?
+                    .try_into()
+                    .ok()?,
+            );
         // Each overflow page contributes usable-4 bytes; cap the chain so a
         // corrupt cycle cannot loop forever.
         let max_pages = payload_len / (usable - 4) + 2;
@@ -1450,9 +1553,20 @@ impl<'a> SqliteDb<'a> {
         root: u32,
         callback: &mut dyn FnMut(&[SqlValue<'_>]) -> bool,
     ) -> Option<()> {
-        // A page budget guards against corrupt cyclic B-trees.
-        let mut budget = self.main.len() / self.page_size + self.wal_pages.len() + 2;
-        self.visit_page(root, &mut budget, callback)?;
+        if root == 0 {
+            return None;
+        }
+        // Page/row/time budgets guard against corrupt cyclic
+        // B-trees and crafted databases that would otherwise scan
+        // for minutes: exceeding any of them yields no count at
+        // all rather than a partial one.
+        let mut budget = (self.main.len() / self.page_size + self.wal_pages.len() + 2)
+            .min(SQLITE_MAX_PAGES_VISITED);
+        let mut state = VisitState {
+            rows: 0,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(2),
+        };
+        self.visit_page(root, &mut budget, 0, &mut state, callback)?;
         Some(())
     }
 
@@ -1461,9 +1575,17 @@ impl<'a> SqliteDb<'a> {
         &self,
         pgno: u32,
         budget: &mut usize,
+        depth: usize,
+        state: &mut VisitState,
         callback: &mut dyn FnMut(&[SqlValue<'_>]) -> bool,
     ) -> Option<bool> {
+        if depth > SQLITE_MAX_DEPTH {
+            return None;
+        }
         *budget = budget.checked_sub(1)?;
+        if *budget % 4096 == 0 && std::time::Instant::now() >= state.deadline {
+            return None;
+        }
         let page = self.page(pgno)?;
         let header = if pgno == 1 { 100 } else { 0 };
         let page_type = *page.get(header)?;
@@ -1474,6 +1596,9 @@ impl<'a> SqliteDb<'a> {
         };
         let cell_count =
             u16::from_be_bytes(page.get(header + 3..header + 5)?.try_into().ok()?) as usize;
+        if header + header_len + cell_count * 2 > self.usable {
+            return None;
+        }
         let mut cells = Vec::with_capacity(cell_count);
         for i in 0..cell_count {
             let at = header + header_len + i * 2;
@@ -1492,7 +1617,7 @@ impl<'a> SqliteDb<'a> {
                 // Interior table page: child pointer + rowid key, no row.
                 0x05 => {
                     let child = u32::from_be_bytes(page.get(cell..cell + 4)?.try_into().ok()?);
-                    if !self.visit_page(child, budget, callback)? {
+                    if !self.visit_page(child, budget, depth + 1, state, callback)? {
                         return Some(false);
                     }
                 }
@@ -1501,6 +1626,7 @@ impl<'a> SqliteDb<'a> {
                     let (payload_len, pos) = sqlite_varint(page, cell)?;
                     let (_, pos) = sqlite_varint(page, pos)?;
                     let payload = self.cell_payload(page, pos, payload_len as usize, false)?;
+                    state.row()?;
                     if !callback(&sqlite_record(&payload)?) {
                         return Some(false);
                     }
@@ -1511,10 +1637,11 @@ impl<'a> SqliteDb<'a> {
                     let child = u32::from_be_bytes(page.get(cell..cell + 4)?.try_into().ok()?);
                     let (payload_len, pos) = sqlite_varint(page, cell + 4)?;
                     let payload = self.cell_payload(page, pos, payload_len as usize, true)?;
+                    state.row()?;
                     if !callback(&sqlite_record(&payload)?) {
                         return Some(false);
                     }
-                    if !self.visit_page(child, budget, callback)? {
+                    if !self.visit_page(child, budget, depth + 1, state, callback)? {
                         return Some(false);
                     }
                 }
@@ -1522,6 +1649,7 @@ impl<'a> SqliteDb<'a> {
                 0x0a => {
                     let (payload_len, pos) = sqlite_varint(page, cell)?;
                     let payload = self.cell_payload(page, pos, payload_len as usize, true)?;
+                    state.row()?;
                     if !callback(&sqlite_record(&payload)?) {
                         return Some(false);
                     }
@@ -1530,7 +1658,7 @@ impl<'a> SqliteDb<'a> {
             }
         }
         if let Some(child) = rightmost {
-            return self.visit_page(child, budget, callback);
+            return self.visit_page(child, budget, depth + 1, state, callback);
         }
         Some(true)
     }
@@ -1651,12 +1779,24 @@ struct MappedFile {
 }
 
 impl MappedFile {
-    fn open(path: &[u8]) -> Option<Self> {
+    fn open_capped(path: &[u8], cap: usize) -> Option<Self> {
         use std::os::unix::ffi::OsStrExt as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
         use std::os::unix::io::AsRawFd as _;
-        let file = File::open(std::ffi::OsStr::from_bytes(path)).ok()?;
-        let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
-        if len == 0 {
+        // O_NONBLOCK + regular-file check: a FIFO or device where
+        // the database should be must not hang or mmap weirdly,
+        // and the size cap bounds a crafted sparse file.
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(std::ffi::OsStr::from_bytes(path))
+            .ok()?;
+        let metadata = file.metadata().ok()?;
+        if !metadata.is_file() {
+            return None;
+        }
+        let len = usize::try_from(metadata.len()).ok()?;
+        if len == 0 || len > cap {
             return None;
         }
         let ptr = unsafe {
@@ -1692,13 +1832,13 @@ impl Drop for MappedFile {
 /// `f` against it. One open for the database; the WAL open only happens
 /// when the database itself exists.
 fn with_sqlite_db<T>(path: &[u8], f: impl FnOnce(&SqliteDb<'_>) -> Option<T>) -> Option<T> {
-    let main = MappedFile::open(path)?;
+    let main = MappedFile::open_capped(path, SQLITE_MAX_DB_BYTES)?;
     let wal_path = {
         let mut wal_path = path.to_vec();
         wal_path.extend_from_slice(b"-wal");
         wal_path
     };
-    let wal = MappedFile::open(&wal_path);
+    let wal = MappedFile::open_capped(&wal_path, SQLITE_MAX_WAL_BYTES);
     let db = SqliteDb::new(main.as_slice(), wal.as_ref().map(MappedFile::as_slice))?;
     f(&db)
 }
@@ -1863,15 +2003,15 @@ fn count_am_system() -> usize {
 }
 
 fn count_appman(home: &[u8]) -> usize {
-    let config = match env_nonempty(c"XDG_CONFIG_HOME") {
+    let config = match crate::utils::xdg_dir_bytes(c"XDG_CONFIG_HOME") {
         Some(xdg) => join_path(xdg, b"appman/appman-config"),
         None => join_path(home, b".config/appman/appman-config"),
     };
     let Some(content) = read_path_vec(&config, 4096) else {
         return 0;
     };
-    let packages_path = trim_ascii(&content);
-    if packages_path.is_empty() {
+    let packages_path = trim_ascii(content.split(|&b| b == b'\n').next().unwrap_or(&[]));
+    if packages_path.first() != Some(&b'/') {
         0
     } else {
         count_am_packages(packages_path)
@@ -1933,7 +2073,7 @@ fn count_brew_prefix(prefix: &[u8]) -> Option<usize> {
 }
 
 fn count_brew() -> usize {
-    if let Some(prefix) = env_nonempty(c"HOMEBREW_PREFIX")
+    if let Some(prefix) = env_absolute(c"HOMEBREW_PREFIX")
         && let Some(count) = count_brew_prefix(prefix)
     {
         return count;
@@ -1942,7 +2082,7 @@ fn count_brew() -> usize {
 }
 
 fn count_cargo(home: &[u8]) -> usize {
-    let base = match env_nonempty(c"CARGO_HOME") {
+    let base = match env_absolute(c"CARGO_HOME") {
         Some(cargo_home) => cargo_home.to_vec(),
         None => join_path(home, b".cargo"),
     };
@@ -1959,10 +2099,10 @@ fn count_cargo(home: &[u8]) -> usize {
 
 fn count_pipx(home: &[u8]) -> usize {
     // pipx keeps one venv per installed application under $PIPX_HOME/venvs.
-    if let Some(pipx_home) = env_nonempty(c"PIPX_HOME") {
+    if let Some(pipx_home) = env_absolute(c"PIPX_HOME") {
         return count_pkg_dirs(&join_path(pipx_home, b"venvs"));
     }
-    let data_home = match env_nonempty(c"XDG_DATA_HOME") {
+    let data_home = match crate::utils::xdg_dir_bytes(c"XDG_DATA_HOME") {
         Some(xdg) => join_path(xdg, b"pipx/venvs"),
         None => join_path(home, b".local/share/pipx/venvs"),
     };
@@ -1984,17 +2124,21 @@ fn count_install_release(home: &[u8]) -> usize {
 /// carry keeps a `/gnu/store/<hash>` split across reads intact; duplicates
 /// from the overlap are removed by the final dedup.
 fn count_guix_manifest_file(path: &[u8]) -> usize {
-    use std::os::unix::ffi::OsStrExt as _;
-    let Ok(mut file) = File::open(std::ffi::OsStr::from_bytes(path)) else {
+    let Some(mut file) = open_regular(path) else {
         return 0;
     };
     let mut hashes = Vec::new();
     let mut carry: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 64 * 1024];
+    let mut scanned = 0u64;
     loop {
         match file.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => {
+                scanned += n as u64;
+                if scanned > 64 * 1024 * 1024 || hashes.len() > 200_000 {
+                    return 0;
+                }
                 let mut window = std::mem::take(&mut carry);
                 window.extend_from_slice(&chunk[..n]);
                 extract_store_hashes(&window, b"/gnu/store/", &mut hashes);
@@ -2095,12 +2239,16 @@ fn count_nix(home: Option<&[u8]>) -> usize {
     ];
     if let Some(home) = home {
         candidates.push(join_path(home, b".nix-profile"));
-        match env_nonempty(c"XDG_STATE_HOME") {
+        match crate::utils::xdg_dir_bytes(c"XDG_STATE_HOME") {
             Some(xdg) => candidates.push(join_path(xdg, b"nix/profile")),
             None => candidates.push(join_path(home, b".local/state/nix/profile")),
         }
     }
-    if let Some(user) = env_nonempty(c"USER") {
+    if let Some(user) = env_nonempty(c"USER")
+        && !user.contains(&b'/')
+        && user != b".."
+        && user != b"."
+    {
         candidates.push(join_path(b"/etc/profiles/per-user", user));
     }
 
@@ -2121,6 +2269,7 @@ fn count_nix(home: Option<&[u8]>) -> usize {
 
 pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut display = String::new();
+    let mut total = 0usize;
     // xbps (Void Linux)
     crate::utils::scan_dir_while(c"/var/db/xbps", |name, dirfd| {
         if name.starts_with(b"pkgdb-") && name.ends_with(b".plist") {
@@ -2131,7 +2280,7 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
                     libc::openat(
                         dirfd,
                         path.as_ptr() as *const libc::c_char,
-                        libc::O_RDONLY | libc::O_CLOEXEC,
+                        libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NONBLOCK,
                     )
                 };
                 if fd >= 0 {
@@ -2142,7 +2291,7 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
                     // which floods the verifier with false positives.
                     let cnt = count_records(f, b"<string>installed</string>", [13, 14]);
                     if cnt > 0 {
-                        append_count(&mut display, cnt, "xbps");
+                        append_count(&mut display, &mut total, cnt, "xbps");
                     }
                 }
             }
@@ -2151,10 +2300,29 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
         true
     });
 
-    // pacman
-    let pacman_cnt = count_dirs(&pacman_db_path());
+    // pacman: package directories carry a `desc` file; stray
+    // directories in the local DB are not packages.
+    let pacman_cnt = {
+        let path = pacman_db_path();
+        match crate::utils::open_dir_bytes(&path) {
+            Some(fd) => {
+                let mut count = 0usize;
+                crate::utils::scan_dir_fd_typed_while(fd, |name, dirfd, d_type| {
+                    if crate::utils::entry_is_dir(dirfd, name, d_type)
+                        && file_exists_at(dirfd, name, b"/desc")
+                    {
+                        count += 1;
+                    }
+                    true
+                });
+                crate::utils::close_fd(fd);
+                count
+            }
+            None => 0,
+        }
+    };
     if pacman_cnt > 0 {
-        append_count(&mut display, pacman_cnt, "pacman");
+        append_count(&mut display, &mut total, pacman_cnt, "pacman");
     }
 
     // dpkg. Anchors on the "k " of "ok installed", not the leading
@@ -2167,10 +2335,11 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
         [18, 19],
     );
     if dpkg_cnt > 0 {
-        append_count(&mut display, dpkg_cnt, "dpkg");
+        append_count(&mut display, &mut total, dpkg_cnt, "dpkg");
     }
 
-    let mut flatpak_cnt = count_flatpak_at(b"/var/lib/flatpak");
+    let mut flatpak_seen: Vec<Vec<u8>> = Vec::new();
+    let mut flatpak_cnt = count_flatpak_at(b"/var/lib/flatpak", &mut flatpak_seen);
     // HOME via getenv bytes; invalid UTF-8 skips the user dir, as
     // env::var did. The dirfd chain avoids PathBuf joins.
     if let Some(home) = crate::utils::env_bytes(c"HOME")
@@ -2179,13 +2348,13 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
         && let Some(home_fd) = crate::utils::open_dir_bytes(home)
     {
         if let Some(fd) = crate::utils::open_dir_at(home_fd, b".local/share/flatpak") {
-            flatpak_cnt += count_flatpak_dir(fd);
+            flatpak_cnt += count_flatpak_dir(fd, &mut flatpak_seen);
             crate::utils::close_fd(fd);
         }
         crate::utils::close_fd(home_fd);
     }
     if flatpak_cnt > 0 {
-        append_count(&mut display, flatpak_cnt, "flatpak");
+        append_count(&mut display, &mut total, flatpak_cnt, "flatpak");
     }
     // snap
     let snap_dir: Option<&[u8]> = if crate::utils::is_dir_bytes(b"/snap") {
@@ -2204,14 +2373,14 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
             true
         });
         if cnt > 0 {
-            append_count(&mut display, cnt, "snap");
+            append_count(&mut display, &mut total, cnt, "snap");
         }
     }
 
     // apk (Alpine)
     let apk_cnt = count_records_path("/lib/apk/db/installed", b"\nP:", [0, 1]);
     if apk_cnt > 0 {
-        append_count(&mut display, apk_cnt, "apk");
+        append_count(&mut display, &mut total, apk_cnt, "apk");
     }
 
     // emerge (Gentoo)
@@ -2226,14 +2395,14 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
             }
         });
         if cnt > 0 {
-            append_count(&mut display, cnt, "emerge");
+            append_count(&mut display, &mut total, cnt, "emerge");
         }
     }
 
     // eopkg (Solus)
     let eopkg_cnt = count_dirs(b"/var/lib/eopkg/package");
     if eopkg_cnt > 0 {
-        append_count(&mut display, eopkg_cnt, "eopkg");
+        append_count(&mut display, &mut total, eopkg_cnt, "eopkg");
     }
 
     // rpm (Fedora/openSUSE/...): minimal rpmdb.sqlite parse, no librpm and
@@ -2245,95 +2414,95 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
         .or_else(|| count_rpm_db(b"/usr/lib/sysimage/rpm/rpmdb.sqlite"))
         .unwrap_or(0);
     if rpm_cnt > 0 {
-        append_count(&mut display, rpm_cnt, "rpm");
+        append_count(&mut display, &mut total, rpm_cnt, "rpm");
     }
 
     // rum (RakuOS): same rpmdb layout in its own location.
     if let Some(rum_cnt) = count_rpm_db(b"/var/lib/rakuos/rum-rpmdb/rpmdb.sqlite")
         && rum_cnt > 0
     {
-        append_count(&mut display, rum_cnt, "rum");
+        append_count(&mut display, &mut total, rum_cnt, "rum");
     }
 
     // crux: package records in /var/lib/pkg/db are blank-line separated.
     let crux_cnt = count_records_path("/var/lib/pkg/db", b"\n\n", [0, 1]);
     if crux_cnt > 0 {
-        append_count(&mut display, crux_cnt, "crux");
+        append_count(&mut display, &mut total, crux_cnt, "crux");
     }
 
     // kiss
     let kiss_cnt = count_pkg_dirs(b"/var/db/kiss/installed");
     if kiss_cnt > 0 {
-        append_count(&mut display, kiss_cnt, "kiss");
+        append_count(&mut display, &mut total, kiss_cnt, "kiss");
     }
 
     // pkgtool (Slackware)
     let pkgtool_cnt = count_pkg_files(b"/var/log/packages");
     if pkgtool_cnt > 0 {
-        append_count(&mut display, pkgtool_cnt, "pkgtool");
+        append_count(&mut display, &mut total, pkgtool_cnt, "pkgtool");
     }
 
     // porg
     let porg_cnt = count_pkg_files(b"/var/log/porg");
     if porg_cnt > 0 {
-        append_count(&mut display, porg_cnt, "porg");
+        append_count(&mut display, &mut total, porg_cnt, "porg");
     }
 
     // opkg (OpenWrt)
-    let opkg_cnt = count_records_path("/usr/lib/opkg/status", b"Package:", [0, 1]);
+    let opkg_cnt = count_records_path("/usr/lib/opkg/status", b"\nPackage:", [1, 2]);
     if opkg_cnt > 0 {
-        append_count(&mut display, opkg_cnt, "opkg");
+        append_count(&mut display, &mut total, opkg_cnt, "opkg");
     }
 
     // sorcery (Source Mage)
     let sorcery_cnt = count_records_path("/var/state/sorcery/packages", b":installed:", [0, 1]);
     if sorcery_cnt > 0 {
-        append_count(&mut display, sorcery_cnt, "sorcery");
+        append_count(&mut display, &mut total, sorcery_cnt, "sorcery");
     }
 
     // cards (NuTyX)
     let cards_cnt = count_pkg_dirs(b"/var/lib/pkg/DB");
     if cards_cnt > 0 {
-        append_count(&mut display, cards_cnt, "cards");
+        append_count(&mut display, &mut total, cards_cnt, "cards");
     }
 
     // paludis (Exherbo)
     let paludis_cnt = count_paludis();
     if paludis_cnt > 0 {
-        append_count(&mut display, paludis_cnt, "paludis");
+        append_count(&mut display, &mut total, paludis_cnt, "paludis");
     }
 
     // pisi (Pardus/PisiLinux)
     let pisi_cnt = count_pkg_dirs(b"/var/lib/pisi/package");
     if pisi_cnt > 0 {
-        append_count(&mut display, pisi_cnt, "pisi");
+        append_count(&mut display, &mut total, pisi_cnt, "pisi");
     }
 
     // pkgsrc
-    let pkgsrc_cnt = match env_nonempty(c"PKG_DBDIR") {
+    let pkgsrc_cnt = match env_absolute(c"PKG_DBDIR") {
         Some(dbdir) => count_pkg_dirs(dbdir),
         None => count_pkg_dirs(b"/usr/pkg/pkgdb"),
     };
     if pkgsrc_cnt > 0 {
-        append_count(&mut display, pkgsrc_cnt, "pkgsrc");
+        append_count(&mut display, &mut total, pkgsrc_cnt, "pkgsrc");
     }
 
     // linglong (deepin)
     let linglong_cnt = count_pkg_dirs(b"/var/lib/linglong/layers");
     if linglong_cnt > 0 {
-        append_count(&mut display, linglong_cnt, "linglong");
+        append_count(&mut display, &mut total, linglong_cnt, "linglong");
     }
 
     // pacstall
     let pacstall_cnt = count_pkg_files(b"/var/lib/pacstall/metadata");
     if pacstall_cnt > 0 {
-        append_count(&mut display, pacstall_cnt, "pacstall");
+        append_count(&mut display, &mut total, pacstall_cnt, "pacstall");
     }
 
     // tce (Tiny Core)
     let tce_cnt = count_pkg_files(b"/usr/local/tce.installed");
     if tce_cnt > 0 {
-        append_count(&mut display, tce_cnt, "tce");
+        append_count(&mut display, &mut total, tce_cnt, "tce");
     }
 
     // lpkg (Loc-OS): one package per line.
@@ -2343,19 +2512,19 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
         [0, 0],
     );
     if lpkg_cnt > 0 {
-        append_count(&mut display, lpkg_cnt, "lpkg");
+        append_count(&mut display, &mut total, lpkg_cnt, "lpkg");
     }
 
     // lpkgbuild (Loc-OS)
     let lpkgbuild_cnt = count_pkg_files(b"/opt/Loc-OS-LPKG/lpkgbuild/remove");
     if lpkgbuild_cnt > 0 {
-        append_count(&mut display, lpkgbuild_cnt, "lpkgbuild");
+        append_count(&mut display, &mut total, lpkgbuild_cnt, "lpkgbuild");
     }
 
     // moss (AerynOS)
     let moss_cnt = count_moss();
     if moss_cnt > 0 {
-        append_count(&mut display, moss_cnt, "moss");
+        append_count(&mut display, &mut total, moss_cnt, "moss");
     }
 
     let home = home_dir();
@@ -2363,62 +2532,63 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // nix / guix (profile manifests, no subprocess)
     let nix_cnt = count_nix(home);
     if nix_cnt > 0 {
-        append_count(&mut display, nix_cnt, "nix");
+        append_count(&mut display, &mut total, nix_cnt, "nix");
     }
     let guix_cnt = count_guix(home);
     if guix_cnt > 0 {
-        append_count(&mut display, guix_cnt, "guix");
+        append_count(&mut display, &mut total, guix_cnt, "guix");
     }
 
     // brew (Linuxbrew Cellar + Caskroom)
     let brew_cnt = count_brew();
     if brew_cnt > 0 {
-        append_count(&mut display, brew_cnt, "brew");
+        append_count(&mut display, &mut total, brew_cnt, "brew");
     }
 
     // am (system) / appman (user)
     let am_cnt = count_am_system();
     if am_cnt > 0 {
-        append_count(&mut display, am_cnt, "am");
+        append_count(&mut display, &mut total, am_cnt, "am");
     }
 
     if let Some(home) = home {
         let cargo_cnt = count_cargo(home);
         if cargo_cnt > 0 {
-            append_count(&mut display, cargo_cnt, "cargo");
+            append_count(&mut display, &mut total, cargo_cnt, "cargo");
         }
 
         let pipx_cnt = count_pipx(home);
         if pipx_cnt > 0 {
-            append_count(&mut display, pipx_cnt, "pipx");
+            append_count(&mut display, &mut total, pipx_cnt, "pipx");
         }
 
         let appman_cnt = count_appman(home);
         if appman_cnt > 0 {
-            append_count(&mut display, appman_cnt, "appman");
+            append_count(&mut display, &mut total, appman_cnt, "appman");
         }
 
         let appimage_cnt = count_appimages(home);
         if appimage_cnt > 0 {
-            append_count(&mut display, appimage_cnt, "appimage");
+            append_count(&mut display, &mut total, appimage_cnt, "appimage");
         }
 
         let soar_cnt = count_soar(home);
         if soar_cnt > 0 {
-            append_count(&mut display, soar_cnt, "soar");
+            append_count(&mut display, &mut total, soar_cnt, "soar");
         }
 
         let install_release_cnt = count_install_release(home);
         if install_release_cnt > 0 {
-            append_count(&mut display, install_release_cnt, "install-release");
+            append_count(&mut display, &mut total, install_release_cnt, "install-release");
         }
     }
 
     if display.is_empty() {
         None
     } else {
-        let mut vars = FastMap::with_capacity(1);
+        let mut vars = FastMap::with_capacity(2);
         vars.insert("count".into(), display.clone());
+        vars.insert("total".into(), total.to_string());
         Some((display, vars))
     }
 }
@@ -2557,7 +2727,16 @@ mod tests {
         std::os::unix::fs::symlink(base.join("app/org.example.App"), base.join("app/link"))
             .unwrap();
 
-        assert_eq!(count_flatpak_at(base.as_os_str().as_encoded_bytes()), 2);
+        let mut seen = Vec::new();
+        assert_eq!(
+            count_flatpak_at(base.as_os_str().as_encoded_bytes(), &mut seen),
+            2
+        );
+        // Second scope with the same ids counts nothing new.
+        assert_eq!(
+            count_flatpak_at(base.as_os_str().as_encoded_bytes(), &mut seen),
+            0
+        );
         // app/ holds 4 real dirs (App, Locale, NoActive) + runtime sibling;
         // count_dirs on app: App, App.Locale, NoActive = 3, symlink excluded.
         assert_eq!(
@@ -2578,7 +2757,7 @@ mod tests {
         );
         // opkg / sorcery markers.
         assert_eq!(
-            count_records(&b"Package: a\nPackage: b\n"[..], b"Package:", [0, 1]),
+            count_records(&b"Package: a\nDescription: Package: x\nPackage: b\n"[..], b"\nPackage:", [1, 2]),
             2
         );
         assert_eq!(
@@ -2795,6 +2974,7 @@ mod tests {
         db[..16].copy_from_slice(b"SQLite format 3\0");
         db[16..18].copy_from_slice(&(TEST_PAGE as u16).to_be_bytes());
         db[28..32].copy_from_slice(&((2 + extra_pages.len()) as u32).to_be_bytes());
+        db[56..60].copy_from_slice(&1u32.to_be_bytes()); // UTF-8 encoding
         db.extend(name_page);
         for page in extra_pages {
             db.extend(page);
@@ -2882,5 +3062,32 @@ mod tests {
         // Without the WAL the main file still shows one package.
         let parsed = SqliteDb::new(&db, None).unwrap();
         assert_eq!(count_rpm_table(&parsed), Some(1));
+    }
+
+    #[test]
+    fn sqlite_crafted_databases_hit_limits_not_hangs() {
+        // UTF-16 encoding is refused instead of miscounted.
+        let leaf = test_page(0x0a, &[name_record(b"bash", 1)], None, false);
+        let mut db = test_rpm_db(leaf, &[]);
+        db[56..60].copy_from_slice(&2u32.to_be_bytes());
+        assert!(SqliteDb::new(&db, None).is_none());
+
+        // A record header claiming more columns than the cap.
+        let mut payload = Vec::new();
+        payload.extend(test_varint(3000));
+        payload.resize(3000, 0);
+        assert!(sqlite_record(&payload).is_none());
+        // Serial type claiming an absurd blob length.
+        let mut payload = vec![9u8];
+        payload.extend(test_varint(u64::MAX - 1));
+        assert!(sqlite_record(&payload).is_none());
+
+        // Self-referential interior page: depth/budget caps stop it.
+        let mut cell = 2u32.to_be_bytes().to_vec();
+        cell.extend(name_record(b"loop", 1));
+        let interior = test_page(0x02, &[cell], Some(2), false);
+        let db = test_rpm_db(interior, &[]);
+        let parsed = SqliteDb::new(&db, None).unwrap();
+        assert_eq!(count_rpm_table(&parsed), None);
     }
 }
