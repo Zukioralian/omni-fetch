@@ -1,6 +1,16 @@
 use crate::utils;
 use crate::utils::{FastMap, FastMapExt as _};
 
+/// `(used, available)` with both clamped to `total`: a crafted or
+/// racing meminfo snapshot must not print used > total, a negative
+/// percentage, or an available figure larger than the machine.
+/// `available == 0` means the kernel did not report MemAvailable
+/// and the caller passes the free+buffers+cache estimate instead.
+fn memory_used(total: u64, available: u64) -> (u64, u64) {
+    let available = available.min(total);
+    (total - available, available)
+}
+
 pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // Parsed meminfo snapshot shared with swap/physicalmemory.
     let info = utils::meminfo()?;
@@ -11,11 +21,15 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
         return None;
     }
     if available == 0 {
-        available = (info.mem_free + info.buffers + info.cached + info.sreclaimable)
+        available = info
+            .mem_free
+            .saturating_add(info.buffers)
+            .saturating_add(info.cached)
+            .saturating_add(info.sreclaimable)
             .saturating_sub(info.shmem);
     }
 
-    let used = total.saturating_sub(available);
+    let (used, available) = memory_used(total, available);
     let pct = ((used as u128 * 100 + (total as u128 / 2)) / total as u128) as u64;
     let mut pct_buf = [0u8; 24];
     let pct_s = utils::u64_to_ascii(pct, &mut pct_buf);
@@ -50,4 +64,18 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
     vars.insert("pct".into(), pct_s);
 
     Some((display, vars))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::memory_used;
+
+    #[test]
+    fn used_and_available_clamp_to_total() {
+        assert_eq!(memory_used(100, 30), (70, 30));
+        assert_eq!(memory_used(100, 100), (0, 100));
+        // Available above total (crafted/racing meminfo) clamps.
+        assert_eq!(memory_used(100, 250), (0, 100));
+        assert_eq!(memory_used(100, 0), (100, 0));
+    }
 }
