@@ -368,7 +368,9 @@ jobs:
           - name: linux-riscv64-musl-stable
             toolchain: stable
             target: riscv64gc-unknown-linux-musl
-            rustflags: ""
+            # cosf lives in libm on riscv64 musl; other targets
+            # resolve it from libc/compiler-rt.
+            rustflags: "-C link-arg=-lm"
             linker_pkg: gcc-riscv64-linux-gnu
             linker_env: CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_LINKER
             linker_bin: riscv64-linux-gnu-gcc
