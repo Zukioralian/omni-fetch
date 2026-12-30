@@ -2651,11 +2651,22 @@ fn main() {
         let content: Vec<u8> = match ext {
             "svg" => export::export_svg(&rendered).into_bytes(),
             "html" | "htm" => export::export_html(&rendered).into_bytes(),
-            "png" => export::export_raster(&rendered, export::RasterFormat::Png),
-            "jpg" | "jpeg" => export::export_raster(&rendered, export::RasterFormat::Jpeg),
-            "gif" => export::export_raster(&rendered, export::RasterFormat::Gif),
-            "bmp" => export::export_raster(&rendered, export::RasterFormat::Bmp),
-            "ppm" => export::export_raster(&rendered, export::RasterFormat::Ppm),
+            "png" | "jpg" | "jpeg" | "gif" | "bmp" | "ppm" => {
+                let format = match ext {
+                    "png" => export::RasterFormat::Png,
+                    "jpg" | "jpeg" => export::RasterFormat::Jpeg,
+                    "gif" => export::RasterFormat::Gif,
+                    "bmp" => export::RasterFormat::Bmp,
+                    _ => export::RasterFormat::Ppm,
+                };
+                match export::export_raster(&rendered, format) {
+                    Ok(content) => content,
+                    Err(message) => {
+                        eprintln!("omni-fetch: --export: {message}");
+                        std::process::exit(2);
+                    }
+                }
+            }
             "txt" | "text" => export::export_text(&rendered).into_bytes(),
             _ => {
                 let message = format!(
@@ -2681,6 +2692,7 @@ fn main() {
             } else {
                 eprintln!("{message}");
             }
+            std::process::exit(1);
         } else {
             if cfg.privacy {
                 println!(

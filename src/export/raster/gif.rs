@@ -1,10 +1,12 @@
 //! GIF89a encoder: median-cut palette of at most 256 colours and
 //! LZW-compressed indices. One still frame, no transparency.
 
-use super::Image;
+use super::{Image, u16_dimension};
 use crate::utils::{FastMap, FastMapExt as _};
 
-pub fn encode(img: &Image) -> Vec<u8> {
+pub fn encode(img: &Image) -> Result<Vec<u8>, String> {
+    let width = u16_dimension(img.w, "GIF")?;
+    let height = u16_dimension(img.h, "GIF")?;
     let palette = median_cut(img);
     let mut cache: FastMap<[u8; 3], u8> = FastMap::new();
     let indices: Vec<u8> = img
@@ -20,8 +22,8 @@ pub fn encode(img: &Image) -> Vec<u8> {
 
     let mut out = Vec::with_capacity(indices.len() / 2 + 1024);
     out.extend_from_slice(b"GIF89a");
-    out.extend_from_slice(&(img.w as u16).to_le_bytes());
-    out.extend_from_slice(&(img.h as u16).to_le_bytes());
+    out.extend_from_slice(&width.to_le_bytes());
+    out.extend_from_slice(&height.to_le_bytes());
     out.extend_from_slice(&[0xF7, 0, 0]); // 256-entry global palette
     for i in 0..256 {
         let c = palette.get(i).copied().unwrap_or([0, 0, 0]);
@@ -29,8 +31,8 @@ pub fn encode(img: &Image) -> Vec<u8> {
     }
     out.push(0x2C); // image descriptor
     out.extend_from_slice(&[0, 0, 0, 0]);
-    out.extend_from_slice(&(img.w as u16).to_le_bytes());
-    out.extend_from_slice(&(img.h as u16).to_le_bytes());
+    out.extend_from_slice(&width.to_le_bytes());
+    out.extend_from_slice(&height.to_le_bytes());
     out.push(0);
     out.push(8); // LZW minimum code size
     let compressed = lzw(&indices);
@@ -40,7 +42,7 @@ pub fn encode(img: &Image) -> Vec<u8> {
     }
     out.push(0);
     out.push(0x3B);
-    out
+    Ok(out)
 }
 
 fn nearest(palette: &[[u8; 3]], color: [u8; 3]) -> u8 {

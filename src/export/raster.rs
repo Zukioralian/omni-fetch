@@ -8,7 +8,7 @@
 //! Box-drawing, block and braille characters are drawn procedurally,
 //! so logo art built from them stays sharp at any cell size.
 
-use super::{Rgb, Style};
+use super::{Rgb, Style, char_width};
 
 /// Glyph ranges in `font.bin`, in order. Must match `RANGES` and
 /// `SINGLES` in `tools/gen_export_font.py`.
@@ -49,6 +49,18 @@ const PAD: usize = 24;
 const BG: Rgb = (0x18, 0x18, 0x25);
 const FG: Rgb = (0xCD, 0xD6, 0xF4);
 
+/// Raster size caps. A screenshot is a few hundred cells across;
+/// past these bounds the export is an error, never a silently
+/// truncated image or a multi-gigabyte allocation. The pixel cap
+/// bounds the RGB buffer (and every encoder's working set) even
+/// when both dimensions are individually under their caps.
+pub(crate) const MAX_RASTER_COLS: usize = 8192;
+pub(crate) const MAX_RASTER_ROWS: usize = 8192;
+const MAX_RASTER_PIXELS: usize = 33_554_432; // 32 Mpx
+/// Cumulative cell-width budget while parsing, so a crafted input
+/// cannot allocate unbounded cells before the pixel check runs.
+const MAX_RASTER_CELLS: usize = MAX_RASTER_PIXELS / (CELL_W * CELL_H);
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RasterFormat {
     Png,
@@ -65,35 +77,23 @@ struct Cell {
     width: usize,
 }
 
-/// Terminal cell width: 0 for combining marks, 2 for East Asian wide
-/// ranges, 1 for everything else. A rough table is enough here; the
-/// alternative (a unicode-width table) would dwarf the font.
-fn char_width(ch: char) -> usize {
-    let cp = ch as u32;
-    match cp {
-        0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F => {
-            0
-        }
-        0x1100..=0x115F
-        | 0x2E80..=0xA4CF
-        | 0xAC00..=0xD7A3
-        | 0xF900..=0xFAFF
-        | 0xFE30..=0xFE6F
-        | 0xFF00..=0xFF60
-        | 0xFFE0..=0xFFE6
-        | 0x1F300..=0x1F9FF
-        | 0x20000..=0x3FFFD => 2,
-        _ => 1,
-    }
-}
-
 /// Parses rendered output into styled cell rows. SGR applies, other
 /// escapes are skipped, tabs expand to the next multiple of 8.
-fn parse_cells(rendered: &str) -> Vec<Vec<Cell>> {
+/// With `capped`, dimensions past the raster caps are an error
+/// (checked while parsing, before any image buffer exists); plain
+/// text export passes `false` and is unbounded.
+fn parse_cells(rendered: &str, capped: bool) -> Result<Vec<Vec<Cell>>, String> {
     let mut rows = Vec::new();
     let mut style = Style::default();
+    let mut total_cells = 0usize;
     for line in rendered.lines() {
+        if capped && rows.len() >= MAX_RASTER_ROWS {
+            return Err(format!(
+                "raster export is limited to {MAX_RASTER_ROWS} rows"
+            ));
+        }
         let mut row: Vec<Cell> = Vec::new();
+        let mut row_col = 0usize;
         let bytes = line.as_bytes();
         let mut i = 0;
         while i < bytes.len() {
@@ -137,8 +137,15 @@ fn parse_cells(rendered: &str) -> Vec<Vec<Cell>> {
             };
             i += ch_len;
             if ch == '\t' {
-                let col: usize = row.iter().map(|c| c.width).sum();
-                for _ in 0..(8 - col % 8) {
+                let spaces = 8 - row_col % 8;
+                if capped {
+                    total_cells = total_cells.saturating_add(spaces);
+                    if row_col + spaces > MAX_RASTER_COLS || total_cells > MAX_RASTER_CELLS {
+                        return Err(raster_too_large());
+                    }
+                }
+                row_col += spaces;
+                for _ in 0..spaces {
                     row.push(Cell {
                         ch: ' ',
                         style,
@@ -149,6 +156,13 @@ fn parse_cells(rendered: &str) -> Vec<Vec<Cell>> {
             }
             let width = char_width(ch);
             if width > 0 {
+                if capped {
+                    total_cells = total_cells.saturating_add(width);
+                    if row_col + width > MAX_RASTER_COLS || total_cells > MAX_RASTER_CELLS {
+                        return Err(raster_too_large());
+                    }
+                }
+                row_col += width;
                 row.push(Cell { ch, style, width });
             }
         }
@@ -157,7 +171,14 @@ fn parse_cells(rendered: &str) -> Vec<Vec<Cell>> {
     if rows.is_empty() {
         rows.push(Vec::new());
     }
-    rows
+    Ok(rows)
+}
+
+fn raster_too_large() -> String {
+    format!(
+        "raster export is limited to {MAX_RASTER_COLS} columns, {MAX_RASTER_ROWS} rows and {} Mpx",
+        MAX_RASTER_PIXELS / (1024 * 1024)
+    )
 }
 
 fn utf8_len(first: u8) -> usize {
@@ -172,7 +193,7 @@ fn utf8_len(first: u8) -> usize {
 /// Plain-text export: the table with every escape sequence removed.
 pub fn export_text(rendered: &str) -> String {
     let mut out = String::with_capacity(rendered.len());
-    for row in parse_cells(rendered) {
+    for row in parse_cells(rendered, false).expect("uncapped parse cannot fail") {
         for cell in row {
             out.push(cell.ch);
             if cell.width == 2 {
@@ -386,8 +407,8 @@ fn blend(fg: Rgb, bg: Rgb, alpha: f32) -> Rgb {
     (mix(fg.0, bg.0), mix(fg.1, bg.1), mix(fg.2, bg.2))
 }
 
-fn render(rendered: &str) -> Image {
-    let rows = parse_cells(rendered);
+fn render(rendered: &str) -> Result<Image, String> {
+    let rows = parse_cells(rendered, true)?;
     let cols = rows
         .iter()
         .map(|r| r.iter().map(|c| c.width).sum::<usize>())
@@ -396,6 +417,11 @@ fn render(rendered: &str) -> Image {
         .max(1);
     let w = PAD * 2 + cols * CELL_W;
     let h = PAD * 2 + rows.len() * CELL_H;
+    if w.checked_mul(h)
+        .is_none_or(|pixels| pixels > MAX_RASTER_PIXELS)
+    {
+        return Err(raster_too_large());
+    }
     let mut img = Image {
         w,
         h,
@@ -448,35 +474,52 @@ fn render(rendered: &str) -> Image {
             col += cell.width;
         }
     }
-    img
+    Ok(img)
 }
 
-pub fn export_raster(rendered: &str, format: RasterFormat) -> Vec<u8> {
-    let img = render(rendered);
+/// Encode `rendered` as a raster image. Oversized output and
+/// dimensions a format cannot represent (GIF/JPEG store u16
+/// dimensions) are errors, never silently truncated headers.
+pub fn export_raster(rendered: &str, format: RasterFormat) -> Result<Vec<u8>, String> {
+    let img = render(rendered)?;
     match format {
-        RasterFormat::Png => png::encode(&img),
+        RasterFormat::Png => Ok(png::encode(&img)),
         RasterFormat::Jpeg => jpeg::encode(&img),
         RasterFormat::Gif => gif::encode(&img),
         RasterFormat::Bmp => bmp(&img),
-        RasterFormat::Ppm => ppm(&img),
+        RasterFormat::Ppm => Ok(ppm(&img)),
     }
 }
 
-fn bmp(img: &Image) -> Vec<u8> {
+/// u16 dimension for GIF/JPEG headers, or an error naming the
+/// format instead of a wrapped-around size.
+fn u16_dimension(value: usize, format: &str) -> Result<u16, String> {
+    u16::try_from(value).map_err(|_| {
+        format!("{format} export is limited to 65535 pixels per dimension (got {value})")
+    })
+}
+
+fn bmp(img: &Image) -> Result<Vec<u8>, String> {
     let row_bytes = (img.w * 3).div_ceil(4) * 4;
     let data_len = row_bytes * img.h;
+    let file_len = u32::try_from(54 + data_len)
+        .map_err(|_| "BMP export exceeds the 4 GiB format limit".to_string())?;
+    let width = i32::try_from(img.w)
+        .map_err(|_| "BMP export width exceeds the format limit".to_string())?;
+    let height = i32::try_from(img.h)
+        .map_err(|_| "BMP export height exceeds the format limit".to_string())?;
     let mut out = Vec::with_capacity(54 + data_len);
     out.extend_from_slice(b"BM");
-    out.extend_from_slice(&((54 + data_len) as u32).to_le_bytes());
+    out.extend_from_slice(&file_len.to_le_bytes());
     out.extend_from_slice(&[0; 4]);
     out.extend_from_slice(&54u32.to_le_bytes());
     out.extend_from_slice(&40u32.to_le_bytes());
-    out.extend_from_slice(&(img.w as i32).to_le_bytes());
-    out.extend_from_slice(&(img.h as i32).to_le_bytes());
+    out.extend_from_slice(&width.to_le_bytes());
+    out.extend_from_slice(&height.to_le_bytes());
     out.extend_from_slice(&1u16.to_le_bytes());
     out.extend_from_slice(&24u16.to_le_bytes());
     out.extend_from_slice(&[0; 4]); // compression = BI_RGB
-    out.extend_from_slice(&(data_len as u32).to_le_bytes());
+    out.extend_from_slice(&(file_len - 54).to_le_bytes());
     out.extend_from_slice(&[0; 16]);
     for y in (0..img.h).rev() {
         let start = out.len();
@@ -486,7 +529,7 @@ fn bmp(img: &Image) -> Vec<u8> {
         }
         out.resize(start + row_bytes, 0);
     }
-    out
+    Ok(out)
 }
 
 fn ppm(img: &Image) -> Vec<u8> {
@@ -507,22 +550,22 @@ mod tests {
 
     #[test]
     fn formats_have_the_right_magic() {
-        let png = export_raster(SAMPLE, RasterFormat::Png);
+        let png = export_raster(SAMPLE, RasterFormat::Png).unwrap();
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
         assert!(png.ends_with(b"IEND\xaeB`\x82"));
-        let jpg = export_raster(SAMPLE, RasterFormat::Jpeg);
+        let jpg = export_raster(SAMPLE, RasterFormat::Jpeg).unwrap();
         assert_eq!(&jpg[..2], &[0xFF, 0xD8]);
         assert_eq!(&jpg[jpg.len() - 2..], &[0xFF, 0xD9]);
-        let gif = export_raster(SAMPLE, RasterFormat::Gif);
+        let gif = export_raster(SAMPLE, RasterFormat::Gif).unwrap();
         assert_eq!(&gif[..6], b"GIF89a");
         assert_eq!(*gif.last().unwrap(), 0x3B);
-        let bmp = export_raster(SAMPLE, RasterFormat::Bmp);
+        let bmp = export_raster(SAMPLE, RasterFormat::Bmp).unwrap();
         assert_eq!(&bmp[..2], b"BM");
         assert_eq!(
             u32::from_le_bytes(bmp[2..6].try_into().unwrap()) as usize,
             bmp.len()
         );
-        let ppm = export_raster(SAMPLE, RasterFormat::Ppm);
+        let ppm = export_raster(SAMPLE, RasterFormat::Ppm).unwrap();
         assert!(ppm.starts_with(b"P6\n"));
     }
 
@@ -540,5 +583,38 @@ mod tests {
         assert!(glyph_index('\u{0416}').is_some());
         assert!(glyph_index('\u{4e2d}').is_none());
         assert_eq!(font().len(), 939 * GLYPH_BYTES);
+    }
+
+    #[test]
+    fn raster_dimensions_are_capped_not_truncated() {
+        // One crafted long line / many lines: explicit error.
+        let long_line = "x".repeat(MAX_RASTER_COLS + 1);
+        let error = export_raster(&long_line, RasterFormat::Png).unwrap_err();
+        assert!(error.contains("limited"), "{error}");
+        let many_lines = "x\n".repeat(MAX_RASTER_ROWS + 1);
+        assert!(export_raster(&many_lines, RasterFormat::Png).is_err());
+        // Tab expansion counts towards the column cap.
+        let tabs = "\t".repeat(MAX_RASTER_COLS / 8 + 1);
+        assert!(export_raster(&tabs, RasterFormat::Png).is_err());
+        // GIF/JPEG u16 headers: a dimension past 65535 is an error,
+        // never a wrapped size. Checked at the encoder so the test
+        // needs no giant image buffer.
+        let wide = Image {
+            w: 65_536,
+            h: 1,
+            px: vec![0; 3],
+        };
+        assert!(gif::encode(&wide).unwrap_err().contains("65535"));
+        assert!(jpeg::encode(&wide).unwrap_err().contains("65535"));
+        let tall = Image {
+            w: 1,
+            h: 65_536,
+            px: vec![0; 3],
+        };
+        assert!(gif::encode(&tall).is_err());
+        assert!(jpeg::encode(&tall).is_err());
+        // A wide-but-legal line still encodes as PNG.
+        let ok = "x".repeat(500);
+        assert!(export_raster(&ok, RasterFormat::Png).is_ok());
     }
 }
