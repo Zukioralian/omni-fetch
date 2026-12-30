@@ -4,9 +4,9 @@
 
 [English](README.md)
 
-В реестре 89 модулей: система и загрузка, рабочий стол и терминал, оборудование, периферия, сеть, накопители и свои строки. Linux, macOS и Windows собраны как отдельные `cfg(target_os)`, не как Linux с заплатками. omni-fetch рисует компактную таблицу в терминале. JSON идет отдельным режимом, а `--export` пишет SVG, HTML, PNG, JPG, GIF, BMP, PPM или обычный текст. Код на Rust. Внешняя зависимость одна, крейт `libc`.
+В реестре 89 модулей: система и загрузка, рабочий стол и терминал, оборудование, периферия, сеть, накопители и свои строки. Linux, macOS и Windows собраны как отдельные `cfg(target_os)`, не как Linux с заплатками. Android (aarch64, Termux) берёт Linux-коллекторы там, где интерфейсы ядра совпадают. Название устройства, SoC, семейство GPU и версию Android он читает из системных свойств: файлов, по которым эти строки собираются на Linux, Android обычному приложению не отдаёт. omni-fetch рисует компактную таблицу в терминале. JSON идет отдельным режимом, а `--export` пишет SVG, HTML, PNG, JPG, GIF, BMP, PPM или обычный текст. Код на Rust. Внешняя зависимость одна, крейт `libc`.
 
-В [релизах](https://github.com/Zukioralian/omni-fetch/releases) лежат Linux-тарболы (x86-64 и aarch64), `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), `omni-fetch-macos-x86_64.tar.gz` (Intel Mac) и `omni-fetch-windows-x86_64-msvc.zip`. В v0.1.1 архивы ещё назывались `omnifetch-*`.
+В [релизах](https://github.com/Zukioralian/omni-fetch/releases) лежат Linux-тарболы (x86-64 и aarch64), `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), `omni-fetch-macos-x86_64.tar.gz` (Intel Mac), `omni-fetch-windows-x86_64-msvc.zip` и `omni-fetch-android-aarch64.tar.gz` (Android arm64, для Termux). В v0.1.1 архивы ещё назывались `omnifetch-*`.
 
 ## Возможности
 
@@ -17,11 +17,11 @@
 - ASCII-логотипы дистрибутивов, свой ASCII-арт из файла (`--logo-file`) и картинки через Kitty graphics, iTerm2 images или sixel; остальные терминалы получают chafa-рендер символами брайля и полублоками. Анимированные GIF/APNG-логотипы крутятся на kitty и iTerm2.
 - Встроенные пресеты вроде `minimal`, `hardware`, `detailed`, `fastfetch`. Свои файлы пресетов лежат в каталоге конфигурации.
 - Конфиг в подмножестве TOML: шаблоны значений, полосы прогресса, условные блоки, единицы измерения. JSON-схема (`omni-fetch.schema.json` или `--print-config-schema`) дает редактору автодополнение и проверку.
-- Сессионный кэш в `/dev/shm` на Linux, в `/tmp` на macOS и в `%TEMP%\omni-fetch` на Windows. Сетевые модули только с `--network`, media/player только с `--media`; ни та, ни другая пара не попадает в `--all` (сетевые строки — не локальная информация, а now-playing требует вызова D-Bus, что вне философии чтения локальных файлов). `--privacy` маскирует поля для скриншотов.
+- Сессионный кэш в `/dev/shm` на Linux, в `/tmp` на macOS, в `%TEMP%\omni-fetch` на Windows и в `$PREFIX/tmp/omni-fetch` в Termux на Android. Сетевые модули только с `--network`, media/player только с `--media`; ни та, ни другая пара не попадает в `--all`. На Android `media` и `player` ничего не печатают: сессионной шины MPRIS там нет, спрашивать некого. `--privacy` маскирует поля для скриншотов.
 
 Модули читают локальные интерфейсы ядра и системные файлы. В сеть ходят только `publicip` и `weather`. Без `--network` запросы не уходят, но свежая запись из кэша всё равно может попасть в вывод. Ограничения кэша и приватности лежат в разделе [Конфигурация](docs/ru/configuration.md).
 
-`btrfs`, `zpool` и `lm` читают Linux procfs/sysfs. На macOS и Windows их нет в таблице и в JSON: пустую строку программа не печатает. `--list-modules` помечает их `[Linux only]`. `--all` эти три модуля просто не берёт. `loadavg` есть только на Unix, поэтому на Windows он помечен `[Unix only]` и тоже пропускается.
+`btrfs`, `zpool` и `lm` читают Linux procfs/sysfs. На macOS, Windows и Android у них нет поля в JSON. `--list-modules` помечает их `[Linux only]`. В обычном текстовом выводе и экспорте выбранные модули, которые ничего не дали, собираются в одну строку `Unavailable: ...` в конце, а нефатальные предупреждения в одну строку `Warnings: ...`. JSON сохраняет прежнюю форму и чистый stderr. Флаг `--show-errors` печатает подробную причину по каждому пустому модулю. `loadavg` есть только на Unix, поэтому на Windows он помечен `[Unix only]`.
 
 ## Установка
 
@@ -73,6 +73,7 @@ scoop install omni/omni-fetch
 | `omni-fetch-macos-aarch64.tar.gz` | macOS arm64 |
 | `omni-fetch-macos-x86_64.tar.gz` | macOS x86-64 (Intel) |
 | `omni-fetch-windows-x86_64-msvc.zip` | Windows x86-64 |
+| `omni-fetch-android-aarch64.tar.gz` | Android arm64 (Termux) |
 
 GNU- и musl-сборки Linux и суммы лежат там же.
 
@@ -83,6 +84,8 @@ git clone https://github.com/Zukioralian/omni-fetch
 cd omni-fetch
 cargo build --release
 ```
+
+На Android распакуй архив внутри Termux и положи бинарник в `PATH`, например `tar -xzf omni-fetch-android-aarch64.tar.gz -C $PREFIX/bin`. Строка `os` покажет версию Android и SDK level. В `host` будет маркетинговое название, если производитель его публикует, в `board` и `cpu` название SoC, `disk` покажет том `/data`, а `packages` посчитает пакеты Termux.
 
 ## Сборка и запуск
 

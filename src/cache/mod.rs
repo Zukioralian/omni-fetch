@@ -24,8 +24,12 @@
 //! 24..32  config_fp     fingerprint of the config file (0 = no config)
 //! 32..40  pkg_mtime_ns  mtime of the package database below (0 = none)
 //! 40..44  record count
-//! 44      pkg_kind      0 none, 1 pacman, 2 dpkg, 3 rpm, 4 xbps
-//! 45..64  reserved, zero
+//! 44      pkg_kind      0 none, 1 pacman, 2 dpkg, 3 rpm, 4 xbps,
+//!                       5/6 Homebrew, 7 Termux dpkg under `$PREFIX`
+//! 45      collector_epoch  Android collector generation; a mismatch
+//!                       discards values collected by older Android
+//!                       collectors instead of serving them forever
+//! 46..64  reserved, zero
 //! ```
 //!
 //! Invalidation, checked against the header after the single read:
@@ -76,9 +80,29 @@ fn cache_dir() -> &'static str {
         format!("{temp}\\omni-fetch")
     })
 }
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn cache_dir() -> &'static str {
     CACHE_DIR
+}
+/// Android has no /dev/shm and no XDG dirs by default. In Termux the
+/// cache lives under `$PREFIX/tmp`; otherwise `$HOME/.cache`, with
+/// `/data/local/tmp` as the last resort.
+#[cfg(target_os = "android")]
+fn cache_dir() -> &'static str {
+    static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        if let Ok(prefix) = std::env::var("PREFIX")
+            && !prefix.is_empty()
+        {
+            return format!("{prefix}/tmp/omni-fetch");
+        }
+        if let Ok(home) = std::env::var("HOME")
+            && !home.is_empty()
+        {
+            return format!("{home}/.cache/omni-fetch");
+        }
+        "/data/local/tmp/omni-fetch".to_string()
+    })
 }
 
 fn current_uid() -> u32 {
@@ -127,6 +151,21 @@ const PKG_DBS: [(u8, &std::ffi::CStr); 6] = [
     (5, c"/opt/homebrew/Cellar"),
     (6, c"/usr/local/Cellar"),
 ];
+/// Termux dpkg status lives under `$PREFIX`, so it has no fixed
+/// path in `PKG_DBS`; kind 7 resolves it dynamically.
+const PKG_KIND_TERMUX: u8 = 7;
+/// Android collectors changed shape in 0.2.1 (host/board/disk/gpu/
+/// packages). Caches written by the first Android build carry epoch
+/// 0 and are discarded once; other OSes keep epoch 0 and their old
+/// caches stay valid.
+const COLLECTOR_EPOCH: u8 = if cfg!(target_os = "android") { 1 } else { 0 };
+
+fn termux_dpkg_status_path(prefix: &str) -> Option<String> {
+    if prefix.is_empty() {
+        return None;
+    }
+    Some(format!("{prefix}/var/lib/dpkg/status"))
+}
 
 #[inline]
 fn fnv1a_64(bytes: &[u8]) -> u64 {
@@ -198,6 +237,7 @@ struct StatxInfo {
 /// so editing a config symlink's target changes its fingerprint (the
 /// old `AT_SYMLINK_NOFOLLOW` check missed that).
 fn statx_no_sync(path: &std::ffi::CStr) -> Option<StatxInfo> {
+    // bionic does not export statx; Android takes the fstatat path.
     #[cfg(target_os = "linux")]
     {
         let mut stx: libc::statx = unsafe { std::mem::zeroed() };
@@ -231,7 +271,7 @@ fn statx_no_sync(path: &std::ffi::CStr) -> Option<StatxInfo> {
         let _ = path;
         None
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "android"))]
     {
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
         let rc = unsafe { libc::fstatat(AT_FDCWD, path.as_ptr(), &mut st, 0) };
@@ -309,6 +349,13 @@ fn config_fingerprint(info: &StatxInfo) -> u64 {
 /// First existing package database, if any. Used on cold/invalidated
 /// loads and at save time; the warm path probes only the recorded one.
 fn probe_pkg_db() -> (u8, u64) {
+    #[cfg(target_os = "android")]
+    if let Ok(prefix) = std::env::var("PREFIX")
+        && let Some(path) = termux_dpkg_status_path(&prefix)
+        && let Some(info) = statx_path(Path::new(&path))
+    {
+        return (PKG_KIND_TERMUX, info.mtime_ns);
+    }
     for (kind, path) in PKG_DBS {
         if let Some(info) = statx_no_sync(path) {
             return (kind, info.mtime_ns);
@@ -325,6 +372,7 @@ struct Header {
     pkg_mtime_ns: u64,
     count: usize,
     pkg_kind: u8,
+    collector_epoch: u8,
 }
 
 fn parse_header(data: &[u8]) -> Option<Header> {
@@ -339,7 +387,7 @@ fn parse_header(data: &[u8]) -> Option<Header> {
         return None;
     }
     let pkg_kind = data[44];
-    if pkg_kind > 6 {
+    if pkg_kind > PKG_KIND_TERMUX {
         return None;
     }
     Some(Header {
@@ -349,6 +397,7 @@ fn parse_header(data: &[u8]) -> Option<Header> {
         pkg_mtime_ns: u64::from_le_bytes(data[32..40].try_into().unwrap()),
         count,
         pkg_kind,
+        collector_epoch: data[45],
     })
 }
 
@@ -362,6 +411,7 @@ fn write_header(out: &mut [u8], header: &Header) {
     out[32..40].copy_from_slice(&header.pkg_mtime_ns.to_le_bytes());
     out[40..44].copy_from_slice(&(header.count as u32).to_le_bytes());
     out[44] = header.pkg_kind;
+    out[45] = header.collector_epoch;
 }
 
 /// A resolved record inside the retained buffer. All offsets are
@@ -533,7 +583,6 @@ impl View<'_> {
 pub struct CacheManager {
     enabled: bool,
     cache_file: String,
-    uid: u32,
     /// Retained cache file bytes. Immutable after load; slots and
     /// save-time record slices point into it.
     raw: Vec<u8>,
@@ -594,7 +643,6 @@ impl CacheManager {
             return Self {
                 enabled: false,
                 cache_file: String::new(),
-                uid: 0,
                 raw: Vec::new(),
                 count: 0,
                 slots: Vec::new(),
@@ -633,7 +681,6 @@ impl CacheManager {
         let mut mgr = Self {
             enabled: true,
             cache_file,
-            uid,
             raw: Vec::new(),
             count: 0,
             slots: Vec::new(),
@@ -667,7 +714,8 @@ impl CacheManager {
         // trusted. The boot-epoch check catches most clock steps;
         // this covers a stored epoch of 0 (clocks unreadable at save).
         let saved_in_future = header.saved_at_ns / 1_000_000_000 > self.now_secs + 1;
-        if boot_mismatch || config_mismatch || saved_in_future {
+        let epoch_mismatch = header.collector_epoch != COLLECTOR_EPOCH;
+        if boot_mismatch || config_mismatch || saved_in_future || epoch_mismatch {
             let _ = fs::remove_file(&self.cache_file);
             return;
         }
@@ -685,9 +733,18 @@ impl CacheManager {
             }
             found
         } else {
-            let (_, path) = PKG_DBS[(header.pkg_kind - 1) as usize];
-            match statx_no_sync(path) {
-                Some(info) if info.mtime_ns == header.pkg_mtime_ns => {
+            let current_mtime = if header.pkg_kind == PKG_KIND_TERMUX {
+                std::env::var("PREFIX")
+                    .ok()
+                    .and_then(|prefix| termux_dpkg_status_path(&prefix))
+                    .and_then(|path| statx_path(Path::new(&path)))
+                    .map(|info| info.mtime_ns)
+            } else {
+                let (_, path) = PKG_DBS[(header.pkg_kind - 1) as usize];
+                statx_no_sync(path).map(|info| info.mtime_ns)
+            };
+            match current_mtime {
+                Some(mtime_ns) if mtime_ns == header.pkg_mtime_ns => {
                     (header.pkg_kind, header.pkg_mtime_ns)
                 }
                 _ => {
@@ -1034,11 +1091,17 @@ impl CacheManager {
                     self.dirty = false;
                     return;
                 }
-                (
-                    current.unwrap(),
-                    header.count,
-                    Some((header.pkg_kind, header.pkg_mtime_ns)),
-                )
+                if header.collector_epoch != COLLECTOR_EPOCH {
+                    // Older Android collectors wrote this file; do
+                    // not merge their records back in.
+                    (self.raw.clone(), self.count, None)
+                } else {
+                    (
+                        current.unwrap(),
+                        header.count,
+                        Some((header.pkg_kind, header.pkg_mtime_ns)),
+                    )
+                }
             }
             // Absent or foreign/corrupt: merge onto our retained
             // snapshot, exactly the old behavior.
@@ -1111,6 +1174,7 @@ impl CacheManager {
                 pkg_mtime_ns,
                 count,
                 pkg_kind,
+                collector_epoch: COLLECTOR_EPOCH,
             },
         );
         for (i, (hash, len, src)) in records.iter().enumerate() {
@@ -1237,102 +1301,6 @@ impl CacheManager {
             Err(_) => false,
         }
     }
-
-    /// Warn once per boot about each explicitly requested module that
-    /// is unavailable. The seen-set lives in a small file named by uid
-    /// and boot epoch (a clock step or reboot starts a fresh set, as
-    /// the boot_id-named file did across reboots); it is read with a
-    /// single stack-buffered read, no allocation, and appended with a
-    /// single write. Warnings print only when the file could be
-    /// opened for append, as before.
-    pub fn warn_unavailable(&self, modules: &[&str]) {
-        if !self.enabled || modules.is_empty() {
-            return;
-        }
-        // "/dev/shm/omni-fetch/warn_<uid>_<boot_epoch_secs>.txt"
-        let mut path = [0u8; 512];
-        let mut len = 0usize;
-        let mut push = |bytes: &[u8]| {
-            path[len..len + bytes.len()].copy_from_slice(bytes);
-            len += bytes.len();
-        };
-        push(cache_dir().as_bytes());
-        push(b"/warn_");
-        let mut num = [0u8; 24];
-        push(u64_to_ascii(self.uid as u64, &mut num).as_bytes());
-        push(b"_");
-        let epoch_secs = (self.boot_epoch_ns / 1_000_000_000).max(0) as u64;
-        push(u64_to_ascii(epoch_secs, &mut num).as_bytes());
-        push(b".txt");
-        let c_path = unsafe { std::ffi::CStr::from_bytes_with_nul_unchecked(&path[..len + 1]) };
-
-        let mut buf = std::mem::MaybeUninit::<[u8; 4096]>::uninit();
-        let seen: &[u8] = crate::utils::read_small_file_uninit(c_path, &mut buf).unwrap_or(&[]);
-        let new_warnings: Vec<&str> = modules
-            .iter()
-            .copied()
-            .filter(|id| {
-                !seen
-                    .split(|&b| b == b'\n')
-                    .any(|line| line == id.as_bytes())
-            })
-            .collect();
-        if new_warnings.is_empty() {
-            return;
-        }
-
-        let open_append = |c_path: &std::ffi::CStr| -> Option<File> {
-            #[cfg(unix)]
-            {
-                use std::os::unix::io::FromRawFd;
-                let fd = unsafe {
-                    libc::open(
-                        c_path.as_ptr(),
-                        libc::O_WRONLY
-                            | libc::O_CREAT
-                            | libc::O_APPEND
-                            | libc::O_CLOEXEC
-                            | libc::O_NOFOLLOW,
-                        0o600,
-                    )
-                };
-                if fd >= 0 {
-                    Some(unsafe { File::from_raw_fd(fd) })
-                } else {
-                    None
-                }
-            }
-            #[cfg(windows)]
-            {
-                OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(c_path.to_str().ok()?)
-                    .ok()
-            }
-        };
-        let mut file = match open_append(c_path) {
-            Some(file) => file,
-            None if std::io::Error::last_os_error().kind() == std::io::ErrorKind::NotFound => {
-                let _ = fs::create_dir_all(cache_dir());
-                match open_append(c_path) {
-                    Some(file) => file,
-                    None => return,
-                }
-            }
-            None => return,
-        };
-        let mut append = String::new();
-        for mod_id in new_warnings {
-            eprintln!(
-                "\x1b[33mWarning:\x1b[0m module '{}' unavailable on this system",
-                mod_id
-            );
-            append.push_str(mod_id);
-            append.push('\n');
-        }
-        let _ = file.write_all(append.as_bytes());
-    }
 }
 
 /// Read the whole cache file into a retained buffer: one `read` in
@@ -1398,7 +1366,7 @@ fn read_retained(path: &str) -> Option<Vec<u8>> {
         // planted FIFO must not block the run (regular files ignore it).
         let c_path = std::ffi::CString::new(path).ok()?;
         let flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK;
-        let fd = crate::utils::openat_fd(AT_FDCWD, c_path.as_ptr() as *const u8, flags);
+        let fd = crate::utils::openat_fd(AT_FDCWD, c_path.as_ptr().cast::<u8>(), flags);
         if fd < 0 {
             return None;
         }
@@ -1427,20 +1395,6 @@ fn push_u64(out: &mut String, mut value: u64) {
     }
     // SAFETY: buf[i..] contains only ASCII digits.
     out.push_str(unsafe { std::str::from_utf8_unchecked(&buf[i..]) });
-}
-
-fn u64_to_ascii(mut value: u64, buf: &mut [u8; 24]) -> &str {
-    let mut i = buf.len();
-    loop {
-        i -= 1;
-        buf[i] = b'0' + (value % 10) as u8;
-        value /= 10;
-        if value == 0 {
-            break;
-        }
-    }
-    // SAFETY: buf[i..] contains only ASCII digits.
-    unsafe { std::str::from_utf8_unchecked(&buf[i..]) }
 }
 
 #[cfg(test)]
@@ -1488,7 +1442,6 @@ mod tests {
         let mut mgr = CacheManager {
             enabled: true,
             cache_file: String::new(),
-            uid: 0,
             raw,
             count: header.count,
             slots: Vec::new(),
@@ -1511,7 +1464,8 @@ mod tests {
             config_fp: 789,
             pkg_mtime_ns: 1011,
             count: 0,
-            pkg_kind: 2,
+            pkg_kind: PKG_KIND_TERMUX,
+            collector_epoch: 1,
         };
         let raw = build_file(&[], &header);
         let parsed = parse_header(&raw).unwrap();
@@ -1519,7 +1473,13 @@ mod tests {
         assert_eq!(parsed.boot_epoch_ns, -456);
         assert_eq!(parsed.config_fp, 789);
         assert_eq!(parsed.pkg_mtime_ns, 1011);
-        assert_eq!(parsed.pkg_kind, 2);
+        assert_eq!(parsed.pkg_kind, PKG_KIND_TERMUX);
+        assert_eq!(parsed.collector_epoch, 1);
+        assert_eq!(
+            termux_dpkg_status_path("/data/data/com.termux/files/usr").as_deref(),
+            Some("/data/data/com.termux/files/usr/var/lib/dpkg/status")
+        );
+        assert_eq!(termux_dpkg_status_path(""), None);
 
         let mut v2 = raw.clone();
         v2[4..8].copy_from_slice(&2u32.to_le_bytes());

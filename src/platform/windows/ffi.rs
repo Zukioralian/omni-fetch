@@ -624,6 +624,13 @@ pub(super) fn reg_sz(hive: Hkey, sub: &str, value: &str) -> Option<String> {
     v
 }
 
+pub(super) fn reg_dword(hive: Hkey, sub: &str, value: &str) -> Option<u32> {
+    let key = reg_open(hive, sub)?;
+    let v = reg_dword_key(key, value);
+    reg_close(key);
+    v
+}
+
 pub(super) fn enum_subkeys(hive: Hkey, sub: &str) -> Vec<String> {
     let Some(key) = reg_open(hive, sub) else {
         return Vec::new();

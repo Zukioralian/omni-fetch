@@ -50,6 +50,7 @@ pub fn collect_with(spec: &str, timeout: Duration) -> Option<(String, FastMap<St
 }
 
 /// Run `spec` through the platform shell (`/bin/sh -c` on unix,
+/// `$PREFIX/bin/sh` or `/system/bin/sh` on Android,
 /// `cmd /C` on Windows) and return its first non-empty stdout line,
 /// trimmed. Output is decoded lossily, so invalid UTF-8 becomes U+FFFD
 /// instead of failing the module.
@@ -201,9 +202,22 @@ pub fn run_command(spec: &str, timeout: Duration) -> Option<String> {
     first_non_empty_line(&buf)
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "android")))]
 fn shell_command(spec: &str) -> Command {
     let mut cmd = Command::new("/bin/sh");
+    cmd.arg("-c").arg(spec);
+    cmd
+}
+
+// Android has no /bin/sh. Termux keeps its shell under $PREFIX/bin,
+// and the system shell lives in /system/bin.
+#[cfg(target_os = "android")]
+fn shell_command(spec: &str) -> Command {
+    let shell = std::env::var_os("PREFIX")
+        .map(|prefix| std::path::PathBuf::from(prefix).join("bin/sh"))
+        .filter(|path| path.exists())
+        .unwrap_or_else(|| std::path::PathBuf::from("/system/bin/sh"));
+    let mut cmd = Command::new(shell);
     cmd.arg("-c").arg(spec);
     cmd
 }

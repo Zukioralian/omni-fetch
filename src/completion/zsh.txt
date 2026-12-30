@@ -5,7 +5,7 @@ _omni_fetch() {
     opts=(
         '(-h --help)'{-h,--help}'[Print help]'
         '(-V --version)'{-V,--version}'[Print version]'
-        '(-l --logo)'{-l,--logo}'[Logo kind]:logo:(auto none mini)'
+        '(-l --logo)'{-l,--logo}'[Logo kind]:logo:(auto none mini top)'
         '--logo-mini[Use mini logo]'
         '--logo-top[Render logo on top]'
         '--logo-file[Custom ASCII logo file]:file:_files'
@@ -19,7 +19,7 @@ _omni_fetch() {
         '--nerd-only[Nerd Font icons only]'
         '--key-language[Key label language]:language:(en ru auto)'
         '(-j --json)'{-j,--json}'[JSON output]'
-        '--export[Export by extension]:format:(svg html png jpg gif bmp ppm txt)'
+        '--export[Export to file (format by extension) or bare format to stdout]:file:_files'
         '--no-color[Disable colors]'
         '--privacy[Mask user/host, IPs, serials and home paths]'
         '--no-privacy[Override privacy from config]'
@@ -35,8 +35,8 @@ _omni_fetch() {
         '(-a --all)'{-a,--all}'[All modules]'
         '(-p --preset)'{-p,--preset}'[Preset layout]:preset:(minimal pfetch nitch paleofetch compact hardware catnap macchina sysprint neofetch modern fastfetch detailed all)'
         '--list-presets[List presets]'
-        '(-m --modules)'{-m,--modules}'[Comma-separated module IDs]'
-        '--exclude[Skip selected modules]:module IDs:'
+        '(-m --modules)'{-m,--modules}'[Comma-separated module IDs]:module IDs:'
+        '*--exclude[Skip selected modules]:module IDs:'
         '--list-modules[List all module IDs]'
         '--network[Enable network modules]'
         '--media[Enable media/player modules]'
@@ -45,6 +45,8 @@ _omni_fetch() {
         '--check-config[Validate configuration without collecting data]'
         '--print-config-schema[Print config JSON Schema]'
         '--gen-config[Interactive config wizard]:file:_files'
+        '--gen-config-force[Write example config without asking]'
+        '--quotes-file[Custom quotes file]:file:_files'
     )
     _arguments -s $opts
 }

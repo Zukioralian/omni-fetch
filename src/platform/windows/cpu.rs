@@ -19,12 +19,18 @@ pub(super) fn cpu() -> Collected {
     .unwrap_or_else(|| "CPU".into());
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
     let (cores, threads) = cpu_topology();
-    let mhz = reg_sz(
+    // `~MHz` is a REG_DWORD; reading it as a string always
+    // failed the type check in reg_sz, so the freq vars never
+    // existed. Fall back to the "@ x.xxGHz" base clock in the
+    // processor name when the value is absent or implausible.
+    let mhz = reg_dword(
         HKEY_LOCAL_MACHINE,
         r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
         "~MHz",
     )
-    .and_then(|s| s.parse::<u64>().ok());
+    .map(u64::from)
+    .filter(|&mhz| (100..=10_000).contains(&mhz))
+    .or_else(|| freq_mhz_from_name(&name));
     let mut display = name.clone();
     display.push_str(" (");
     display.push_str(&threads.to_string());
@@ -446,4 +452,38 @@ pub(super) fn cputemp() -> Collected {
             ("reset", "\x1b[0m".into()),
         ],
     )
+}
+
+/// Base clock from a processor name: `... @ 3.40GHz` -> 3400,
+/// `... @ 800MHz` -> 800. Only the `@` form is trusted; a bare
+/// number elsewhere in the name is a model number, not a clock.
+fn freq_mhz_from_name(name: &str) -> Option<u64> {
+    let rest = name.rsplit('@').next()?.trim();
+    if rest.len() == name.len() {
+        return None; // no '@' present
+    }
+    let (number, scale) = if let Some(n) = rest.strip_suffix("GHz") {
+        (n.trim(), 1000.0)
+    } else {
+        (rest.strip_suffix("MHz")?.trim(), 1.0)
+    };
+    let mhz = (number.parse::<f64>().ok()? * scale).round() as u64;
+    (100..=10_000).contains(&mhz).then_some(mhz)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::freq_mhz_from_name;
+
+    #[test]
+    fn freq_from_processor_name() {
+        assert_eq!(
+            freq_mhz_from_name("Intel(R) Core(TM) i7-12700H @ 2.30GHz"),
+            Some(2300)
+        );
+        assert_eq!(freq_mhz_from_name("AMD Ryzen 5 5600 @ 3.5 GHz"), Some(3500));
+        assert_eq!(freq_mhz_from_name("ARM Cortex-A78 @ 800MHz"), Some(800));
+        assert_eq!(freq_mhz_from_name("Intel Core i5-12400"), None);
+        assert_eq!(freq_mhz_from_name("CPU @ 99GHz"), None);
+    }
 }

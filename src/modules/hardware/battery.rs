@@ -90,12 +90,18 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
         {
             continue;
         }
-        let capacity = match read(name, b"/capacity", &mut line) {
-            Some(c) if !c.trim().is_empty() => c.trim().to_string(),
-            _ => continue,
+        // Capacity/status are sysfs text: validate the percentage
+        // and sanitize the status instead of printing them raw
+        // (a broken driver reporting 250 or escape bytes).
+        let capacity = match read(name, b"/capacity", &mut line)
+            .and_then(|c| c.trim().parse::<u64>().ok())
+            .filter(|pct| *pct <= 100)
+        {
+            Some(pct) => pct.to_string(),
+            None => continue,
         };
         let status = read(name, b"/status", &mut line)
-            .map(|s| s.trim().to_string())
+            .map(|s| crate::utils::sanitize_external_text(&s))
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "Unknown".into());
         let charging = status.eq_ignore_ascii_case("charging");
@@ -188,13 +194,14 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
             vars.insert("charging".into(), (charging || full).to_string());
             vars.insert("discharging".into(), discharging.to_string());
 
-            if let Some(cycles) = read(name, b"/cycle_count", &mut line)
-                && !cycles.trim().is_empty()
+            if let Some(cycles) =
+                read(name, b"/cycle_count", &mut line).and_then(|c| c.trim().parse::<u64>().ok())
             {
-                vars.insert("cycle_count".into(), cycles.trim().to_string());
+                vars.insert("cycle_count".into(), cycles.to_string());
             }
-            if let Some(temp_raw) =
-                read(name, b"/temp", &mut line).and_then(|v| v.trim().parse::<i64>().ok())
+            if let Some(temp_raw) = read(name, b"/temp", &mut line)
+                .and_then(|v| v.trim().parse::<i64>().ok())
+                .filter(|temp_raw| (-400..=1000).contains(temp_raw))
             {
                 vars.insert("temp".into(), format!("{:.1}°C", temp_raw as f64 / 10.0));
             }

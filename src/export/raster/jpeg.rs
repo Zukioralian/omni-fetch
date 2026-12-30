@@ -2,7 +2,7 @@
 //! text stays sharp), quality 92, Huffman tables built from the
 //! image's own symbol frequencies with package-merge length limiting.
 
-use super::Image;
+use super::{Image, u16_dimension};
 
 const ZIGZAG: [usize; 64] = [
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
@@ -280,12 +280,15 @@ impl BitWriter {
 
 fn marker(out: &mut Vec<u8>, code: u8, payload: &[u8]) {
     out.extend_from_slice(&[0xFF, code]);
-    out.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+    let len = u16::try_from(payload.len() + 2).expect("JPEG marker payload fits u16");
+    out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(payload);
 }
 
 #[allow(clippy::needless_range_loop)]
-pub fn encode(img: &Image) -> Vec<u8> {
+pub fn encode(img: &Image) -> Result<Vec<u8>, String> {
+    let width = u16_dimension(img.w, "JPEG")?;
+    let height = u16_dimension(img.h, "JPEG")?;
     let quant = [scaled_quant(&LUM_Q, 92), scaled_quant(&CHR_Q, 92)];
     let blocks = collect(img, &quant);
     let n_blocks = blocks.comps[0].len();
@@ -321,8 +324,8 @@ pub fn encode(img: &Image) -> Vec<u8> {
         marker(&mut out, 0xDB, &payload); // DQT
     }
     let mut sof = vec![8u8];
-    sof.extend_from_slice(&(img.h as u16).to_be_bytes());
-    sof.extend_from_slice(&(img.w as u16).to_be_bytes());
+    sof.extend_from_slice(&height.to_be_bytes());
+    sof.extend_from_slice(&width.to_be_bytes());
     sof.push(3);
     sof.extend_from_slice(&[1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1]);
     marker(&mut out, 0xC0, &sof); // SOF0
@@ -347,5 +350,5 @@ pub fn encode(img: &Image) -> Vec<u8> {
     }
     out.extend_from_slice(&w.finish());
     out.extend_from_slice(&[0xFF, 0xD9]); // EOI
-    out
+    Ok(out)
 }

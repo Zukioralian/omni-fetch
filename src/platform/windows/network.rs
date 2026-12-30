@@ -5,7 +5,6 @@
 
 use super::ffi::*;
 use crate::utils;
-use crate::utils::{FastMap, FastMapExt as _};
 use std::ffi::c_void;
 use std::mem::{MaybeUninit, size_of};
 use std::ptr;
@@ -116,27 +115,79 @@ fn ip_from_sockaddr(sa: *mut Sockaddr) -> Option<String> {
     }
 }
 
+/// Candidate score for `localip`, higher wins. The first
+/// unicast address of the first up adapter used to win, which
+/// is an APIPA 169.254 address, a VPN tunnel address, or a
+/// virtual-switch address as often as the LAN one. A gateway
+/// on the adapter is the strongest signal it carries the
+/// default route; APIPA/link-local/loopback never win over a
+/// real address.
+fn ip_candidate_score(ip: &str, has_gateway: bool, if_type: u32) -> Option<i32> {
+    use std::net::IpAddr;
+    let addr: IpAddr = ip.parse().ok()?;
+    let mut score = match addr {
+        IpAddr::V4(v4) => {
+            if v4.is_loopback() || v4.is_unspecified() || v4.is_multicast() || v4.is_broadcast() {
+                return None;
+            }
+            let o = v4.octets();
+            if o[0] == 169 && o[1] == 254 {
+                10 // APIPA: no DHCP lease, last resort
+            } else if v4.is_private() {
+                100
+            } else if o[0] == 100 && (64..128).contains(&o[1]) {
+                80 // CGNAT
+            } else {
+                90
+            }
+        }
+        IpAddr::V6(v6) => {
+            if v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() {
+                return None;
+            }
+            let seg = v6.segments();
+            if seg[0] & 0xffc0 == 0xfe80 {
+                return None; // link-local
+            }
+            if seg[0] & 0xfe00 == 0xfc00 {
+                60 // unique local
+            } else {
+                70
+            }
+        }
+    };
+    if has_gateway {
+        score += 20;
+    }
+    match if_type {
+        6 | 71 => score += 5,    // ethernet / 802.11
+        23 | 131 => score -= 20, // PPP / tunnel (VPN)
+        _ => {}
+    }
+    Some(score)
+}
+
 pub(super) fn localip() -> Collected {
-    let mut found: Option<(String, String)> = None;
+    let mut best: Option<(i32, String, String)> = None;
     foreach_adapter(|a| {
-        if found.is_some() || a.if_type == IF_TYPE_SOFTWARE_LOOPBACK || a.oper_status != IF_OPER_UP
-        {
+        if a.if_type == IF_TYPE_SOFTWARE_LOOPBACK || a.oper_status != IF_OPER_UP {
             return;
         }
         let name = utf16_to_string(a.friendly_name).unwrap_or_default();
+        let has_gateway = !a.first_gateway.is_null();
         let mut uni = a.first_unicast;
         while !uni.is_null() {
             let u = unsafe { &*uni };
             if let Some(ip) = ip_from_sockaddr(u.addr)
-                && !ip.starts_with("127.")
+                && let Some(score) = ip_candidate_score(&ip, has_gateway, a.if_type)
+                && best.as_ref().is_none_or(|(s, _, _)| score > *s)
             {
-                found = Some((ip, name.clone()));
-                break;
+                best = Some((score, ip, name.clone()));
             }
             uni = u.next;
         }
     });
-    let (ip, ifname) = found?;
+    let (_, ip, ifname) = best?;
     let display = format!("{ip} ({ifname})");
     with_vars(display.clone(), &[("ip", display), ("ifname", ifname)])
 }
@@ -161,25 +212,143 @@ pub(super) fn dns() -> Collected {
     if servers.is_empty() {
         None
     } else {
-        display_only(servers.join(", "))
+        let display = servers.join(", ");
+        with_vars(display.clone(), &[("dns", display)])
     }
 }
 
+/// SSID of the connected WLAN interface via wlanapi.
+///
+/// The adapter friendly name from `GetAdaptersAddresses` is the
+/// interface label ("Wi-Fi"), not the network name; showing it as
+/// the SSID was the bug. `WlanQueryInterface` with
+/// `wlan_intf_opcode_current_connection` returns
+/// `WLAN_CONNECTION_ATTRIBUTES`, whose association block carries
+/// the raw SSID bytes. wlanapi loads only when wifi runs, like
+/// iphlpapi/ws2_32 here. No connected interface (or no WLAN
+/// service) is an honest empty row, never the adapter name.
 pub(super) fn wifi() -> Collected {
-    let mut ssid = None;
-    foreach_adapter(|a| {
-        if ssid.is_some() {
-            return;
+    // WLAN_INTERFACE_INFO: GUID (16) + description [u16; 256] +
+    // state u32. The list header is two u32s (count, index).
+    const INFO_SIZE: usize = 16 + 512 + 4;
+    const STATE_CONNECTED: u32 = 1;
+    const OPCODE_CURRENT_CONNECTION: u32 = 7;
+
+    type OpenHandle = unsafe extern "system" fn(u32, *mut c_void, *mut u32, *mut Handle) -> u32;
+    type EnumInterfaces = unsafe extern "system" fn(Handle, *mut c_void, *mut *mut u8) -> u32;
+    type QueryInterface = unsafe extern "system" fn(
+        Handle,
+        *const u8,
+        u32,
+        *mut c_void,
+        *mut u32,
+        *mut *mut u8,
+        *mut u32,
+    ) -> u32;
+    type FreeMemory = unsafe extern "system" fn(*mut c_void);
+    type CloseHandleFn = unsafe extern "system" fn(Handle, *mut c_void) -> u32;
+
+    let h = load_lib("wlanapi.dll")?;
+    let open: OpenHandle = proc_addr(h, b"WlanOpenHandle\0")?;
+    let enum_ifaces: EnumInterfaces = proc_addr(h, b"WlanEnumInterfaces\0")?;
+    let query: QueryInterface = proc_addr(h, b"WlanQueryInterface\0")?;
+    let free: FreeMemory = proc_addr(h, b"WlanFreeMemory\0")?;
+    let close: CloseHandleFn = proc_addr(h, b"WlanCloseHandle\0")?;
+
+    let mut negotiated = 0u32;
+    let mut client: Handle = ptr::null_mut();
+    if unsafe { open(2, ptr::null_mut(), &mut negotiated, &mut client) } != 0 || client.is_null() {
+        return None;
+    }
+    let result = (|| {
+        let mut list: *mut u8 = ptr::null_mut();
+        if unsafe { enum_ifaces(client, ptr::null_mut(), &mut list) } != 0 || list.is_null() {
+            return None;
         }
-        if a.if_type == IF_TYPE_IEEE80211 && a.oper_status == IF_OPER_UP {
-            ssid = utf16_to_string(a.friendly_name);
+        // SAFETY: wlanapi allocated the list; freed below on every
+        // path out of this closure after the copy.
+        let count = unsafe { ptr::read_unaligned(list as *const u32) }.min(64) as usize;
+        let mut guids: Vec<[u8; 16]> = Vec::new();
+        for i in 0..count {
+            let entry = unsafe { list.add(8 + i * INFO_SIZE) };
+            let state = unsafe { ptr::read_unaligned(entry.add(16 + 512) as *const u32) };
+            if state == STATE_CONNECTED {
+                let mut guid = [0u8; 16];
+                guid.copy_from_slice(unsafe { std::slice::from_raw_parts(entry, 16) });
+                guids.push(guid);
+            }
         }
-    });
-    ssid.map(|s| {
-        let mut vars = FastMap::new();
-        vars.insert("ssid".into(), s.clone());
-        (s, vars)
-    })
+        unsafe { free(list.cast()) };
+
+        for guid in guids {
+            let mut size = 0u32;
+            let mut data: *mut u8 = ptr::null_mut();
+            let rc = unsafe {
+                query(
+                    client,
+                    guid.as_ptr(),
+                    OPCODE_CURRENT_CONNECTION,
+                    ptr::null_mut(),
+                    &mut size,
+                    &mut data,
+                    ptr::null_mut(),
+                )
+            };
+            if rc != 0 || data.is_null() {
+                continue;
+            }
+            let bytes = unsafe { std::slice::from_raw_parts(data, size as usize) }.to_vec();
+            unsafe { free(data.cast()) };
+            if let Some((ssid, signal)) = parse_wlan_connection(&bytes) {
+                let mut pairs = vec![("ssid", ssid.clone())];
+                if let Some(signal) = signal {
+                    pairs.push(("signal", signal.to_string()));
+                    pairs.push(("quality", signal.to_string()));
+                }
+                return with_vars(ssid, &pairs);
+            }
+        }
+        None
+    })();
+    unsafe {
+        let _ = close(client, ptr::null_mut());
+    }
+    result
+}
+
+/// Parse `WLAN_CONNECTION_ATTRIBUTES` bytes: state (0), connection
+/// mode (4), profile name [u16; 256] (8..520), then
+/// `WLAN_ASSOCIATION_ATTRIBUTES` at 520 — `DOT11_SSID`
+/// {length u32, bytes[32]} first, signal quality (0..=100) at
+/// 520 + 56. Returns the SSID and signal quality when the
+/// interface is connected and the SSID is present. SSID bytes are
+/// not guaranteed UTF-8; invalid sequences decode lossily and a
+/// result that is only replacement characters is rejected rather
+/// than shown as garbage.
+fn parse_wlan_connection(bytes: &[u8]) -> Option<(String, Option<u32>)> {
+    fn read_u32(bytes: &[u8], off: usize) -> Option<u32> {
+        bytes
+            .get(off..off + 4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+    if read_u32(bytes, 0)? != 1 {
+        return None; // not wlan_interface_state_connected
+    }
+    let ssid_len = read_u32(bytes, 520)? as usize;
+    if ssid_len == 0 || ssid_len > 32 {
+        return None; // hidden network or corrupt block
+    }
+    let raw = bytes.get(524..524 + ssid_len)?;
+    if raw.iter().all(|&b| b == 0) {
+        return None;
+    }
+    let ssid = String::from_utf8_lossy(raw);
+    let ssid = ssid.trim().trim_matches('\0').trim();
+    if ssid.is_empty() || ssid.chars().all(|c| c == '\u{fffd}') {
+        return None;
+    }
+    let signal = read_u32(bytes, 520 + 56).filter(|&v| v <= 100);
+    Some((ssid.to_owned(), signal))
 }
 
 /// `MIB_IF_ROW2` from netioapi.h. x64 size is 1352; GUID is 4-aligned,
@@ -240,9 +409,20 @@ pub(super) fn netio() -> Collected {
         proc_addr(h, b"GetIfEntry2\0")
     });
     if let Some(get) = *get {
+        let mut seen_luids: Vec<u64> = Vec::new();
         foreach_adapter(|a| {
-            if a.if_type == IF_TYPE_SOFTWARE_LOOPBACK {
+            // Linux netio counts operstate-up interfaces only;
+            // counting every adapter summed stale counters from
+            // disconnected and virtual adapters on top of the
+            // live ones. Dedup by LUID for the same reason.
+            if a.if_type == IF_TYPE_SOFTWARE_LOOPBACK || a.oper_status != IF_OPER_UP {
                 return;
+            }
+            if a.luid != 0 {
+                if seen_luids.contains(&a.luid) {
+                    return;
+                }
+                seen_luids.push(a.luid);
             }
             let mut row: MibIfRow2 = unsafe { std::mem::zeroed() };
             row.luid = a.luid;
@@ -264,7 +444,7 @@ pub(super) fn netio() -> Collected {
         &[
             ("rx", rx_fmt),
             ("tx", tx_fmt),
-            ("total", utils::format_bytes(rx + tx)),
+            ("total", utils::format_bytes(rx.saturating_add(tx))),
         ],
     )
 }
@@ -274,7 +454,11 @@ pub(super) fn netio() -> Collected {
 // ---------------------------------------------------------------------------
 
 struct WsApi {
-    startup: unsafe extern "system" fn(*mut WsaData, u16) -> i32,
+    // WSAStartup(WORD wVersionRequested, LPWSADATA lpWSAData):
+    // version first, data pointer second. The reversed order
+    // passed the buffer address as the version and 0x0202 as a
+    // pointer, so Winsock never initialised.
+    startup: unsafe extern "system" fn(u16, *mut WsaData) -> i32,
     socket: unsafe extern "system" fn(i32, i32, i32) -> usize,
     closesocket: unsafe extern "system" fn(usize) -> i32,
     connect: unsafe extern "system" fn(usize, *const c_void, i32) -> i32,
@@ -308,7 +492,7 @@ fn ws_api() -> Option<&'static WsApi> {
             freeaddrinfo: proc_addr(h, b"FreeAddrInfoW\0")?,
         };
         let mut data = MaybeUninit::<WsaData>::uninit();
-        if unsafe { (api.startup)(data.as_mut_ptr(), 0x0202) } != 0 {
+        if unsafe { (api.startup)(0x0202, data.as_mut_ptr()) } != 0 {
             return None;
         }
         Some(api)
@@ -346,7 +530,56 @@ fn wait_fd(api: &WsApi, fd: usize, events: i16, deadline: Instant) -> bool {
         if rc == 0 {
             return false;
         }
+        // Poll error: back off briefly instead of spinning
+        // until the deadline; the loop re-checks the deadline.
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
+}
+
+/// Resolve `host` with the caller's deadline honoured.
+/// `GetAddrInfoW` has no timeout parameter and can block for
+/// tens of seconds on a dead DNS server, blowing the network
+/// budget the deadline exists to enforce. The lookup runs on a
+/// detached thread; on timeout the caller gives up and the
+/// thread frees its result when it eventually returns (the
+/// channel send fails and the copied sockaddr is dropped).
+fn resolve_ipv4(api: &WsApi, host: &str, deadline: Instant) -> Option<Vec<u8>> {
+    let remaining = deadline.checked_duration_since(Instant::now())?;
+    if remaining.is_zero() {
+        return None;
+    }
+    let getaddrinfo = api.getaddrinfo;
+    let freeaddrinfo = api.freeaddrinfo;
+    let host_w = wide(host);
+    let port_w = wide("80");
+    let (tx, rx) = std::sync::mpsc::channel::<Option<Vec<u8>>>();
+    std::thread::spawn(move || {
+        let mut hint = unsafe { std::mem::zeroed::<AddrinfoW>() };
+        hint.family = AF_INET;
+        hint.socktype = SOCK_STREAM;
+        hint.protocol = IPPROTO_TCP;
+        let mut result: *mut AddrinfoW = ptr::null_mut();
+        let resolved =
+            if unsafe { getaddrinfo(host_w.as_ptr(), port_w.as_ptr(), &hint, &mut result) } == 0
+                && !result.is_null()
+            {
+                let addr = unsafe { &*result };
+                let copied = if addr.addr.is_null() || addr.addrlen == 0 || addr.addrlen > 128 {
+                    None
+                } else {
+                    Some(
+                        unsafe { std::slice::from_raw_parts(addr.addr as *const u8, addr.addrlen) }
+                            .to_vec(),
+                    )
+                };
+                unsafe { freeaddrinfo(result) };
+                copied
+            } else {
+                None
+            };
+        let _ = tx.send(resolved);
+    });
+    rx.recv_timeout(remaining).ok().flatten()
 }
 
 fn http_get(host: &str, path: &str, deadline: Instant) -> Option<String> {
@@ -354,37 +587,22 @@ fn http_get(host: &str, path: &str, deadline: Instant) -> Option<String> {
     if Instant::now() >= deadline {
         return None;
     }
-    let host_w = wide(host);
-    let port_w = wide("80");
-    let mut hint = unsafe { std::mem::zeroed::<AddrinfoW>() };
-    hint.family = AF_INET;
-    hint.socktype = SOCK_STREAM;
-    hint.protocol = IPPROTO_TCP;
-    let mut result: *mut AddrinfoW = ptr::null_mut();
-    if unsafe { (api.getaddrinfo)(host_w.as_ptr(), port_w.as_ptr(), &hint, &mut result) } != 0
-        || result.is_null()
-    {
-        return None;
-    }
-    let addr = unsafe { &*result };
+    let sockaddr = resolve_ipv4(api, host, deadline)?;
     let fd = unsafe { (api.socket)(AF_INET, SOCK_STREAM, IPPROTO_TCP) };
     if fd == WSA_INVALID as usize {
-        unsafe { (api.freeaddrinfo)(result) };
         return None;
     }
     let mut nb = 1u32;
     unsafe {
         let _ = (api.ioctlsocket)(fd, FIONBIO, &mut nb);
     }
-    let _ = unsafe { (api.connect)(fd, addr.addr, addr.addrlen as i32) };
+    let _ = unsafe { (api.connect)(fd, sockaddr.as_ptr().cast(), sockaddr.len() as i32) };
     if !wait_fd(api, fd, POLLOUT, deadline) {
         unsafe {
             let _ = (api.closesocket)(fd);
-            (api.freeaddrinfo)(result);
         }
         return None;
     }
-    unsafe { (api.freeaddrinfo)(result) };
     let req = format!(
         "GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: curl/8.0\r\nConnection: close\r\n\r\n"
     );
@@ -480,6 +698,50 @@ mod tests {
         assert_eq!(offset_of!(IpAdapterAddresses, luid), 224);
         assert_eq!(offset_of!(IpAdapterAddresses, dhcpv6_server), 280);
         assert_eq!(offset_of!(IpAdapterAddresses, first_dns_suffix), 440);
+    }
+
+    #[test]
+    fn wlan_connection_parses_ssid_and_signal() {
+        let mut buf = vec![0u8; 604];
+        buf[0..4].copy_from_slice(&1u32.to_le_bytes()); // connected
+        let ssid = b"HomeNet-5G";
+        buf[520..524].copy_from_slice(&(ssid.len() as u32).to_le_bytes());
+        buf[524..524 + ssid.len()].copy_from_slice(ssid);
+        buf[576..580].copy_from_slice(&87u32.to_le_bytes());
+        assert_eq!(
+            super::parse_wlan_connection(&buf),
+            Some(("HomeNet-5G".to_string(), Some(87)))
+        );
+        // Disconnected, hidden (zero-length) and oversized SSIDs
+        // are not networks to report.
+        buf[0..4].copy_from_slice(&4u32.to_le_bytes());
+        assert_eq!(super::parse_wlan_connection(&buf), None);
+        buf[0..4].copy_from_slice(&1u32.to_le_bytes());
+        buf[520..524].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(super::parse_wlan_connection(&buf), None);
+        buf[520..524].copy_from_slice(&33u32.to_le_bytes());
+        assert_eq!(super::parse_wlan_connection(&buf), None);
+        assert_eq!(super::parse_wlan_connection(&buf[..100]), None);
+        // Non-UTF8 SSID bytes decode lossily, not as the adapter
+        // friendly name and not as raw bytes.
+        buf[520..524].copy_from_slice(&3u32.to_le_bytes());
+        buf[524..527].copy_from_slice(&[b'A', 0xFF, b'B']);
+        let (ssid, _) = super::parse_wlan_connection(&buf).unwrap();
+        assert!(ssid.starts_with('A') && ssid.ends_with('B'), "{ssid}");
+    }
+
+    #[test]
+    fn localip_scoring_prefers_routed_lan_over_apipa_and_vpn() {
+        use super::ip_candidate_score;
+        let lan = ip_candidate_score("192.168.1.20", true, 6).unwrap();
+        let apipa = ip_candidate_score("169.254.10.5", false, 6).unwrap();
+        let vpn = ip_candidate_score("10.8.0.2", false, 131).unwrap();
+        let v6 = ip_candidate_score("2001:db8::1", true, 71).unwrap();
+        assert!(lan > vpn && vpn > apipa && lan > v6);
+        assert_eq!(ip_candidate_score("127.0.0.1", true, 6), None);
+        assert_eq!(ip_candidate_score("fe80::1", true, 71), None);
+        assert_eq!(ip_candidate_score("0.0.0.0", true, 6), None);
+        assert_eq!(ip_candidate_score("junk", true, 6), None);
     }
 
     #[test]

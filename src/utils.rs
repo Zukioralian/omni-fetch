@@ -5,8 +5,9 @@
 use std::ffi::CStr;
 #[cfg(unix)]
 use std::ffi::CString;
+#[cfg(windows)]
 use std::fs::File;
-use std::io::Read;
+use std::io::Read as _;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -81,8 +82,8 @@ pub fn parse_u64_bytes(bytes: &[u8]) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::{
-        QtSource, SizeUnits, format_bytes_with, parse_gtk_content, parse_qt_content,
-        parse_u64_bytes, toolkit_pair,
+        QtSource, SizeUnits, format_bytes_with, iface_is_up, parse_gtk_content, parse_qt_content,
+        parse_u64_bytes, sanitize_external_text, toolkit_pair,
     };
 
     #[test]
@@ -208,6 +209,78 @@ mod tests {
     }
 
     #[test]
+    fn sanitize_strips_terminal_sequences_from_external_text() {
+        assert_eq!(sanitize_external_text("\x1b[31mred\x1b[0m"), "red");
+        assert_eq!(
+            sanitize_external_text("\x1b]8;;http://x\x07link\x1b]8;;\x07"),
+            "link"
+        );
+        assert_eq!(sanitize_external_text("\x1b]0;title\x07name"), "name");
+        assert_eq!(sanitize_external_text("a\nb\tc\rd\x07e"), "a b c d e");
+        assert_eq!(sanitize_external_text("evil\u{202e}name"), "evilname");
+        assert_eq!(sanitize_external_text("  plain text  "), "plain text");
+        assert_eq!(sanitize_external_text("Київ — 20°C"), "Київ — 20°C");
+        assert_eq!(sanitize_external_text("\x1b[?25l"), "");
+    }
+
+    #[test]
+    fn iface_up_needs_flag_for_unknown_operstate() {
+        assert!(iface_is_up(Some("up"), None));
+        // WireGuard/tun: unknown + IFF_UP is up.
+        assert!(iface_is_up(Some("unknown"), Some(0x1 | 0x40)));
+        // Unknown without IFF_UP (admin down) is not.
+        assert!(!iface_is_up(Some("unknown"), Some(0x40)));
+        assert!(!iface_is_up(Some("unknown"), None));
+        assert!(!iface_is_up(Some("down"), Some(0x1)));
+        assert!(!iface_is_up(Some("dormant"), Some(0x1)));
+        assert!(!iface_is_up(Some("lowerlayerdown"), Some(0x1)));
+        assert!(!iface_is_up(None, Some(0x1)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fifo_in_place_of_file_does_not_block() {
+        let dir = std::env::temp_dir().join(format!("omni-fifo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let fifo = dir.join("resolv.conf");
+        let c_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        // No writer: every reader must fail fast, not hang on open.
+        assert_eq!(super::read_to_string(&fifo), None);
+        let mut buf = [0u8; 64];
+        assert_eq!(super::read_small_file(&c_path, &mut buf), None);
+        assert_eq!(super::read_first_line(&fifo), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_fd_full_loops_over_short_reads() {
+        // A pipe whose writer dribbles two chunks: one read would
+        // return only the first chunk, the loop must collect both.
+        let mut fds = [0i32; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let writer = std::thread::spawn(move || {
+            let first = b"model name : Exam";
+            unsafe {
+                libc::write(fds[1], first.as_ptr().cast(), first.len());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            let second = b"ple CPU\n";
+            unsafe {
+                libc::write(fds[1], second.as_ptr().cast(), second.len());
+                libc::close(fds[1]);
+            }
+        });
+        let mut buf = [0u8; 64];
+        let n = super::read_fd_full(fds[0], buf.as_mut_ptr(), buf.len());
+        unsafe { libc::close(fds[0]) };
+        writer.join().unwrap();
+        assert_eq!(&buf[..n], b"model name : Example CPU\n");
+    }
+
+    #[test]
     fn parses_meminfo_values_with_units_and_rejects_overflow() {
         assert_eq!(parse_u64_bytes(b"\t 8388608 kB"), Some(8_388_608));
         assert_eq!(parse_u64_bytes(b"12345678 kB"), Some(12_345_678));
@@ -308,13 +381,80 @@ pub fn skip_ansi(bytes: &[u8], mut i: usize) -> usize {
     i
 }
 
+/// Strip terminal control sequences from text that came from outside
+/// the process (procfs/sysfs strings, EDID names, `comm`, resolv.conf,
+/// HTTP bodies, environment fallbacks) before it reaches the
+/// terminal, JSON, or an export. Whole ANSI sequences (CSI/OSC/two-
+/// byte escapes) are removed, remaining C0/C1 controls and DEL become
+/// spaces, and bidi override/isolate marks are dropped so a crafted
+/// name cannot reorder the row around it. Ordinary text — including
+/// the user's own config values, which never pass through here — is
+/// returned unchanged apart from trimming.
+pub fn sanitize_external_text(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == 0x1B {
+            i = skip_ansi(bytes, i).max(i + 1);
+            continue;
+        }
+        let ch_len = utf8_len(bytes[i]).min(bytes.len() - i);
+        let ch = text[i..i + ch_len].chars().next().unwrap_or('\u{fffd}');
+        i += ch_len;
+        match ch {
+            c if c.is_control() => out.push(' '),
+            // Bidi embeddings/overrides/isolates and the BOM/zero-
+            // width space: invisible reordering is not display text.
+            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}' | '\u{200b}' => {}
+            c => out.push(c),
+        }
+    }
+    out.trim().to_string()
+}
+
+fn utf8_len(first: u8) -> usize {
+    match first {
+        0x00..=0x7F => 1,
+        0xC0..=0xDF => 2,
+        0xE0..=0xEF => 3,
+        _ => 4,
+    }
+}
+
+/// An XDG base-directory variable (`XDG_CONFIG_HOME` and friends) as
+/// bytes, only when it is absolute. The XDG spec says relative paths
+/// must be ignored; honouring them would let the current directory
+/// (an untrusted checkout) supply config, themes, or package data.
+pub fn xdg_dir_bytes(name: &CStr) -> Option<&'static [u8]> {
+    env_bytes(name).filter(|value| value.first() == Some(&b'/'))
+}
+
+/// An XDG search-path variable (`XDG_DATA_DIRS`, `XDG_CONFIG_DIRS`)
+/// split on `:`, keeping only absolute components, deduplicated in
+/// order. Empty components and relative entries are ignored per spec
+/// (they do not mean the current directory here).
+pub fn xdg_dirs_bytes(name: &CStr) -> Vec<Vec<u8>> {
+    let mut dirs: Vec<Vec<u8>> = Vec::new();
+    if let Some(raw) = env_bytes(name)
+        && std::str::from_utf8(raw).is_ok()
+    {
+        for part in raw.split(|&b| b == b':') {
+            if part.first() == Some(&b'/') && !dirs.iter().any(|d| d == part) {
+                dirs.push(part.to_vec());
+            }
+        }
+    }
+    dirs
+}
+
 /// Direct Linux syscalls. On x86_64 these trap with `syscall` and skip the
 /// libc PLT/GOT path used by microfetch-style collectors. Other arches keep
 /// the same signatures and fall back to libc, converting `-1`/`errno` into
 /// the kernel's negative-errno return so callers can share one check.
 #[cfg(unix)]
 pub mod raw_sys {
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(linux_like, target_arch = "x86_64")))]
     #[inline(always)]
     fn libc_neg_errno() -> i64 {
         -(std::io::Error::last_os_error()
@@ -324,7 +464,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `buf` must point to `len` readable bytes.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(linux_like, target_arch = "x86_64"))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_write(fd: i32, buf: *const u8, len: usize) -> isize {
@@ -347,7 +487,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `buf` must point to `len` readable bytes.
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(linux_like, target_arch = "x86_64")))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_write(fd: i32, buf: *const u8, len: usize) -> isize {
@@ -357,7 +497,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `path` must point to a NUL-terminated byte string.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(linux_like, target_arch = "x86_64"))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_openat(dfd: i32, path: *const u8, flags: i32, mode: i32) -> i64 {
@@ -381,7 +521,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `path` must point to a NUL-terminated byte string.
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(linux_like, target_arch = "x86_64")))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_openat(dfd: i32, path: *const u8, flags: i32, mode: i32) -> i64 {
@@ -391,7 +531,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `buf` must point to `count` writable bytes.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(linux_like, target_arch = "x86_64"))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_read(fd: i64, buf: *mut u8, count: usize) -> isize {
@@ -414,7 +554,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `buf` must point to `count` writable bytes.
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(linux_like, target_arch = "x86_64")))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_read(fd: i64, buf: *mut u8, count: usize) -> isize {
@@ -424,7 +564,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `fd` must be a file descriptor owned by the caller or otherwise valid to close.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(linux_like, target_arch = "x86_64"))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_close(fd: i64) -> i32 {
@@ -445,7 +585,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `fd` must be a file descriptor owned by the caller or otherwise valid to close.
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(linux_like, target_arch = "x86_64")))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_close(fd: i64) -> i32 {
@@ -455,9 +595,11 @@ pub mod raw_sys {
 
     /// # Safety
     /// `buf` must point to `count` writable bytes.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(linux_like, target_arch = "x86_64"))]
     #[inline(always)]
     #[cfg(unix)]
+    /// # Safety
+    /// `buf` must point to `count` writable bytes.
     pub unsafe fn sys_getdents64(fd: i32, buf: *mut u8, count: usize) -> isize {
         unsafe {
             let ret: isize;
@@ -476,9 +618,11 @@ pub mod raw_sys {
         }
     }
 
-    #[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
+    #[cfg(all(linux_like, not(target_arch = "x86_64")))]
     #[inline(always)]
     #[cfg(unix)]
+    /// # Safety
+    /// `buf` must point to `count` writable bytes.
     pub unsafe fn sys_getdents64(fd: i32, buf: *mut u8, count: usize) -> isize {
         let n = unsafe { libc::syscall(libc::SYS_getdents64, fd, buf as *mut libc::c_void, count) };
         if n < 0 {
@@ -490,7 +634,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `path` must be NUL-terminated; `buf` must hold `bufsiz` writable bytes.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(linux_like, target_arch = "x86_64"))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_readlinkat(dfd: i32, path: *const u8, buf: *mut u8, bufsiz: usize) -> isize {
@@ -514,7 +658,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `path` must be NUL-terminated; `buf` must hold `bufsiz` writable bytes.
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(linux_like, target_arch = "x86_64")))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_readlinkat(dfd: i32, path: *const u8, buf: *mut u8, bufsiz: usize) -> isize {
@@ -531,7 +675,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `buf` must point to a writable `utsname`.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(linux_like, target_arch = "x86_64"))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_uname(buf: *mut libc::utsname) -> i32 {
@@ -552,7 +696,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `buf` must point to a writable `utsname`.
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(linux_like, target_arch = "x86_64")))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_uname(buf: *mut libc::utsname) -> i32 {
@@ -561,8 +705,10 @@ pub mod raw_sys {
 
     /// # Safety
     /// `buf` must point to a writable `sysinfo`.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(linux_like, target_arch = "x86_64"))]
     #[inline(always)]
+    /// # Safety
+    /// `buf` must point to a writable `sysinfo`.
     pub unsafe fn sys_sysinfo(buf: *mut libc::sysinfo) -> i32 {
         unsafe {
             let ret: i32;
@@ -579,15 +725,17 @@ pub mod raw_sys {
         }
     }
 
-    #[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
+    #[cfg(all(linux_like, not(target_arch = "x86_64")))]
     #[inline(always)]
+    /// # Safety
+    /// `buf` must point to a writable `sysinfo`.
     pub unsafe fn sys_sysinfo(buf: *mut libc::sysinfo) -> i32 {
         unsafe { libc::sysinfo(buf) }
     }
 
     /// # Safety
     /// `path` must be NUL-terminated; `buf` must point to a writable `statfs`.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(linux_like, target_arch = "x86_64"))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_statfs(path: *const u8, buf: *mut libc::statfs) -> i32 {
@@ -609,7 +757,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `path` must be NUL-terminated; `buf` must point to a writable `statfs`.
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(linux_like, target_arch = "x86_64")))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_statfs(path: *const u8, buf: *mut libc::statfs) -> i32 {
@@ -618,7 +766,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `path` must be NUL-terminated.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(linux_like, target_arch = "x86_64"))]
     #[inline(always)]
     pub unsafe fn sys_faccessat(dfd: i32, path: *const u8, mode: i32) -> i32 {
         unsafe {
@@ -640,7 +788,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `path` must be NUL-terminated.
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(linux_like, target_arch = "x86_64")))]
     #[inline(always)]
     pub unsafe fn sys_faccessat(dfd: i32, path: *const u8, mode: i32) -> i32 {
         unsafe { libc::faccessat(dfd, path as *const libc::c_char, mode, 0) }
@@ -648,7 +796,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `path` must be NUL-terminated; `buf` must point to a writable `stat`.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(linux_like, target_arch = "x86_64"))]
     #[inline(always)]
     pub unsafe fn sys_newfstatat(
         dfd: i32,
@@ -676,7 +824,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `path` must be NUL-terminated; `buf` must point to a writable `stat`.
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(linux_like, target_arch = "x86_64")))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_newfstatat(
@@ -690,7 +838,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `buf` must point to a writable `stat`.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(linux_like, target_arch = "x86_64"))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_fstat(fd: i32, buf: *mut libc::stat) -> i32 {
@@ -712,7 +860,7 @@ pub mod raw_sys {
 
     /// # Safety
     /// `buf` must point to a writable `stat`.
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(linux_like, target_arch = "x86_64")))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_fstat(fd: i32, buf: *mut libc::stat) -> i32 {
@@ -721,8 +869,10 @@ pub mod raw_sys {
 
     /// # Safety
     /// `mask` must point to `size` writable bytes.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(linux_like, target_arch = "x86_64"))]
     #[inline(always)]
+    /// # Safety
+    /// `mask` must point to `size` writable bytes.
     pub unsafe fn sys_sched_getaffinity(pid: i32, size: usize, mask: *mut u8) -> isize {
         unsafe {
             let ret: isize;
@@ -741,8 +891,10 @@ pub mod raw_sys {
         }
     }
 
-    #[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
+    #[cfg(all(linux_like, not(target_arch = "x86_64")))]
     #[inline(always)]
+    /// # Safety
+    /// `mask` must point to `size` writable bytes.
     pub unsafe fn sys_sched_getaffinity(pid: i32, size: usize, mask: *mut u8) -> isize {
         let n = unsafe { libc::syscall(libc::SYS_sched_getaffinity, pid, size, mask) };
         if n < 0 {
@@ -755,8 +907,14 @@ pub mod raw_sys {
 
 #[cfg(unix)]
 const AT_FDCWD: i32 = libc::AT_FDCWD;
+/// `O_NONBLOCK` on every collector open: a FIFO planted where a
+/// config/sysfs/proc file is expected (symlinked `resolv.conf`,
+/// crafted repo `.git/HEAD`, user-writable package DB) must fail
+/// fast instead of hanging the run on open. Regular files, procfs
+/// and sysfs ignore the flag; a FIFO with no writer reads as
+/// `EAGAIN`, which the readers below treat as "unavailable".
 #[cfg(unix)]
-const O_RDONLY_CLOEXEC: i32 = libc::O_RDONLY | libc::O_CLOEXEC;
+const O_RDONLY_CLOEXEC: i32 = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NONBLOCK;
 #[cfg(unix)]
 const O_DIR_CLOEXEC: i32 = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
 
@@ -783,6 +941,36 @@ pub(crate) fn read_fd(fd: i32, buf: *mut u8, count: usize) -> isize {
             return n;
         }
     }
+}
+
+/// Read until EOF or `len` bytes, whichever comes first. A single
+/// `read` is not enough for procfs/sysfs: seq_file and some drivers
+/// return short reads well before EOF, and the old one-read callers
+/// silently parsed a truncated prefix (cpuinfo without the model,
+/// mounts without the root device). Stops at the first error; an
+/// `EAGAIN` from a writerless FIFO yields whatever was read so far
+/// (usually nothing) instead of blocking.
+#[cfg(unix)]
+pub(crate) fn read_fd_full(fd: i32, buf: *mut u8, len: usize) -> usize {
+    let mut filled = 0usize;
+    while filled < len {
+        let n = read_fd(fd, unsafe { buf.add(filled) }, len - filled);
+        if n <= 0 {
+            break;
+        }
+        filled += n as usize;
+    }
+    filled
+}
+
+/// Whether an open fd is a FIFO. A writerless FIFO opened
+/// `O_NONBLOCK` reads as immediate EOF, indistinguishable from an
+/// empty file without this check; callers must not mistake a planted
+/// FIFO for empty-but-valid content.
+#[cfg(unix)]
+pub(crate) fn fd_is_fifo(fd: i32) -> bool {
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    (unsafe { raw_sys::sys_fstat(fd, &mut st) }) == 0 && st.st_mode & libc::S_IFMT == libc::S_IFIFO
 }
 
 /// File size from `fstat`, or `None` when the fd is unusable.
@@ -849,6 +1037,7 @@ fn getenv_ptr(name: &CStr) -> *const libc::c_char {
             }
             let mut i = 0usize;
             loop {
+                #[allow(clippy::unnecessary_cast)] // c_char is i8 on x86_64, u8 on aarch64
                 let b = *entry.add(i) as u8;
                 if i == name_bytes.len() {
                     if b == b'=' {
@@ -873,17 +1062,13 @@ pub fn read_small_file<'a>(path: &CStr, buf: &'a mut [u8]) -> Option<&'a [u8]> {
     if buf.is_empty() {
         return None;
     }
-    let fd = openat_fd(AT_FDCWD, path.as_ptr() as *const u8, O_RDONLY_CLOEXEC);
+    let fd = openat_fd(AT_FDCWD, path.as_ptr().cast::<u8>(), O_RDONLY_CLOEXEC);
     if fd < 0 {
         return None;
     }
-    let n = read_fd(fd, buf.as_mut_ptr(), buf.len());
+    let n = read_fd_full(fd, buf.as_mut_ptr(), buf.len());
     close_fd(fd);
-    if n > 0 {
-        Some(&buf[..n as usize])
-    } else {
-        None
-    }
+    if n > 0 { Some(&buf[..n]) } else { None }
 }
 
 /// Same as [`read_small_file`], but without zero-initializing the stack buffer first.
@@ -894,27 +1079,157 @@ pub fn read_small_file_uninit<'a, const N: usize>(
     path: &CStr,
     buf: &'a mut std::mem::MaybeUninit<[u8; N]>,
 ) -> Option<&'a [u8]> {
-    let fd = openat_fd(AT_FDCWD, path.as_ptr() as *const u8, O_RDONLY_CLOEXEC);
+    let fd = openat_fd(AT_FDCWD, path.as_ptr().cast::<u8>(), O_RDONLY_CLOEXEC);
     if fd < 0 {
         return None;
     }
     let ptr = buf.as_mut_ptr() as *mut u8;
-    let n = read_fd(fd, ptr, N);
+    let n = read_fd_full(fd, ptr, N);
     close_fd(fd);
     if n > 0 {
-        Some(unsafe { std::slice::from_raw_parts(ptr, n as usize) })
+        Some(unsafe { std::slice::from_raw_parts(ptr, n) })
     } else {
         None
     }
 }
 
-/// Reads an entire file into a String with a preallocated small buffer.
+/// Upper bound for [`read_to_string`]: the largest legitimate inputs
+/// are many-core cpuinfo and container mounts tables (a few MiB).
+/// Anything bigger is treated as unavailable rather than letting a
+/// crafted file allocate without limit.
+const READ_TO_STRING_MAX: usize = 32 * 1024 * 1024;
+
+/// Reads an entire file into a String. Opens with `O_NONBLOCK` on
+/// Unix so a FIFO in place of the expected file cannot hang the run,
+/// reads to EOF (short reads are not EOF), and caps the size.
 #[inline]
 pub fn read_to_string<P: AsRef<Path>>(path: P) -> Option<String> {
-    let mut file = File::open(path).ok()?;
-    let mut s = String::with_capacity(256);
-    file.read_to_string(&mut s).ok()?;
-    Some(s)
+    #[cfg(unix)]
+    {
+        let raw = path.as_ref().as_os_str().as_bytes();
+        if raw.contains(&0) {
+            return None;
+        }
+        let mut stack = [0u8; 512];
+        let fd = if raw.len() < stack.len() {
+            stack[..raw.len()].copy_from_slice(raw);
+            openat_fd(AT_FDCWD, stack.as_ptr(), O_RDONLY_CLOEXEC)
+        } else {
+            let c_path = CString::new(raw).ok()?;
+            openat_fd(AT_FDCWD, c_path.as_ptr().cast::<u8>(), O_RDONLY_CLOEXEC)
+        };
+        if fd < 0 || fd_is_fifo(fd) {
+            if fd >= 0 {
+                close_fd(fd);
+            }
+            return None;
+        }
+        let hint = fstat_size(fd).unwrap_or(4096);
+        let bytes = read_fd_to_vec(fd, hint, READ_TO_STRING_MAX);
+        close_fd(fd);
+        String::from_utf8(bytes?).ok()
+    }
+    #[cfg(windows)]
+    {
+        let mut file = File::open(path).ok()?;
+        let mut s = String::with_capacity(256);
+        file.by_ref()
+            .take(READ_TO_STRING_MAX as u64 + 1)
+            .read_to_string(&mut s)
+            .ok()?;
+        (s.len() <= READ_TO_STRING_MAX).then_some(s)
+    }
+}
+
+/// Why [`read_regular_file_capped`] refused a file.
+#[derive(Debug)]
+pub enum CappedReadError {
+    Io(std::io::Error),
+    /// Larger than the caller's cap (by metadata or while reading).
+    TooLarge,
+    /// Not a regular file: FIFO, device, socket, directory. Opening
+    /// a FIFO for reading would block until a writer appears, so
+    /// these are rejected by metadata before any open.
+    NotRegular,
+}
+
+impl std::fmt::Display for CappedReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(err) => write!(f, "{err}"),
+            Self::TooLarge => write!(f, "file is too large"),
+            Self::NotRegular => write!(f, "not a regular file"),
+        }
+    }
+}
+
+/// Read a whole regular file with a hard size cap, for user-named
+/// logo/image files. A FIFO or device is rejected without opening
+/// it (a FIFO open would hang), and the cap is enforced while
+/// reading (`take(max + 1)`), so a file that grows after the
+/// metadata check — or a writer feeding a swapped-in FIFO — cannot
+/// make the read unbounded. On Unix the open itself is
+/// `O_NONBLOCK` and the opened file is re-checked, closing the
+/// metadata/open race.
+pub fn read_regular_file_capped(path: &Path, max: u64) -> Result<Vec<u8>, CappedReadError> {
+    let metadata = std::fs::metadata(path).map_err(CappedReadError::Io)?;
+    if !metadata.is_file() {
+        return Err(CappedReadError::NotRegular);
+    }
+    if metadata.len() > max {
+        return Err(CappedReadError::TooLarge);
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let mut file = options.open(path).map_err(CappedReadError::Io)?;
+    let metadata = file.metadata().map_err(CappedReadError::Io)?;
+    if !metadata.is_file() {
+        return Err(CappedReadError::NotRegular);
+    }
+    if metadata.len() > max {
+        return Err(CappedReadError::TooLarge);
+    }
+    let mut data = Vec::with_capacity(metadata.len().min(max) as usize);
+    file.by_ref()
+        .take(max.saturating_add(1))
+        .read_to_end(&mut data)
+        .map_err(CappedReadError::Io)?;
+    if data.len() as u64 > max {
+        return Err(CappedReadError::TooLarge);
+    }
+    Ok(data)
+}
+
+/// Read a file as bytes with a hard cap, non-blocking and FIFO-safe.
+/// Returns `None` on any error or when the file exceeds `max`.
+#[cfg(unix)]
+pub fn read_bytes_capped<P: AsRef<Path>>(path: P, max: usize) -> Option<Vec<u8>> {
+    let raw = path.as_ref().as_os_str().as_bytes();
+    if raw.contains(&0) {
+        return None;
+    }
+    let c_path = CString::new(raw).ok()?;
+    let fd = openat_fd(AT_FDCWD, c_path.as_ptr().cast::<u8>(), O_RDONLY_CLOEXEC);
+    if fd < 0 || fd_is_fifo(fd) {
+        if fd >= 0 {
+            close_fd(fd);
+        }
+        return None;
+    }
+    let hint = fstat_size(fd).unwrap_or(4096);
+    let bytes = read_fd_to_vec(fd, hint, max);
+    close_fd(fd);
+    bytes
+}
+
+#[cfg(windows)]
+pub fn read_bytes_capped<P: AsRef<Path>>(path: P, max: usize) -> Option<Vec<u8>> {
+    read_regular_file_capped(path.as_ref(), max as u64).ok()
 }
 
 /// Reads the first line of a file using direct syscalls and an SSE2 newline scan,
@@ -933,6 +1248,13 @@ pub fn read_first_line<P: AsRef<Path>>(path: P) -> Option<String> {
         let c_path = CString::new(raw).ok()?;
         read_small_file_uninit(&c_path, &mut buf)?
     };
+    // A full buffer without a newline may be a truncated first line;
+    // re-read whole (capped, non-blocking) instead of returning a
+    // silently cut value.
+    if bytes.len() == 4096 && find_byte(bytes, b'\n').is_none() {
+        let content = read_to_string(path)?;
+        return Some(content.lines().next()?.trim().to_string());
+    }
     let end = find_byte(bytes, b'\n').unwrap_or(bytes.len());
     let line = std::str::from_utf8(&bytes[..end]).ok()?.trim();
     Some(line.to_string())
@@ -953,8 +1275,16 @@ pub fn read_small_file_uninit<'a, const N: usize>(
     let mut file = File::open(path).ok()?;
     let ptr = buf.as_mut_ptr() as *mut u8;
     let dest = unsafe { std::slice::from_raw_parts_mut(ptr, N) };
-    let n = file.read(dest).ok()?;
-    (n > 0).then_some(&dest[..n])
+    let mut filled = 0usize;
+    while filled < N {
+        match file.read(&mut dest[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    (filled > 0).then_some(&dest[..filled])
 }
 
 /// How byte sizes are rendered (`[units]` in the config).
@@ -1083,13 +1413,18 @@ pub fn format_bytes_into_with(out: &mut String, bytes: u64, units: SizeUnits) {
 }
 
 /// Cached `/proc/meminfo` bytes for the lifetime of the process (shared by memory/swap/physicalmemory).
-#[cfg(target_os = "linux")]
+#[cfg(linux_like)]
 pub fn meminfo_bytes() -> Option<&'static [u8]> {
     static CACHE: std::sync::OnceLock<Option<Vec<u8>>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
             let mut buf = std::mem::MaybeUninit::<[u8; 4096]>::uninit();
-            read_small_file_uninit(c"/proc/meminfo", &mut buf).map(|b| b.to_vec())
+            match read_small_file_uninit(c"/proc/meminfo", &mut buf) {
+                Some(b) if b.len() < 4096 => Some(b.to_vec()),
+                // Full buffer: a truncated meminfo would silently
+                // drop the swap fields at the end; read it whole.
+                _ => read_to_string("/proc/meminfo").map(String::into_bytes),
+            }
         })
         .as_deref()
 }
@@ -1172,7 +1507,7 @@ unsafe extern "system" {
 
 /// Unix time at which this boot started, in nanoseconds. 0 when unknown.
 pub fn boot_epoch_ns() -> i64 {
-    #[cfg(target_os = "linux")]
+    #[cfg(linux_like)]
     {
         let mut realtime = libc::timespec {
             tv_sec: 0,
@@ -1230,7 +1565,7 @@ pub fn boot_epoch_ns() -> i64 {
 /// Get system uptime in seconds.
 #[inline(always)]
 pub fn get_uptime() -> Option<u64> {
-    #[cfg(target_os = "linux")]
+    #[cfg(linux_like)]
     unsafe {
         let mut ts = libc::timespec {
             tv_sec: 0,
@@ -1285,7 +1620,7 @@ pub fn scan_dir(path: &CStr, mut f: impl FnMut(&[u8], i32)) -> bool {
 /// Like [`scan_dir`], but the callback returns false to stop early.
 #[cfg(unix)]
 pub fn scan_dir_while(path: &CStr, mut f: impl FnMut(&[u8], i32) -> bool) -> bool {
-    let fd = openat_fd(AT_FDCWD, path.as_ptr() as *const u8, O_DIR_CLOEXEC);
+    let fd = openat_fd(AT_FDCWD, path.as_ptr().cast::<u8>(), O_DIR_CLOEXEC);
     if fd < 0 {
         return false;
     }
@@ -1310,12 +1645,12 @@ pub fn read_line_at(dirfd: i32, name: &[u8], suffix: &[u8], out: &mut [u8]) -> O
     }
     let mut buf = std::mem::MaybeUninit::<[u8; 1024]>::uninit();
     let ptr = buf.as_mut_ptr() as *mut u8;
-    let n = read_fd(fd, ptr, 1024);
+    let n = read_fd_full(fd, ptr, 1024);
     close_fd(fd);
-    if n <= 0 {
+    if n == 0 {
         return None;
     }
-    let bytes = unsafe { std::slice::from_raw_parts(ptr, n as usize) };
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, n) };
     let end = find_byte(bytes, b'\n').unwrap_or(bytes.len());
     let line = &bytes[..end];
     let start = line
@@ -1554,7 +1889,7 @@ pub fn env_trimmed_str(name: &CStr) -> Option<&'static str> {
 
 #[cfg(unix)]
 fn open_dir_cstr(path: &CStr) -> i32 {
-    openat_fd(AT_FDCWD, path.as_ptr() as *const u8, O_DIR_CLOEXEC)
+    openat_fd(AT_FDCWD, path.as_ptr().cast::<u8>(), O_DIR_CLOEXEC)
 }
 
 /// Open `<dirfd>/<name>` as a directory (name may contain `/`).
@@ -1563,7 +1898,7 @@ pub fn open_dir_at(dirfd: i32, name: &[u8]) -> Option<i32> {
     let mut path = [0u8; 512];
     if name.len() >= path.len() {
         let c = CString::new(name).ok()?;
-        let fd = openat_fd(dirfd, c.as_ptr() as *const u8, O_DIR_CLOEXEC);
+        let fd = openat_fd(dirfd, c.as_ptr().cast::<u8>(), O_DIR_CLOEXEC);
         return if fd >= 0 { Some(fd) } else { None };
     }
     path[..name.len()].copy_from_slice(name);
@@ -1587,7 +1922,7 @@ pub fn exists_at(dirfd: i32, name: &[u8], suffix: &[u8]) -> bool {
         v.extend_from_slice(name);
         v.extend_from_slice(suffix);
         let Ok(c) = CString::new(v) else { return false };
-        return unsafe { raw_sys::sys_faccessat(dirfd, c.as_ptr() as *const u8, libc::F_OK) == 0 };
+        return unsafe { raw_sys::sys_faccessat(dirfd, c.as_ptr().cast::<u8>(), libc::F_OK) == 0 };
     }
     path[..name.len()].copy_from_slice(name);
     path[name.len()..total].copy_from_slice(suffix);
@@ -1612,7 +1947,7 @@ pub fn is_dir_bytes(path: &[u8]) -> bool {
         let Ok(c) = CString::new(path) else {
             return false;
         };
-        unsafe { raw_sys::sys_newfstatat(AT_FDCWD, c.as_ptr() as *const u8, &mut st, 0) }
+        unsafe { raw_sys::sys_newfstatat(AT_FDCWD, c.as_ptr().cast::<u8>(), &mut st, 0) }
     };
     rc == 0 && st.st_mode & libc::S_IFMT == libc::S_IFDIR
 }
@@ -1629,7 +1964,7 @@ pub fn is_file_bytes(path: &[u8]) -> bool {
         let Ok(c) = CString::new(path) else {
             return false;
         };
-        unsafe { raw_sys::sys_newfstatat(AT_FDCWD, c.as_ptr() as *const u8, &mut st, 0) }
+        unsafe { raw_sys::sys_newfstatat(AT_FDCWD, c.as_ptr().cast::<u8>(), &mut st, 0) }
     };
     rc == 0 && st.st_mode & libc::S_IFMT == libc::S_IFREG
 }
@@ -1652,7 +1987,7 @@ pub fn entry_is_dir(dirfd: i32, name: &[u8], d_type: u8) -> bool {
                 return unsafe {
                     raw_sys::sys_newfstatat(
                         dirfd,
-                        c.as_ptr() as *const u8,
+                        c.as_ptr().cast::<u8>(),
                         &mut st,
                         libc::AT_SYMLINK_NOFOLLOW,
                     ) == 0
@@ -1676,7 +2011,7 @@ pub fn entry_is_dir(dirfd: i32, name: &[u8], d_type: u8) -> bool {
 /// returns false to stop early.
 #[cfg(unix)]
 pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> bool) {
-    #[cfg(target_os = "linux")]
+    #[cfg(linux_like)]
     {
         let mut buf = std::mem::MaybeUninit::<[u8; 8192]>::uninit();
         let buf_ptr = buf.as_mut_ptr() as *mut u8;
@@ -1844,7 +2179,7 @@ pub fn read_file_at(dirfd: i32, name: &[u8], suffix: &[u8], buf: &mut [u8]) -> O
         v.extend_from_slice(name);
         v.extend_from_slice(suffix);
         let c = CString::new(v).ok()?;
-        openat_fd(dirfd, c.as_ptr() as *const u8, O_RDONLY_CLOEXEC)
+        openat_fd(dirfd, c.as_ptr().cast::<u8>(), O_RDONLY_CLOEXEC)
     } else {
         path[..name.len()].copy_from_slice(name);
         path[name.len()..total].copy_from_slice(suffix);
@@ -1871,24 +2206,12 @@ pub fn read_file_bytes(path: &[u8], buf: &mut [u8]) -> Option<usize> {
     read_file_at(libc::AT_FDCWD, path, b"", buf)
 }
 
-/// Split `XDG_DATA_DIRS` once per process (empty components dropped,
-/// duplicates removed keeping first occurrence, invalid UTF-8 treated
-/// as unset to match the previous `env::var` callers).
+/// Split `XDG_DATA_DIRS` once per process. Relative components are
+/// ignored per the XDG spec (see [`xdg_dirs_bytes`]); invalid UTF-8
+/// is treated as unset to match the previous `env::var` callers.
 pub fn xdg_data_dirs() -> &'static [Vec<u8>] {
     static CACHE: std::sync::OnceLock<Vec<Vec<u8>>> = std::sync::OnceLock::new();
-    CACHE.get_or_init(|| {
-        let mut dirs: Vec<Vec<u8>> = Vec::new();
-        if let Some(raw) = env_bytes(c"XDG_DATA_DIRS")
-            && std::str::from_utf8(raw).is_ok()
-        {
-            for part in raw.split(|&b| b == b':') {
-                if !part.is_empty() && !dirs.iter().any(|d| d == part) {
-                    dirs.push(part.to_vec());
-                }
-            }
-        }
-        dirs
-    })
+    CACHE.get_or_init(|| xdg_dirs_bytes(c"XDG_DATA_DIRS"))
 }
 
 // --- Shared collector snapshots -------------------------------------------
@@ -2211,6 +2534,22 @@ pub struct NetIface {
     pub name: String,
     dirfd: i32,
     state: std::sync::OnceLock<Option<String>>,
+    flags: std::sync::OnceLock<Option<u32>>,
+}
+
+/// Whether an interface counts as up for display/traffic purposes.
+/// `operstate` alone is not enough: tunnel devices (WireGuard, tun)
+/// report `unknown` while fully up, and the old `starts_with('u')`
+/// check counted every `unknown` device including administratively
+/// down ones. `unknown` therefore needs the `IFF_UP` flag bit;
+/// `dormant` (e.g. Wi-Fi power save / 802.1X pending) is up but not
+/// passing traffic yet, so it is not counted either.
+pub fn iface_is_up(operstate: Option<&str>, flags: Option<u32>) -> bool {
+    match operstate {
+        Some("up") => true,
+        Some("unknown") => flags.is_some_and(|f| f & 0x1 != 0), // IFF_UP
+        _ => false,
+    }
 }
 
 impl NetIface {
@@ -2223,6 +2562,22 @@ impl NetIface {
                     .map(|n| String::from_utf8_lossy(&line[..n]).into_owned())
             })
             .as_deref()
+    }
+
+    /// `IFF_*` flags from `/sys/class/net/<iface>/flags` (hex).
+    #[cfg(unix)]
+    pub fn flags(&self) -> Option<u32> {
+        *self.flags.get_or_init(|| {
+            let mut line = [0u8; 64];
+            let n = read_line_at(self.dirfd, self.name.as_bytes(), b"/flags", &mut line)?;
+            let text = std::str::from_utf8(&line[..n]).ok()?.trim();
+            u32::from_str_radix(text.strip_prefix("0x").unwrap_or(text), 16).ok()
+        })
+    }
+
+    #[cfg(unix)]
+    pub fn is_up(&self) -> bool {
+        iface_is_up(self.operstate(), self.flags())
     }
 }
 
@@ -2239,6 +2594,7 @@ pub fn net_ifaces() -> &'static [NetIface] {
                     name: String::from_utf8_lossy(name).into_owned(),
                     dirfd,
                     state: std::sync::OnceLock::new(),
+                    flags: std::sync::OnceLock::new(),
                 });
                 true
             });
@@ -2422,7 +2778,7 @@ pub fn gtk_settings() -> &'static GtkSettings {
         };
         let mut icon_rank = 0usize;
         let mut font_rank = 0usize;
-        if let Some(xdg) = env_bytes(c"XDG_CONFIG_HOME").filter(|s| !s.is_empty()) {
+        if let Some(xdg) = xdg_dir_bytes(c"XDG_CONFIG_HOME") {
             for gtk in [b"gtk-4.0/settings.ini".as_slice(), b"gtk-3.0/settings.ini"] {
                 // Font ranks follow the same XDG-first order as
                 // icon/theme; the font collector historically only
@@ -2458,8 +2814,9 @@ pub fn gtk_settings() -> &'static GtkSettings {
                 icon_rank += 1;
             }
         }
-        if let Some(dirs) = env_bytes(c"XDG_CONFIG_DIRS").filter(|s| !s.is_empty()) {
-            for dir in dirs.split(|&b| b == b':') {
+        {
+            for dir in &xdg_dirs_bytes(c"XDG_CONFIG_DIRS") {
+                let dir = dir.as_slice();
                 for gtk in [b"gtk-4.0/settings.ini".as_slice(), b"gtk-3.0/settings.ini"] {
                     add(
                         join(dir, gtk),
@@ -2596,7 +2953,7 @@ pub fn qt_settings() -> &'static QtSettings {
     CACHE.get_or_init(|| {
         // Config dirs in XDG order, as byte paths like gtk_settings.
         let mut dirs: Vec<Vec<u8>> = Vec::with_capacity(2);
-        if let Some(xdg) = env_bytes(c"XDG_CONFIG_HOME").filter(|s| !s.is_empty()) {
+        if let Some(xdg) = xdg_dir_bytes(c"XDG_CONFIG_HOME") {
             dirs.push(xdg.to_vec());
         }
         if let Some(home) = env_bytes(c"HOME").filter(|s| !s.is_empty()) {
@@ -2848,7 +3205,7 @@ pub fn mounts_bytes() -> Option<&'static [u8]> {
             {
                 darwin_mounts_bytes()
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(linux_like)]
             {
                 let mut buf = std::mem::MaybeUninit::<[u8; 32768]>::uninit();
                 match read_small_file_uninit(c"/proc/mounts", &mut buf) {
@@ -3000,7 +3357,7 @@ pub fn meminfo() -> Option<&'static MemInfo> {
             {
                 darwin_meminfo()
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(linux_like)]
             {
                 let bytes = meminfo_bytes()?;
                 let mut info = MemInfo::default();
@@ -3028,7 +3385,7 @@ pub fn meminfo() -> Option<&'static MemInfo> {
                     if !seen[slot]
                         && let Some(num) = parse_u64_bytes(&line[skip..])
                     {
-                        *field = num * 1024;
+                        *field = num.saturating_mul(1024);
                         seen[slot] = true;
                     }
                 }
@@ -3146,10 +3503,13 @@ pub fn loadavg_bytes() -> Option<&'static [u8]> {
                         .into_boxed_slice(),
                 )
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(linux_like)]
             {
                 let mut buf = [0u8; 128];
-                read_small_file(c"/proc/loadavg", &mut buf).map(Box::from)
+                match read_small_file(c"/proc/loadavg", &mut buf) {
+                    Some(b) if b.len() < 128 => Some(Box::from(b)),
+                    _ => read_to_string("/proc/loadavg").map(|s| s.into_bytes().into_boxed_slice()),
+                }
             }
             #[cfg(windows)]
             {
@@ -3175,12 +3535,18 @@ pub fn cpu_online_bytes() -> Option<&'static [u8]> {
                 }
                 Some(format!("0-{}\n", n - 1).into_bytes().into_boxed_slice())
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(linux_like)]
             {
                 let mut buf = [0u8; 4096];
-                read_small_file(c"/sys/devices/system/cpu/online", &mut buf)
-                    .filter(|bytes| bytes.ends_with(b"\n"))
-                    .map(Box::from)
+                match read_small_file(c"/sys/devices/system/cpu/online", &mut buf) {
+                    Some(b) if b.len() < 4096 && b.ends_with(b"\n") => Some(Box::from(b)),
+                    // Many-core machines overflow the stack buffer;
+                    // the old completeness check then reported no
+                    // online CPUs at all instead of reading whole.
+                    _ => read_to_string("/sys/devices/system/cpu/online")
+                        .filter(|s| s.ends_with('\n'))
+                        .map(|s| s.into_bytes().into_boxed_slice()),
+                }
             }
         })
         .as_deref()
@@ -3352,13 +3718,17 @@ pub fn read_file_at_cow<'a>(
         v.extend_from_slice(name);
         v.extend_from_slice(suffix);
         let c = CString::new(v).ok()?;
-        openat_fd(dirfd, c.as_ptr() as *const u8, O_RDONLY_CLOEXEC)
+        openat_fd(dirfd, c.as_ptr().cast::<u8>(), O_RDONLY_CLOEXEC)
     } else {
         path[..name.len()].copy_from_slice(name);
         path[name.len()..total].copy_from_slice(suffix);
         openat_fd(dirfd, path.as_ptr(), O_RDONLY_CLOEXEC)
     };
     if fd < 0 {
+        return None;
+    }
+    if fd_is_fifo(fd) {
+        close_fd(fd);
         return None;
     }
     let mut filled = 0usize;
@@ -3386,6 +3756,10 @@ pub fn read_file_at_cow<'a>(
     let mut content = Vec::with_capacity(buf.len() * 2);
     content.extend_from_slice(buf);
     loop {
+        if content.len() > READ_TO_STRING_MAX {
+            close_fd(fd);
+            return None;
+        }
         if content.len() == content.capacity() {
             content.reserve(content.capacity());
         }
@@ -3434,7 +3808,7 @@ pub fn json_str_value<'a>(json: &'a [u8], quoted_key: &[u8]) -> Option<&'a [u8]>
 pub fn affinity_cores() -> usize {
     static CORES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *CORES.get_or_init(|| {
-        #[cfg(target_os = "linux")]
+        #[cfg(linux_like)]
         {
             // 1024-bit mask, the kernel's usual CPU_SETSIZE.
             let mut mask = [0u64; 16];
@@ -3480,4 +3854,39 @@ pub fn affinity_cores() -> usize {
 /// charged against this budget by callers.
 pub fn local_worker_budget() -> usize {
     affinity_cores().saturating_sub(1)
+}
+
+#[cfg(test)]
+mod capped_read_tests {
+
+    #[test]
+    fn capped_regular_file_read() {
+        let dir = std::env::temp_dir().join(format!("omni-fetch-capped-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("data.bin");
+        std::fs::write(&file, b"12345").unwrap();
+        assert_eq!(super::read_regular_file_capped(&file, 5).unwrap(), b"12345");
+        assert!(matches!(
+            super::read_regular_file_capped(&file, 4),
+            Err(super::CappedReadError::TooLarge)
+        ));
+        // A directory is not a regular file.
+        assert!(matches!(
+            super::read_regular_file_capped(&dir, 5),
+            Err(super::CappedReadError::NotRegular)
+        ));
+        #[cfg(unix)]
+        {
+            // A FIFO must be rejected, not opened (that would hang
+            // until a writer appears).
+            let fifo = dir.join("pipe");
+            let c_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+            assert!(matches!(
+                super::read_regular_file_capped(&fifo, 5),
+                Err(super::CappedReadError::NotRegular)
+            ));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

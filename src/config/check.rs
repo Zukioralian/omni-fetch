@@ -72,7 +72,7 @@ pub fn check_config(custom: Option<&Path>) -> CheckOutcome {
         } else if let Some(preset_path) = crate::presets::user_preset_file(&name) {
             // The referenced user preset file gets the same scrutiny
             // as the config itself.
-            if let Ok(preset_content) = fs::read_to_string(&preset_path) {
+            if let Some(preset_content) = crate::utils::read_to_string(&preset_path) {
                 let preset_cfg = Config::parse_named(&preset_content, &preset_path);
                 checker.errors.extend(preset_cfg.diagnostics);
             }
@@ -294,14 +294,32 @@ fn known_template_vars(module: &str) -> Option<&'static [&'static str]> {
             "id_like",
             "variant",
             "build_id",
+            "sdk",
             "val",
             "value",
         ],
         "kernel" => &["release"],
         "bootmgr" => &["mode", "secure_boot", "name"],
         "initsystem" | "security" => &[],
-        "host" => &["name", "version", "vendor", "family", "sku", "serial"],
-        "board" => &["name", "vendor", "version", "serial"],
+        "host" => &[
+            "name",
+            "version",
+            "vendor",
+            "family",
+            "sku",
+            "serial",
+            "model",
+            "marketname",
+            "manufacturer",
+            "brand",
+            "device",
+            "product",
+            "board",
+        ],
+        "board" => &[
+            "name", "vendor", "version", "serial", "model", "soc", "platform", "hardware",
+            "device", "board",
+        ],
         "bios" => &["vendor", "version", "date", "type", "release"],
         "tpm" => &["version"],
         "chassis" => &["type", "vendor", "version", "serial"],
@@ -322,7 +340,7 @@ fn known_template_vars(module: &str) -> Option<&'static [&'static str]> {
         ],
         "loadavg" => &["1m", "5m", "15m"],
         "processes" => &["count", "threads"],
-        "packages" => &["count"],
+        "packages" => &["count", "termux"],
         "datetime" => &["datetime"],
         "locale" => &["locale"],
         "users" => &["user"],
@@ -377,7 +395,8 @@ fn known_template_vars(module: &str) -> Option<&'static [&'static str]> {
         "gpudriver" => &["driver"],
         "npu" => &["name", "driver", "cores", "frequency"],
         "vulkan" => &["drivers", "count", "api_version"],
-        "opengl" | "opencl" => &["drivers", "count"],
+        "opengl" => &["drivers", "count", "version", "renderer"],
+        "opencl" => &["drivers", "count"],
         "memory" => &[
             "used",
             "u",

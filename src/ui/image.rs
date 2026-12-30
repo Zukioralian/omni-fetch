@@ -563,15 +563,23 @@ fn prepare_with_env(
         return Err(ImageError::UnsupportedTerminal);
     };
     let path = expand_home(path);
-    // Size check before reading so a huge file is never slurped.
-    match std::fs::metadata(&path) {
-        Ok(meta) if meta.len() > MAX_IMAGE_BYTES => {
+    // Regular files only, capped while reading: a FIFO would hang
+    // the open, and a growing file must not outrun the size check.
+    let data = match crate::utils::read_regular_file_capped(&path, MAX_IMAGE_BYTES) {
+        Ok(data) => data,
+        Err(crate::utils::CappedReadError::TooLarge) => {
             return Err(ImageError::TooLarge(path));
         }
-        Ok(_) => {}
-        Err(err) => return Err(ImageError::Unreadable(path, err)),
-    }
-    let data = std::fs::read(&path).map_err(|err| ImageError::Unreadable(path.clone(), err))?;
+        Err(crate::utils::CappedReadError::NotRegular) => {
+            return Err(ImageError::Unreadable(
+                path,
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"),
+            ));
+        }
+        Err(crate::utils::CappedReadError::Io(err)) => {
+            return Err(ImageError::Unreadable(path, err));
+        }
+    };
     let animated_format = super::animation::is_gif(&data) || super::animation::is_apng(&data);
     let decodable = match protocol {
         Protocol::Kitty | Protocol::Sixel | Protocol::Chafa => {

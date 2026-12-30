@@ -1,24 +1,45 @@
 use crate::utils::{FastMap, FastMapExt as _, FastSet, FastSetExt as _};
 
 fn format_kib(kib: u64) -> String {
-    if kib >= 1024 && kib.is_multiple_of(1024) {
+    if kib >= 1024 * 1024 && kib.is_multiple_of(1024 * 1024) {
+        format!("{}G", kib / (1024 * 1024))
+    } else if kib >= 1024 && kib.is_multiple_of(1024) {
         format!("{}M", kib / 1024)
     } else {
         format!("{}K", kib)
     }
 }
 
+/// sysfs cache `size` (`32K`, `1024K`, `1M`, optionally with an
+/// `iB`/`B` suffix) to KiB. Checked arithmetic: a crafted size must
+/// not wrap into a small plausible value.
 fn parse_size_kib(s: &str) -> Option<u64> {
     let s = s.trim();
+    let s = s
+        .strip_suffix("iB")
+        .or_else(|| s.strip_suffix('B'))
+        .unwrap_or(s);
     if let Some(num) = s.strip_suffix('K') {
         num.trim().parse::<u64>().ok()
     } else if let Some(num) = s.strip_suffix('M') {
-        num.trim().parse::<u64>().ok().map(|v| v * 1024)
+        num.trim().parse::<u64>().ok()?.checked_mul(1024)
     } else if let Some(num) = s.strip_suffix('G') {
-        num.trim().parse::<u64>().ok().map(|v| v * 1024 * 1024)
+        num.trim().parse::<u64>().ok()?.checked_mul(1024 * 1024)
     } else {
         s.parse::<u64>().ok().map(|v| v / 1024)
     }
+}
+
+/// Scale a per-sharing-domain cache size to the system total the
+/// sysfs and AMD paths report: `online / sharing` domains, at
+/// least one (some CPUs may be offline, shrinking `online` below
+/// the sharing count of the domain this CPU sits in).
+fn scale_cache_kib(per_domain_kib: u64, sharing: u64, online: u64) -> u64 {
+    if per_domain_kib == 0 || sharing == 0 {
+        return per_domain_kib;
+    }
+    let domains = (online / sharing).max(1);
+    per_domain_kib.saturating_mul(domains)
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -27,6 +48,15 @@ fn collect_cpuid() -> Option<(String, FastMap<String, String>)> {
     if max_leaf < 4 {
         return None;
     }
+    // Hybrid parts have different cache sizes per core type; leaf 4
+    // describes only the core we run on, so scaling it would lie.
+    // The sysfs scan sums the real domains.
+    if max_leaf >= 7 && crate::utils::cpuid(7, 0).3 & (1 << 15) != 0 {
+        return None;
+    }
+    let online = u64::try_from(unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) })
+        .unwrap_or(1)
+        .max(1);
 
     let mut l1d = 0u64;
     let mut l1i = 0u64;
@@ -48,6 +78,12 @@ fn collect_cpuid() -> Option<(String, FastMap<String, String>)> {
         if kib == 0 {
             continue;
         }
+        // Leaf 4 sizes are per sharing domain (EAX[25:14] + 1
+        // logical CPUs share this cache); scale to the system
+        // total like the sysfs/AMD paths, or Intel L1/L2 read as
+        // per-core while AMD reads as total.
+        let sharing = u64::from((eax >> 14) & 0xfff) + 1;
+        let kib = scale_cache_kib(kib, sharing, online);
 
         match (level, cache_type) {
             (1, 1) => l1d = l1d.max(kib),
@@ -65,7 +101,7 @@ fn collect_cpuid() -> Option<(String, FastMap<String, String>)> {
     let mut parts = Vec::new();
     let mut raw = FastMap::with_capacity(3);
     if l1d > 0 || l1i > 0 {
-        let l1 = format_kib(l1d + l1i);
+        let l1 = format_kib(l1d.saturating_add(l1i));
         parts.push(format!("L1: {}", l1));
         raw.insert("l1".to_string(), l1);
     }
@@ -109,7 +145,7 @@ fn add_cache(
         return;
     }
     seen.insert(key);
-    totals[level as usize] += size_kib;
+    totals[level as usize] = totals[level as usize].saturating_add(size_kib);
 }
 
 fn collect_sysfs() -> Option<(String, FastMap<String, String>)> {
@@ -183,11 +219,11 @@ fn cpu_list_count(list: &str) -> Option<u64> {
             Some((lo, hi)) => {
                 let lo: u64 = lo.trim().parse().ok()?;
                 let hi: u64 = hi.trim().parse().ok()?;
-                total += hi.checked_sub(lo)? + 1;
+                total = total.checked_add(hi.checked_sub(lo)?.checked_add(1)?)?;
             }
             None => {
                 part.trim().parse::<u64>().ok()?;
-                total += 1;
+                total = total.checked_add(1)?;
             }
         }
     }
@@ -227,7 +263,8 @@ fn collect_cpuid_amd() -> Option<(String, FastMap<String, String>)> {
         let partitions = u64::from((ebx >> 12) & 0x3ff) + 1;
         let ways = u64::from(ebx >> 22) + 1;
         let sets = u64::from(ecx) + 1;
-        per_domain[level] += ways * partitions * line_size * sets / 1024;
+        per_domain[level] =
+            per_domain[level].saturating_add(ways * partitions * line_size * sets / 1024);
     }
     if per_domain[1..].iter().all(|&kib| kib == 0) {
         return None;
@@ -278,7 +315,7 @@ fn collect_cpuid_amd() -> Option<(String, FastMap<String, String>)> {
         if shared[level] == 0 || online % shared[level] != 0 {
             return None;
         }
-        let formatted = format_kib(per_domain[level] * (online / shared[level]));
+        let formatted = format_kib(per_domain[level].saturating_mul(online / shared[level]));
         parts.push(format!("L{}: {}", level, formatted));
         raw.insert(format!("l{}", level), formatted);
     }
@@ -323,6 +360,26 @@ mod tests {
                 size_kib
             },
         );
+    }
+
+    #[test]
+    fn intel_sizes_scale_to_system_total() {
+        // 16 online, L1 shared by 2 SMT threads: 8 domains.
+        assert_eq!(scale_cache_kib(48, 2, 16), 384);
+        // L3 shared by the whole package: one domain.
+        assert_eq!(scale_cache_kib(32768, 16, 16), 32768);
+        // Half the CPUs offline: online < sharing still counts
+        // the domain we are in once.
+        assert_eq!(scale_cache_kib(32768, 16, 8), 32768);
+        assert_eq!(scale_cache_kib(0, 2, 16), 0);
+        assert_eq!(parse_size_kib("32K"), Some(32));
+        assert_eq!(parse_size_kib("1024K"), Some(1024));
+        assert_eq!(parse_size_kib("1M"), Some(1024));
+        assert_eq!(parse_size_kib("2MiB"), Some(2048));
+        assert_eq!(parse_size_kib("18446744073709551615G"), None);
+        assert_eq!(cpu_list_count("0-3,5,7-8"), Some(7));
+        assert_eq!(cpu_list_count("0-18446744073709551615"), None);
+        assert_eq!(format_kib(1024 * 1024), "1G");
     }
 
     #[test]

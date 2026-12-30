@@ -285,6 +285,107 @@ fn hex_groups_or_ipv4_tail(groups: &[&str]) -> bool {
     })
 }
 
+/// Scrub one diagnostic line for `--privacy --show-errors`: the
+/// generic [`scrub_text`] pass (home, IPs, MACs), plus the parts of
+/// a diagnostic that echo user-supplied values or filesystem paths.
+/// Key names stay (they are what makes the diagnostic useful); a
+/// value after `got`, an unknown theme/preset/module name, and any
+/// absolute path become `***`. A `path:line:` location prefix keeps
+/// its line number.
+pub fn scrub_diagnostic(text: &str) -> String {
+    scrub_diagnostic_with_home(text, home_dir())
+}
+
+fn scrub_diagnostic_with_home(text: &str, home: Option<&str>) -> String {
+    let mut out = scrub_with_home(text, home);
+    out = redact_diagnostic_values(&out);
+    redact_absolute_paths(&out)
+}
+
+/// ``got `value` ``, ``unknown theme `value` `` and friends: the
+/// backtick-quoted tail is user input, not a key name.
+fn redact_diagnostic_values(text: &str) -> String {
+    const MARKERS: &[&str] = &[
+        "got `",
+        "unknown theme `",
+        "unknown preset `",
+        "unknown module ID `",
+        "unknown property or module ID `",
+        "unknown section `[",
+        "invalid property name `",
+        "invalid preset name `",
+        "unknown base preset `",
+    ];
+    let mut out = text.to_string();
+    for marker in MARKERS {
+        let mut search_from = 0;
+        while let Some(rel) = out[search_from..].find(marker) {
+            let value_start = search_from + rel + marker.len();
+            let Some(rel_end) = out[value_start..].find('`') else {
+                break;
+            };
+            let value_end = value_start + rel_end;
+            out.replace_range(value_start..value_end, MASK);
+            search_from = value_start + MASK.len();
+        }
+    }
+    out
+}
+
+/// Replace absolute Unix paths (`/home/…`, `/etc/…`, any `/a/b`) and
+/// Windows paths (`C:\…`) and `~/…` paths (what `$HOME` scrubbing
+/// leaves behind) with `***`, keeping a trailing `:line` location
+/// suffix. Bare relative names stay.
+fn redact_absolute_paths(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let windows_path = i + 2 < bytes.len()
+            && bytes[i].is_ascii_alphabetic()
+            && bytes[i + 1] == b':'
+            && bytes[i + 2] == b'\\'
+            && (i == 0 || matches!(bytes[i - 1], b' ' | b':' | b'(' | b'"' | b'\''));
+        let unix_path = (bytes[i] == b'~' && bytes.get(i + 1) == Some(&b'/'))
+            || bytes[i] == b'/'
+            && bytes.get(i + 1).is_some_and(|b| !b.is_ascii_whitespace())
+            && (i == 0 || matches!(bytes[i - 1], b' ' | b':' | b'(' | b'"' | b'\''))
+            // A lone `/` or a ratio/date fragment is not a path:
+            // require a second slash or a dot in the first segment.
+            && text[i + 1..]
+                .split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ']' | ','))
+                .next()
+                .is_some_and(|seg| seg.contains('/') || seg.contains('.'));
+        if windows_path || unix_path {
+            // Consume the path token; stop before `:line` so the
+            // location survives as `***:12: …`.
+            let mut end = i;
+            while end < bytes.len()
+                && !bytes[end].is_ascii_whitespace()
+                && !matches!(bytes[end], b'"' | b'\'' | b')' | b']' | b',')
+            {
+                if bytes[end] == b':' && bytes.get(end + 1).is_some_and(u8::is_ascii_digit) {
+                    break;
+                }
+                end += 1;
+            }
+            // Sentence punctuation after a path is not part of it.
+            let mut trimmed = end;
+            while trimmed > i && matches!(bytes[trimmed - 1], b'.' | b';' | b':') {
+                trimmed -= 1;
+            }
+            out.push_str(MASK);
+            out.push_str(&text[trimmed..end]);
+            i = end;
+        } else {
+            let ch_len = utf8_len(bytes[i]);
+            out.push_str(&text[i..(i + ch_len).min(text.len())]);
+            i += ch_len;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,5 +503,42 @@ mod tests {
         ] {
             assert_eq!(scrub_with_home(text, Some("/home/alice")), text, "{text}");
         }
+    }
+
+    #[test]
+    fn diagnostics_scrub_values_and_paths() {
+        let home = Some("/home/alice");
+        // Location prefix: path redacted, line kept; value redacted,
+        // key kept.
+        assert_eq!(
+            scrub_diagnostic_with_home(
+                "/home/alice/.config/omni-fetch/config.toml:3: `key_color` must be a #RRGGBB color or a color name, got `hunter2`",
+                home
+            ),
+            "***:3: `key_color` must be a #RRGGBB color or a color name, got `***`"
+        );
+        assert_eq!(
+            scrub_diagnostic_with_home("unknown theme `secret-theme`", home),
+            "unknown theme `***`"
+        );
+        assert_eq!(
+            scrub_diagnostic_with_home(
+                "could not read logo file /srv/private/art.txt: No such file",
+                home
+            ),
+            "could not read logo file ***: No such file"
+        );
+        assert_eq!(
+            scrub_diagnostic_with_home(
+                "duplicate key `color` (first defined at line 1); the later value wins",
+                home
+            ),
+            "duplicate key `color` (first defined at line 1); the later value wins"
+        );
+        // Ratios, dates and module lists are not paths.
+        assert_eq!(
+            scrub_diagnostic_with_home("ratio 16/9 at 12:30, modules os/cpu", home),
+            "ratio 16/9 at 12:30, modules os/cpu"
+        );
     }
 }

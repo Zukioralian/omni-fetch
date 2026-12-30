@@ -1,3 +1,5 @@
+#![allow(clippy::missing_const_for_thread_local)] // nightly clippy flags const thread_local initializers on Android; stable requires them
+
 mod allocator;
 mod cache;
 mod completion;
@@ -257,23 +259,16 @@ fn empty_module_reason(
             NETWORK_GATED_REASON
         });
     }
+    if platform::android_unavailable(mod_id) {
+        return Cow::Borrowed(
+            "not available on Android: no readable data source for an unprivileged app",
+        );
+    }
     // Hints for the common environment-shaped absences; everything
     // else is a device/source the collector could not find or read.
     Cow::Borrowed(match mod_id {
-        id if linux_only(id) && !cfg!(target_os = "linux") => match () {
-            #[cfg(target_os = "macos")]
-            () => "not available on macOS (Linux only)",
-            #[cfg(target_os = "windows")]
-            () => "not available on Windows (Linux only)",
-            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-            () => "not available on this OS (Linux only)",
-        },
-        id if unix_only(id) && !cfg!(unix) => match () {
-            #[cfg(target_os = "windows")]
-            () => "not available on Windows (Unix only)",
-            #[cfg(not(target_os = "windows"))]
-            () => "not available on this OS (Unix only)",
-        },
+        id if linux_only(id) && !platform::IS_LINUX => platform::LINUX_ONLY_REASON,
+        id if unix_only(id) && !platform::IS_UNIX => platform::UNIX_ONLY_REASON,
         "editor" => "no value: neither $VISUAL nor $EDITOR is set",
         "locale" => "no value: no locale in $LC_ALL/$LC_MESSAGES/$LANG",
         "git" => "no value: not inside a git repository (or git is unavailable)",
@@ -322,8 +317,7 @@ fn resolve_fqdn(host: &str) -> String {
     if host.contains('.') {
         return host.to_string();
     }
-    std::fs::read_to_string("/etc/hosts")
-        .ok()
+    crate::utils::read_to_string("/etc/hosts")
         .and_then(|hosts| fqdn_from_hosts(host, &hosts))
         .unwrap_or_else(|| host.to_string())
 }
@@ -453,10 +447,10 @@ fn prefetch(
             continue;
         }
         let ttl = cache_ttl(id);
-        // Non-volatile locals with no TTL (cpucache, gpu,
-        // physicaldisk) are cached without expiry on the inline
-        // path; check here too or prefetch would bypass that cache
-        // and recollect on every run. Volatile disk/top skip it.
+        // Non-volatile locals (cpucache without a TTL, gpu and
+        // physicaldisk with one) are cached on the inline path;
+        // check here too or prefetch would bypass that cache and
+        // recollect on every run. Volatile disk/top skip it.
         if id == "lm" || ttl.is_some() || !is_volatile(id) {
             // Decode metadata only when a `[format]` template needs
             // the raw variables; otherwise borrow the value.
@@ -518,63 +512,21 @@ fn prefetch(
             continue;
         }
         let spawned = match id {
-            "packages" => Prefetched::spawn(timing, {
-                #[cfg(target_os = "macos")]
-                {
-                    platform::macos::packages
-                }
-                #[cfg(target_os = "windows")]
-                {
-                    platform::windows::packages
-                }
-                #[cfg(target_os = "linux")]
-                {
-                    modules::system::packages::collect
-                }
-            }),
-            "top" => Prefetched::spawn(timing, move || {
-                #[cfg(target_os = "macos")]
-                {
-                    platform::macos::top(top_internal_workers)
-                }
-                #[cfg(target_os = "windows")]
-                {
-                    let _ = top_internal_workers;
-                    platform::windows::top()
-                }
-                #[cfg(target_os = "linux")]
-                {
-                    modules::detail::top::collect_with_budget(top_internal_workers)
-                }
-            }),
-            // The heavier local collectors, Linux-only like `lm`:
-            // elsewhere the spawn is None and the module collects
+            "packages" => Prefetched::spawn(timing, platform::packages),
+            "top" => Prefetched::spawn(timing, move || platform::top(top_internal_workers)),
+            // The heavier local collectors: elsewhere PREFETCH_* is
+            // false, the spawn is None and the module collects
             // inline exactly as before. Workers collect template
             // vars unconditionally (thread-local default), matching
             // packages/top/lm.
-            "wm" => {
-                #[cfg(target_os = "linux")]
-                {
-                    Prefetched::spawn(timing, modules::visual::wm::collect)
-                }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    None
-                }
-            }
-            "users" => {
-                #[cfg(target_os = "linux")]
-                {
-                    Prefetched::spawn(timing, modules::system::users::collect)
-                }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    None
-                }
-            }
-            "disk" => {
-                #[cfg(target_os = "linux")]
-                {
+            "wm" => platform::PREFETCH_WM
+                .then(|| Prefetched::spawn(timing, platform::wm))
+                .flatten(),
+            "users" => platform::PREFETCH_USERS
+                .then(|| Prefetched::spawn(timing, platform::users))
+                .flatten(),
+            "disk" => platform::PREFETCH_DISK
+                .then(|| {
                     let folders = cfg.disk_folders.clone();
                     let show_removable = cfg.disk_show_removable;
                     let show_btrfs_subvolumes = cfg.disk_show_btrfs_subvolumes;
@@ -583,101 +535,39 @@ fn prefetch(
                         .get("disk")
                         .is_some_and(|fmt| fmt.contains("create_time") || fmt.contains("age_days"));
                     Prefetched::spawn(timing, move || {
-                        modules::hardware::disk::collect_with_options(
-                            modules::hardware::disk::DiskOptions {
-                                folders: &folders,
-                                show_removable,
-                                show_btrfs_subvolumes,
-                                age_vars,
-                            },
-                        )
+                        platform::disk(&folders, show_removable, show_btrfs_subvolumes, age_vars)
                     })
-                }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    None
-                }
-            }
-            "localip" => {
-                #[cfg(target_os = "linux")]
-                {
-                    Prefetched::spawn(timing, modules::network::localip::collect)
-                }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    None
-                }
-            }
-            "devenv" => {
-                #[cfg(target_os = "linux")]
-                {
-                    Prefetched::spawn(timing, modules::content::devenv::collect)
-                }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    None
-                }
-            }
-            "cpucache" => {
-                #[cfg(target_os = "linux")]
-                {
-                    Prefetched::spawn(timing, modules::hardware::cpucache::collect)
-                }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    None
-                }
-            }
-            "physicaldisk" => {
-                #[cfg(target_os = "linux")]
-                {
-                    Prefetched::spawn(timing, modules::hardware::physicaldisk::collect)
-                }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    None
-                }
-            }
-            "gpu" => {
-                #[cfg(target_os = "linux")]
-                {
+                })
+                .flatten(),
+            "localip" => platform::PREFETCH_LOCALIP
+                .then(|| Prefetched::spawn(timing, platform::localip))
+                .flatten(),
+            "devenv" => platform::PREFETCH_DEVENV
+                .then(|| Prefetched::spawn(timing, platform::devenv))
+                .flatten(),
+            "cpucache" => platform::PREFETCH_CPUCACHE
+                .then(|| Prefetched::spawn(timing, platform::cpucache))
+                .flatten(),
+            "physicaldisk" => platform::PREFETCH_PHYSICALDISK
+                .then(|| Prefetched::spawn(timing, platform::physicaldisk))
+                .flatten(),
+            "gpu" => platform::PREFETCH_GPU
+                .then(|| {
                     let hide_integrated = cfg.gpu_hide_integrated;
                     let hide_discrete = cfg.gpu_hide_discrete;
                     Prefetched::spawn(timing, move || {
-                        modules::hardware::gpu::collect_with_options(hide_integrated, hide_discrete)
+                        platform::gpu(hide_integrated, hide_discrete)
                     })
-                }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    None
-                }
-            }
-            "lm" => {
-                #[cfg(target_os = "linux")]
-                {
-                    Prefetched::spawn(timing, modules::detail::lm::collect)
-                }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    None
-                }
-            }
+                })
+                .flatten(),
+            "lm" => platform::PREFETCH_LM
+                .then(|| Prefetched::spawn(timing, platform::lm))
+                .flatten(),
             "publicip" => {
                 let primary = cfg.publicip_host.clone();
                 let fallback = cfg.publicip_fallback.clone();
                 Prefetched::spawn(timing, move || {
-                    #[cfg(unix)]
-                    {
-                        modules::network::publicip::collect_with_deadline(
-                            &primary,
-                            &fallback,
-                            net_deadline,
-                        )
-                    }
-                    #[cfg(windows)]
-                    {
-                        platform::windows::publicip(&primary, &fallback, net_deadline)
-                    }
+                    platform::publicip(&primary, &fallback, net_deadline)
                 })
             }
             "weather" => {
@@ -687,28 +577,7 @@ fn prefetch(
                 let format = cfg.weather_format.clone();
                 let imperial = cfg.weather_imperial;
                 Prefetched::spawn(timing, move || {
-                    #[cfg(unix)]
-                    {
-                        modules::network::weather::collect_with_deadline(
-                            &ip,
-                            &host,
-                            &location,
-                            &format,
-                            imperial,
-                            net_deadline,
-                        )
-                    }
-                    #[cfg(windows)]
-                    {
-                        platform::windows::weather(
-                            &ip,
-                            &host,
-                            &location,
-                            &format,
-                            imperial,
-                            net_deadline,
-                        )
-                    }
+                    platform::weather(&ip, &host, &location, &format, imperial, net_deadline)
                 })
             }
             _ => None,
@@ -735,6 +604,15 @@ fn is_volatile(id: &str) -> bool {
             // different LANG/LC_* must never be served (cache_ttl None
             // means no expiry, so volatile is the only safe class).
             | "locale"
+            // Working-directory / per-run content: git depends on
+            // where the process runs and on the checkout state,
+            // quote is random per run by design. Caching either as
+            // session-static served the first directory's branch
+            // (and the same quote) for the whole boot.
+            | "git" | "quote"
+            // The binary's own version: an upgrade mid-boot must not
+            // keep reporting the old release from the session cache.
+            | "version"
     )
 }
 
@@ -755,7 +633,8 @@ fn negative_cache_ttl(id: &str) -> Option<u64> {
         // runtimes, GTK font/wallpaper and the audio server. All can
         // appear (hotplug, session start, daemon start), so the same
         // one-minute bound as the peripherals above.
-        | "board" | "touchpad" | "lm" | "font" | "wallpaper" | "audioserver"
+        | "board" | "touchpad" | "lm" | "font" | "wallpaper" | "audioserver" | "monitor"
+        | "sound" | "npu" | "physicaldisk" | "btrfs" | "zpool" | "codec" | "wmtheme"
         // Session/visual absence: proving there is no WM costs a
         // /proc scan, theme/icons/cursor/de re-open their candidate
         // files. A graphical session started meanwhile shows up
@@ -788,11 +667,33 @@ fn negative_cache_ttl(id: &str) -> Option<u64> {
 fn cache_ttl(id: &str) -> Option<u64> {
     match id {
         "publicip" | "weather" => Some(3600),
-        "packages" | "devenv" => Some(900),
-        "theme" | "icons" | "cursor" | "wallpaper" | "wm" | "de" => Some(300),
-        "display" | "resolution" | "displayserver" | "bluetooth" | "bluetoothradio" | "gamepad"
-        | "mouse" | "keyboard" | "camera" | "dns" => Some(60),
+        "packages" => Some(900),
+        // Toolchains appear/disappear without touching a tracked
+        // package database (rustup, nvm, manual installs).
+        "devenv" => Some(300),
+        // Session/visual state and hotpluggable hardware: a theme
+        // switch, a new monitor, an eGPU, a USB disk or a started
+        // audio server must show up within a minute, not at the
+        // next reboot. Positive entries used to be eternal for
+        // several of these while their negative entries expired
+        // in 60 s — the asymmetry hid plugged-in hardware forever.
+        "theme" | "icons" | "cursor" | "wallpaper" | "wm" | "de" | "wmtheme" | "font"
+        | "display" | "resolution" | "displayserver" | "bluetooth" | "bluetoothradio"
+        | "gamepad" | "mouse" | "keyboard" | "camera" | "touchpad" | "monitor" | "sound"
+        | "audioserver" | "physicaldisk" | "btrfs" | "zpool" => Some(60),
+        // PCI-class hardware and sensor/codec stacks: eGPU and
+        // driver changes are rare, and these collectors scan sysfs,
+        // so five minutes bounds staleness without re-scanning on
+        // every run. LSM mode and the EFI boot entry can also
+        // change mid-boot.
+        "gpu" | "gpudriver" | "npu" | "vulkan" | "opengl" | "opencl" | "codec" | "lm"
+        | "security" | "bootmgr" => Some(300),
+        "dns" => Some(30),
         "powerprofile" | "localip" | "netadapter" | "containers" | "users" => Some(30),
+        // Everything else is boot-static hardware identity (os,
+        // kernel, host, board, bios, chassis, tpm, cpu, cpucache,
+        // physicalmemory, initsystem): the cache's boot-epoch check
+        // already invalidates it across reboots.
         _ => None,
     }
 }
@@ -848,7 +749,7 @@ struct Slot<'a> {
     cache_set: Option<(&'a str, String, FastMap<String, String>)>,
     cache_negative: Option<&'a str>,
     timing: Option<(&'a str, Duration)>,
-    unavailable: Option<&'static str>,
+    unavailable: Option<&'a str>,
     /// `--show-errors` explanation for an empty module, in module
     /// order like everything else a slot carries.
     error: Option<(&'a str, std::borrow::Cow<'static, str>)>,
@@ -898,7 +799,7 @@ struct Collection<'a> {
     slots: Vec<Option<Slot<'a>>>,
     next_flush: usize,
     output_items: Vec<ModuleOutput>,
-    unavailable: Vec<&'static str>,
+    unavailable: Vec<&'a str>,
     errors: Vec<(&'a str, std::borrow::Cow<'static, str>)>,
     distro_id: String,
 }
@@ -992,8 +893,6 @@ impl<'a> Collection<'a> {
         position: usize,
         cache: &mut CacheManager,
         cache_enabled: bool,
-        explicit_selection: bool,
-        git_enabled: bool,
         network_enabled: bool,
         media_enabled: bool,
         cfg: &Config,
@@ -1010,8 +909,6 @@ impl<'a> Collection<'a> {
             result.map(|(val, raw)| Fetched::Full(val, raw)),
             !job.volatile,
             job.timing.then_some(elapsed),
-            explicit_selection,
-            git_enabled,
             network_enabled,
             media_enabled,
             cfg,
@@ -1026,6 +923,14 @@ impl<'a> Collection<'a> {
     }
 }
 
+/// Naming modules with `-m` and asking for `--show-errors` is a
+/// diagnostic run: recheck the collector instead of answering from
+/// the negative cache. Preset and default runs keep the cache, so
+/// their speed does not change.
+fn should_bypass_negative_cache(explicit_modules: bool, show_errors: bool) -> bool {
+    explicit_modules && show_errors
+}
+
 /// Turn a collected (or cache-fetched) result into a slot: formatted
 /// output or unavailable marker, plus the cache write and timing line
 /// to replay at flush time, in module order.
@@ -1037,8 +942,6 @@ fn resolve_slot<'a>(
     collected: Option<Fetched>,
     cache_miss: bool,
     timing: Option<Duration>,
-    explicit_selection: bool,
-    git_enabled: bool,
     network_enabled: bool,
     media_enabled: bool,
     cfg: &Config,
@@ -1092,16 +995,12 @@ fn resolve_slot<'a>(
             value: formatted_val,
             raw_data: vars,
         });
-    } else if let Some(module) = mod_info.filter(|module| module.id == mod_id) {
-        let enabled =
-            (!module.is_network || network_enabled) && (!module.is_media || media_enabled);
-        let explicit = explicit_selection
-            || (git_enabled && module.id == "git")
-            || (network_enabled && module.is_network)
-            || (media_enabled && module.is_media);
-        if enabled && explicit {
-            slot.unavailable = Some(module.id);
-        }
+    } else {
+        // Every selected module that produced nothing joins the
+        // compact Unavailable summary in ordinary text output, on
+        // every OS and in every selection mode. `--show-errors`
+        // replaces the summary with a reason per module.
+        slot.unavailable = Some(mod_id);
     }
     if slot.output.is_none() && cfg.show_errors {
         // Every requested-but-empty module gets an explanation,
@@ -1116,6 +1015,52 @@ fn resolve_slot<'a>(
         ));
     }
     slot
+}
+
+/// Compact rows for ordinary text/export output: one Unavailable
+/// row for every selected module that produced nothing, and one
+/// Warnings row for non-fatal diagnostics collected during the run.
+/// JSON gets neither row; `--show-errors` gets detailed stderr
+/// instead. IDs are sorted and deduplicated so `--all` stays one
+/// predictable line instead of a wall of warnings.
+fn summary_rows(
+    unavailable: &[&str],
+    dropped: &[String],
+    notices: &[String],
+    russian: bool,
+) -> Vec<ModuleOutput> {
+    let mut ids: Vec<&str> = unavailable.to_vec();
+    ids.extend(dropped.iter().map(String::as_str));
+    ids.sort_unstable();
+    ids.dedup();
+    let mut rows = Vec::new();
+    if !ids.is_empty() {
+        rows.push(ModuleOutput {
+            id: "unavailable",
+            key: if russian {
+                "Недоступно"
+            } else {
+                "Unavailable"
+            }
+            .to_string(),
+            value: ids.join(", "),
+            raw_data: FastMap::new(),
+        });
+    }
+    if !notices.is_empty() {
+        rows.push(ModuleOutput {
+            id: "warnings",
+            key: if russian {
+                "Предупреждения"
+            } else {
+                "Warnings"
+            }
+            .to_string(),
+            value: notices.join("; "),
+            raw_data: FastMap::new(),
+        });
+    }
+    rows
 }
 
 /// Module selection priority: `-m` > preset modules (CLI `-p`,
@@ -1134,7 +1079,13 @@ fn select_modules(
     if let Some(mods) = modules_arg {
         return (mods, true);
     }
-    if let Some(mods) = preset_modules {
+    if let Some(mut mods) = preset_modules {
+        // `--git` appends to a preset/`--all`/`--fast` selection just
+        // as it does to the config list; only an explicit `-m` list
+        // above is taken exactly as named.
+        if git_enabled && !mods.iter().any(|id| id == "git") {
+            mods.push("git".to_string());
+        }
         return (mods, preset_explicit);
     }
     if git_enabled && !cfg.modules.iter().any(|id| id == "git") {
@@ -1149,6 +1100,283 @@ fn select_modules(
 /// when a user file shadows the name).
 fn builtin_preset_modules(name: &str) -> Option<Vec<String>> {
     presets::find_preset(name).map(|preset| preset.module_ids().map(str::to_string).collect())
+}
+
+/// Config diagnostics as run notices. `--show-errors` gets every
+/// diagnostic in detail, with its `path:line` location; ordinary
+/// output keeps the compact one-line summary (location stripped, so
+/// a screenshot does not carry the config path) pointing at
+/// `--check-config`.
+fn config_notices(
+    diagnostics: &[String],
+    cfg_path: Option<&std::path::Path>,
+    detailed: bool,
+) -> Vec<String> {
+    if detailed {
+        return diagnostics
+            .iter()
+            .map(|diagnostic| format!("invalid configuration: {diagnostic}"))
+            .collect();
+    }
+    let Some(first) = diagnostics.first() else {
+        return Vec::new();
+    };
+    let first = match cfg_path {
+        Some(path) => first
+            .strip_prefix(&format!("{}:", path.display()))
+            .map(|rest| {
+                // Drop the `line: ` part too.
+                rest.split_once(": ").map_or(rest, |(_, message)| message)
+            })
+            .unwrap_or(first),
+        None => first,
+    };
+    let more = diagnostics.len() - 1;
+    vec![if more > 0 {
+        format!("invalid configuration: {first} (and {more} more); run --check-config for details")
+    } else {
+        format!("invalid configuration: {first}; run --check-config for details")
+    }]
+}
+
+/// Long options that take no value. `--config-schema` is the hidden
+/// alias of `--print-config-schema`.
+const BOOL_LONG_FLAGS: &[&str] = &[
+    "--help",
+    "--version",
+    "--list-modules",
+    "--list-presets",
+    "--list-logos",
+    "--list-themes",
+    "--gen-config-force",
+    "--logo-mini",
+    "--logo-top",
+    "--border",
+    "--nerd",
+    "--nerd-only",
+    "--json",
+    "--no-color",
+    "--privacy",
+    "--no-privacy",
+    "--timing",
+    "--no-cache",
+    "--show-errors",
+    "--fast",
+    "--all",
+    "--check-config",
+    "--print-config-schema",
+    "--config-schema",
+    "--network",
+    "--media",
+    "--git",
+];
+/// Long options that require a value (`--flag value` or `--flag=value`).
+const VALUE_LONG_FLAGS: &[&str] = &[
+    "--completion",
+    "--logo",
+    "--logo-file",
+    "--image",
+    "--image-cols",
+    "--image-rows",
+    "--image-protocol",
+    "--border-title",
+    "--key-language",
+    "--export",
+    "--theme",
+    "--gradient",
+    "--preset",
+    "--modules",
+    "--exclude",
+    "--quotes-file",
+    "--config",
+];
+
+fn cli_error(message: String) -> String {
+    format!("omni-fetch: {message} (see --help)")
+}
+
+/// Validate the values whose legal set is known at parse time, so a
+/// typo is an error instead of a silently ignored flag. The supplied
+/// value is never echoed: it may be a path or other private text.
+fn validate_cli_value(flag: &str, value: &std::ffi::OsStr) -> Result<(), String> {
+    if value.is_empty() {
+        return Err(cli_error(format!("{flag} requires a non-empty value")));
+    }
+    let text = value.to_string_lossy();
+    let invalid = match flag {
+        "--completion" => (!matches!(
+            text.to_ascii_lowercase().as_str(),
+            "bash" | "zsh" | "fish" | "powershell" | "pwsh"
+        ))
+        .then_some("must be bash, zsh, fish, or powershell"),
+        "--border-title" => (!matches!(
+            text.to_ascii_lowercase().as_str(),
+            "left" | "center" | "right"
+        ))
+        .then_some("must be left, center, or right"),
+        "--theme" => crate::ui::themes::find_theme(&text)
+            .is_none()
+            .then_some("unknown theme (see --list-themes)"),
+        "--gradient" => crate::ui::themes::find_gradient(&text)
+            .is_none()
+            .then_some("unknown gradient"),
+        "--modules" | "--exclude" => module_ids(text.as_bytes())
+            .next()
+            .is_none()
+            .then_some("requires a list of module IDs"),
+        _ => None,
+    };
+    match invalid {
+        Some(why) => Err(cli_error(format!("{flag}: {why}"))),
+        None => Ok(()),
+    }
+}
+
+/// Normalize argv into the plain `--flag value` token stream the main
+/// loop consumes, rejecting anything it would otherwise silently
+/// ignore: unknown options, missing values, `--flag=value` on a
+/// boolean flag, and positional arguments (there are none). Short
+/// boolean flags may bundle (`-ja`); a short value flag takes the
+/// rest of its token (`-mos`, `-m=os`) or the next argument. A
+/// separate value may not start with `-` (use `--flag=-value` for a
+/// value that does), so `--theme --json` reports the missing theme
+/// instead of swallowing the next flag. `--gen-config` keeps its
+/// optional target: a following non-flag argument (or `-`, or the
+/// force flag, as historically) is its target.
+fn normalize_cli_args(
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Result<Vec<std::ffi::OsString>, String> {
+    use std::ffi::OsString;
+    let mut input = args.into_iter().peekable();
+    let mut out: Vec<OsString> = Vec::new();
+    let mut gen_config_seen = false;
+    // Take the value for `flag`: the `=value` part when present,
+    // otherwise the next argument, which must exist and not look
+    // like another option.
+    macro_rules! take_value {
+        ($flag:expr, $inline:expr) => {{
+            let flag: &str = $flag;
+            let value = match $inline {
+                Some(value) => OsString::from(value),
+                None => match input.next() {
+                    Some(value)
+                        if !(value.len() > 1
+                            && value.to_string_lossy().starts_with('-')) =>
+                    {
+                        value
+                    }
+                    _ => {
+                        return Err(cli_error(format!(
+                            "{flag} requires a value (use {flag}=<value> for a value starting with '-')"
+                        )));
+                    }
+                },
+            };
+            validate_cli_value(flag, &value)?;
+            out.push(OsString::from(flag));
+            out.push(value);
+        }};
+    }
+    while let Some(arg) = input.next() {
+        let text = arg.to_string_lossy().into_owned();
+        // `--gen-config` is a standalone mode: only its optional
+        // target and `--gen-config-force` may accompany it, in any
+        // order. Anything else would be silently ignored by the
+        // generator, so reject the combination instead.
+        if gen_config_seen && text != "--gen-config-force" {
+            return Err(cli_error(
+                "--gen-config cannot be combined with other options".to_string(),
+            ));
+        }
+        if text == "--" {
+            return Err(cli_error(
+                "unexpected positional argument (omni-fetch takes no positional arguments)"
+                    .to_string(),
+            ));
+        }
+        if let Some(long) = text.strip_prefix("--") {
+            let (name, inline) = match long.split_once('=') {
+                Some((name, value)) => (format!("--{name}"), Some(value.to_string())),
+                None => (text.clone(), None),
+            };
+            if BOOL_LONG_FLAGS.contains(&name.as_str()) {
+                if inline.is_some() {
+                    return Err(cli_error(format!("{name} does not take a value")));
+                }
+                out.push(OsString::from(name));
+            } else if VALUE_LONG_FLAGS.contains(&name.as_str()) {
+                take_value!(&name.clone(), inline);
+            } else if name == "--gen-config" {
+                if out.iter().any(|seen| seen != "--gen-config-force") {
+                    return Err(cli_error(
+                        "--gen-config cannot be combined with other options".to_string(),
+                    ));
+                }
+                gen_config_seen = true;
+                out.push(OsString::from("--gen-config"));
+                if let Some(target) = inline {
+                    if target.is_empty() {
+                        return Err(cli_error(
+                            "--gen-config requires a non-empty path".to_string(),
+                        ));
+                    }
+                    out.push(OsString::from(target));
+                } else if let Some(next) = input.peek() {
+                    let next = next.to_string_lossy();
+                    if next == "-" || !next.starts_with('-') {
+                        out.push(input.next().expect("peeked argument"));
+                    }
+                }
+            } else {
+                return Err(cli_error(format!("unknown option '{name}'")));
+            }
+            continue;
+        }
+        if text.len() > 1 && text.starts_with('-') {
+            // Short flags, possibly bundled. Bytes, not chars: a
+            // non-ASCII token is an unknown option, not a panic.
+            let bytes = text.as_bytes();
+            let mut i = 1;
+            while i < bytes.len() {
+                let short = bytes[i] as char;
+                let (flag, takes_value) = match short {
+                    'h' => ("--help", false),
+                    'V' => ("--version", false),
+                    'j' => ("--json", false),
+                    'T' => ("--timing", false),
+                    'f' => ("--fast", false),
+                    'a' => ("--all", false),
+                    'l' => ("--logo", true),
+                    'i' => ("--image", true),
+                    't' => ("--theme", true),
+                    'p' => ("--preset", true),
+                    'm' => ("--modules", true),
+                    'c' => ("--config", true),
+                    _ => {
+                        return Err(cli_error(format!("unknown option '-{short}'")));
+                    }
+                };
+                if takes_value {
+                    let rest = &text[i + 1..];
+                    let inline = if rest.is_empty() {
+                        None
+                    } else {
+                        Some(rest.strip_prefix('=').unwrap_or(rest).to_string())
+                    };
+                    take_value!(flag, inline);
+                    i = bytes.len();
+                } else {
+                    out.push(std::ffi::OsString::from(flag));
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        return Err(cli_error(
+            "unexpected positional argument (omni-fetch takes no positional arguments)".to_string(),
+        ));
+    }
+    Ok(out)
 }
 
 fn main() {
@@ -1168,7 +1396,14 @@ fn main() {
         let rest: Vec<String> = args.map(|arg| arg.to_string_lossy().into_owned()).collect();
         std::process::exit(refresh::run(&rest));
     }
-    let mut args = first_arg.into_iter().chain(args);
+    let args = match normalize_cli_args(first_arg.into_iter().chain(args)) {
+        Ok(args) => args,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    let mut args = args.into_iter();
 
     let mut custom_config: Option<PathBuf> = None;
     let mut custom_logo: Option<String> = None;
@@ -1229,9 +1464,9 @@ fn main() {
                     out.push_str(m.category.name());
                     out.push_str("] - ");
                     out.push_str(m.description);
-                    if !cfg!(target_os = "linux") && linux_only(m.id) {
+                    if !platform::IS_LINUX && linux_only(m.id) {
                         out.push_str(" [Linux only]");
-                    } else if !cfg!(unix) && unix_only(m.id) {
+                    } else if !platform::IS_UNIX && unix_only(m.id) {
                         out.push_str(" [Unix only]");
                     }
                     out.push('\n');
@@ -1312,33 +1547,40 @@ fn main() {
                 return;
             }
             b"--completion" => {
-                let sh = args.next().map(|s| s.to_string_lossy().into_owned());
-                print!(
-                    "{}",
-                    completion::generate_completion(sh.as_deref().unwrap_or("bash"))
-                );
+                // normalize_cli_args guarantees a valid shell value.
+                let sh = args
+                    .next()
+                    .expect("completion value")
+                    .to_string_lossy()
+                    .into_owned();
+                print!("{}", completion::generate_completion(&sh));
                 return;
             }
             b"--gen-config-force" => gen_config_force = true,
             b"--gen-config" => {
-                // The next argument is the target (even if it spells
-                // the force flag); force is set if the flag appears
-                // before or after it. The target stays an OsString so
-                // non-UTF-8 paths write where the user pointed.
-                let target = args
-                    .next()
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| PathBuf::from("~/.config/omni-fetch/config.toml"));
-                let force = gen_config_force
-                    || target.as_os_str() == std::ffi::OsStr::new("--gen-config-force")
-                    || args.any(|a| a == "--gen-config-force");
+                // The optional next argument is the target; the force
+                // flag may appear before or after it (normalize_cli_args
+                // rejects any other combination). The target stays an
+                // OsString so non-UTF-8 paths write where pointed.
+                let mut target = PathBuf::from("~/.config/omni-fetch/config.toml");
+                let mut force = gen_config_force;
+                for arg in args.by_ref() {
+                    if arg == "--gen-config-force" {
+                        force = true;
+                    } else {
+                        target = PathBuf::from(arg);
+                    }
+                }
                 tui::run_generator(&target, force);
                 return;
             }
-            b"-l" | b"--logo" => {
-                if let Some(val) = args.next() {
-                    custom_logo = Some(val.to_string_lossy().into_owned());
-                }
+            b"--logo" => {
+                custom_logo = Some(
+                    args.next()
+                        .expect("logo value")
+                        .to_string_lossy()
+                        .into_owned(),
+                );
             }
             b"--logo-file" => {
                 let Some(val) = args
@@ -1398,9 +1640,12 @@ fn main() {
             }
             b"--border" => border = true,
             b"--border-title" => {
-                if let Some(val) = args.next() {
-                    border_title_align = Some(val.to_string_lossy().into_owned());
-                }
+                border_title_align = Some(
+                    args.next()
+                        .expect("border-title value")
+                        .to_string_lossy()
+                        .to_ascii_lowercase(),
+                );
             }
             b"--nerd" => nerd = true,
             b"--nerd-only" => nerd_only = true,
@@ -1417,9 +1662,7 @@ fn main() {
             }
             b"-j" | b"--json" => json_mode = true,
             b"--export" => {
-                if let Some(val) = args.next() {
-                    export_target = Some(PathBuf::from(val));
-                }
+                export_target = Some(PathBuf::from(args.next().expect("export value")));
             }
             b"--no-color" => no_color = true,
             b"--privacy" => privacy_arg = Some(true),
@@ -1427,32 +1670,40 @@ fn main() {
             b"-T" | b"--timing" => timing = true,
             b"--no-cache" => no_cache = true,
             b"--show-errors" => show_errors = true,
-            b"-t" | b"--theme" => {
-                if let Some(val) = args.next() {
-                    theme_arg = Some(val.to_string_lossy().into_owned());
-                }
+            b"--theme" => {
+                theme_arg = Some(
+                    args.next()
+                        .expect("theme value")
+                        .to_string_lossy()
+                        .into_owned(),
+                );
             }
             b"--gradient" => {
-                if let Some(val) = args.next() {
-                    gradient_arg = Some(val.to_string_lossy().into_owned());
-                }
+                gradient_arg = Some(
+                    args.next()
+                        .expect("gradient value")
+                        .to_string_lossy()
+                        .into_owned(),
+                );
             }
             b"-f" | b"--fast" => fast_mode = true,
             b"-a" | b"--all" => all_mode = true,
-            b"-p" | b"--preset" => {
-                if let Some(val) = args.next() {
-                    preset_arg = Some(val.to_string_lossy().into_owned());
-                }
+            b"--preset" => {
+                preset_arg = Some(
+                    args.next()
+                        .expect("preset value")
+                        .to_string_lossy()
+                        .into_owned(),
+                );
             }
-            b"-m" | b"--modules" => {
-                if let Some(val) = args.next() {
-                    let val = val.to_string_lossy();
-                    modules_arg = Some(
-                        module_ids(val.as_bytes())
-                            .map(|id| String::from_utf8_lossy(id).to_ascii_lowercase())
-                            .collect(),
-                    );
-                }
+            b"--modules" => {
+                let val = args.next().expect("modules value");
+                let val = val.to_string_lossy();
+                modules_arg = Some(
+                    module_ids(val.as_bytes())
+                        .map(|id| String::from_utf8_lossy(id).to_ascii_lowercase())
+                        .collect(),
+                );
             }
             b"--exclude" => {
                 let Some(list) = args
@@ -1471,7 +1722,7 @@ fn main() {
                 for id in ids {
                     let id = String::from_utf8_lossy(id);
                     let Some(module) = find_module(&id) else {
-                        eprintln!("omni-fetch: --exclude: unknown module '{id}'");
+                        eprintln!("omni-fetch: --exclude: unknown module ID (see --list-modules)");
                         std::process::exit(2);
                     };
                     excluded.push(module.id);
@@ -1486,9 +1737,7 @@ fn main() {
             b"--media" => media_enabled = true,
             b"--git" => git_enabled = true,
             b"--quotes-file" => {
-                if let Some(val) = args.next() {
-                    quotes_file = Some(PathBuf::from(val));
-                }
+                quotes_file = Some(PathBuf::from(args.next().expect("quotes-file value")));
             }
             b"-c" | b"--config" => {
                 let Some(val) = args
@@ -1500,21 +1749,35 @@ fn main() {
                 };
                 custom_config = Some(PathBuf::from(val));
             }
-            _ => {}
+            // normalize_cli_args rejects unknown options and
+            // positionals before this loop, so nothing else can
+            // arrive here; fail loudly rather than silently if the
+            // two ever drift apart.
+            _ => {
+                eprintln!("omni-fetch: unknown option (see --help)");
+                std::process::exit(2);
+            }
         }
     }
 
     if check_config {
         let outcome = config::check_config(custom_config.as_deref());
+        let scrub = |text: &str| {
+            if privacy_arg == Some(true) {
+                privacy::scrub_diagnostic(text)
+            } else {
+                text.to_string()
+            }
+        };
         // Always name the file that was actually checked (or say
         // honestly that defaults apply), whatever the outcome;
         // warnings/errors and exit codes are unchanged.
         match &outcome.config_path {
-            Some(path) => println!("Config file: {}", path.display()),
+            Some(path) => println!("Config file: {}", scrub(&path.display().to_string())),
             None => println!("Config file: none (no config file found; built-in defaults)"),
         }
         for warning in &outcome.warnings {
-            eprintln!("{warning}");
+            eprintln!("{}", scrub(warning));
         }
         if outcome.errors.is_empty() {
             if let Some(message) = outcome.message {
@@ -1522,7 +1785,7 @@ fn main() {
             }
         } else {
             for error in &outcome.errors {
-                eprintln!("{error}");
+                eprintln!("{}", scrub(error));
             }
             std::process::exit(1);
         }
@@ -1531,28 +1794,27 @@ fn main() {
 
     let clock = || timing.then(Instant::now);
     let started = clock();
+    // Non-fatal diagnostics for this run. Ordinary text/export
+    // output shows them as one Warnings row; JSON omits them and
+    // `--show-errors` prints them in detail on stderr.
+    let mut notices: Vec<String> = Vec::new();
 
     // Load config. An explicit --config that cannot be read is an error;
     // invalid values inside a readable config warn once and fall back.
     let (mut cfg, cfg_path) = match Config::load(custom_config.as_deref()) {
         Ok(loaded) => loaded,
         Err(message) => {
-            eprintln!("{message}");
+            if privacy_arg == Some(true) {
+                eprintln!("{}", privacy::scrub_diagnostic(&message));
+            } else {
+                eprintln!("{message}");
+            }
             std::process::exit(2);
         }
     };
-    if let Some(first) = cfg.diagnostics.first() {
-        let more = cfg.diagnostics.len() - 1;
-        if more > 0 {
-            eprintln!(
-                "omni-fetch: warning: invalid configuration: {first} (and {more} more); run --check-config for details"
-            );
-        } else {
-            eprintln!(
-                "omni-fetch: warning: invalid configuration: {first}; run --check-config for details"
-            );
-        }
-    }
+    // Config diagnostic notices are built after preset resolution
+    // and CLI overrides below, when `show_errors`/`privacy` are
+    // final: detailed under --show-errors, one compact line else.
     // Image logo: CLI beats config, like every other override. The
     // file itself is only touched at render time, and only for a
     // colour tty table (see below).
@@ -1586,14 +1848,23 @@ fn main() {
                 preset_explicit = true;
             }
             Err(presets::PresetError::NotFound(name)) => {
-                eprintln!(
+                let message = format!(
                     "omni-fetch: unknown preset `{name}` \
                      (no built-in and no user preset file; see --list-presets)"
                 );
+                if privacy_arg.unwrap_or(cfg.privacy) {
+                    eprintln!("{}", privacy::scrub_diagnostic(&message));
+                } else {
+                    eprintln!("{message}");
+                }
                 std::process::exit(2);
             }
             Err(presets::PresetError::Invalid(message)) => {
-                eprintln!("{message}");
+                if privacy_arg.unwrap_or(cfg.privacy) {
+                    eprintln!("{}", privacy::scrub_diagnostic(&message));
+                } else {
+                    eprintln!("{message}");
+                }
                 std::process::exit(2);
             }
         }
@@ -1614,13 +1885,12 @@ fn main() {
                     preset_explicit = true;
                 }
                 Err(presets::PresetError::NotFound(name)) => {
-                    eprintln!(
-                        "omni-fetch: warning: unknown preset `{name}` in config; \
-                         ignoring it (see --list-presets)"
-                    );
+                    notices.push(format!(
+                        "unknown preset `{name}` in config; ignoring it (see --list-presets)"
+                    ));
                 }
                 Err(presets::PresetError::Invalid(message)) => {
-                    eprintln!("omni-fetch: warning: {message}; ignoring the preset");
+                    notices.push(format!("{message}; ignoring the preset"));
                 }
             }
         } else if cfg.fast {
@@ -1682,10 +1952,17 @@ fn main() {
     if let Some(language) = key_language_arg {
         cfg.key_language = language;
     }
+    notices.extend(config_notices(
+        &cfg.diagnostics,
+        cfg_path.as_deref(),
+        cfg.show_errors,
+    ));
 
     // Select module set: -m > resolved preset > config modules.
     let use_config_or_preset = modules_arg.is_none();
-    let (mut modules_to_run, explicit_selection) = select_modules(
+    let explicit_modules = modules_arg.is_some();
+    let bypass_negative_cache = should_bypass_negative_cache(explicit_modules, cfg.show_errors);
+    let (mut modules_to_run, _explicit_selection) = select_modules(
         modules_arg,
         preset_modules,
         preset_explicit,
@@ -1719,45 +1996,20 @@ fn main() {
         .collect();
     if !dropped_unavailable.is_empty() {
         modules_to_run.retain(|id| available_on_host(id) || cfg.values.contains_key(id.as_str()));
-        if cfg.show_errors && !use_config_or_preset {
+        if cfg.show_errors {
             for id in &dropped_unavailable {
-                eprintln!(
+                let line = format!(
                     "omni-fetch: module '{id}': {}",
                     empty_module_reason(id, find_module(id), network_enabled, media_enabled)
                 );
+                if cfg.privacy {
+                    eprintln!("{}", privacy::scrub_diagnostic(&line));
+                } else {
+                    eprintln!("{line}");
+                }
             }
         }
     }
-    if !network_enabled && explicit_selection && !cfg.show_errors {
-        let gated: Vec<&str> = ["publicip", "weather"]
-            .into_iter()
-            .filter(|id| {
-                modules_to_run.iter().any(|module| module == id) && !cfg.values.contains_key(*id)
-            })
-            .collect();
-        if !gated.is_empty() {
-            eprintln!(
-                "omni-fetch: warning: network module(s) {} require --network; skipping",
-                gated.join(", ")
-            );
-        }
-    }
-
-    if !media_enabled && explicit_selection && !cfg.show_errors {
-        let gated: Vec<&str> = ["media", "player"]
-            .into_iter()
-            .filter(|id| {
-                modules_to_run.iter().any(|module| module == id) && !cfg.values.contains_key(*id)
-            })
-            .collect();
-        if !gated.is_empty() {
-            eprintln!(
-                "omni-fetch: warning: media module(s) {} require --media; skipping",
-                gated.join(", ")
-            );
-        }
-    }
-
     let needs_cache = modules_to_run
         .iter()
         .any(|id| !is_volatile(id) && !cfg.values.contains_key(id.as_str()));
@@ -1871,8 +2123,6 @@ fn main() {
                     0,
                     &mut cache,
                     cache_enabled,
-                    explicit_selection,
-                    git_enabled,
                     network_enabled,
                     media_enabled,
                     &cfg,
@@ -1977,17 +2227,7 @@ fn main() {
                 vars.insert("fqdn".to_string(), fqdn.clone());
             }
             if fmt.is_some() {
-                vars.insert(
-                    "user_id".to_string(),
-                    #[cfg(unix)]
-                    {
-                        unsafe { libc::getuid() }.to_string()
-                    },
-                    #[cfg(windows)]
-                    {
-                        "0".to_string()
-                    },
-                );
+                vars.insert("user_id".to_string(), platform::user_id());
                 if fmt.is_some_and(|fmt| fmt.contains("full_user_name")) {
                     vars.insert(
                         "full_user_name".to_string(),
@@ -2030,12 +2270,11 @@ fn main() {
             };
             if spec.trim().is_empty() {
                 let mut slot = Slot::empty();
-                if explicit_selection {
-                    slot.unavailable = Some(if mod_id == "custom" {
-                        "custom"
-                    } else {
-                        "command"
-                    });
+                // Unconfigured custom/command placeholders are part
+                // of --all, not missing hardware. Only naming one
+                // with -m earns a place in the summary.
+                if explicit_modules {
+                    slot.unavailable = Some(mod_id);
                 }
                 if cfg.show_errors {
                     slot.error = Some((
@@ -2218,8 +2457,10 @@ fn main() {
                 };
                 match cached {
                     Some(entry) => (Some(entry), None, false, None, None),
-                    None if negative_cache_ttl(mod_id)
-                        .is_some_and(|ttl| cache.negative_fresh_at(Some(index), mod_id, ttl)) =>
+                    None if !bypass_negative_cache
+                        && negative_cache_ttl(mod_id).is_some_and(|ttl| {
+                            cache.negative_fresh_at(Some(index), mod_id, ttl)
+                        }) =>
                     {
                         let reason = cfg.show_errors.then(|| {
                             std::borrow::Cow::Owned(format!(
@@ -2251,8 +2492,6 @@ fn main() {
             collected,
             cache_miss,
             elapsed,
-            explicit_selection,
-            git_enabled,
             network_enabled,
             media_enabled,
             &cfg,
@@ -2275,8 +2514,6 @@ fn main() {
             0,
             &mut cache,
             cache_enabled,
-            explicit_selection,
-            git_enabled,
             network_enabled,
             media_enabled,
             &cfg,
@@ -2285,7 +2522,7 @@ fn main() {
         );
     }
     let Collection {
-        output_items,
+        mut output_items,
         unavailable,
         errors,
         distro_id,
@@ -2327,15 +2564,6 @@ fn main() {
         }
     }
     let cache_saved = clock();
-    if cfg.show_errors {
-        // Per-module explanations replace the once-per-boot generic
-        // warning; stderr only, stdout stays byte-identical.
-        for (id, reason) in &errors {
-            eprintln!("omni-fetch: module '{id}': {reason}");
-        }
-    } else if !unavailable.is_empty() {
-        cache.warn_unavailable(&unavailable);
-    }
 
     let render_started = clock();
     let mut renderer = Renderer::new(&cfg, theme_arg.as_deref(), gradient_arg.as_deref());
@@ -2350,7 +2578,7 @@ fn main() {
     {
         match crate::ui::logos::load_logo_file(std::path::Path::new(path)) {
             Ok(logo) => renderer.custom_logo = Some(logo),
-            Err(err) => eprintln!("omni-fetch: warning: {err}; using the distro logo"),
+            Err(err) => notices.push(format!("{err}; using the distro logo")),
         }
     }
     renderer.nerd_only = nerd_only;
@@ -2391,10 +2619,47 @@ fn main() {
             ) {
                 Ok(image) => renderer.image = image,
                 Err(err) => {
-                    eprintln!("omni-fetch: warning: {err}; using the ASCII logo");
+                    notices.push(format!("{err}; using the ASCII logo"));
                 }
             }
         }
+    }
+
+    if cfg.show_errors {
+        // Detailed diagnostics are the point of this flag: one
+        // reason per empty module, plus every non-fatal notice.
+        for (id, reason) in &errors {
+            let line = format!("omni-fetch: module '{id}': {reason}");
+            if cfg.privacy {
+                eprintln!("{}", privacy::scrub_diagnostic(&line));
+            } else {
+                eprintln!("{line}");
+            }
+        }
+        for notice in &notices {
+            if cfg.privacy {
+                eprintln!("omni-fetch: warning: {}", privacy::scrub_diagnostic(notice));
+            } else {
+                eprintln!("omni-fetch: warning: {notice}");
+            }
+        }
+    } else if !json_mode {
+        // Ordinary text and export output carry the compact
+        // summary rows. JSON keeps its contract and a clean stderr.
+        let notices = if cfg.privacy {
+            notices
+                .iter()
+                .map(|notice| privacy::scrub_diagnostic(notice))
+                .collect::<Vec<_>>()
+        } else {
+            notices
+        };
+        output_items.extend(summary_rows(
+            &unavailable,
+            &dropped_unavailable,
+            &notices,
+            key_labels_ru,
+        ));
     }
 
     if let Some(target) = export_target {
@@ -2417,17 +2682,33 @@ fn main() {
         let content: Vec<u8> = match ext {
             "svg" => export::export_svg(&rendered).into_bytes(),
             "html" | "htm" => export::export_html(&rendered).into_bytes(),
-            "png" => export::export_raster(&rendered, export::RasterFormat::Png),
-            "jpg" | "jpeg" => export::export_raster(&rendered, export::RasterFormat::Jpeg),
-            "gif" => export::export_raster(&rendered, export::RasterFormat::Gif),
-            "bmp" => export::export_raster(&rendered, export::RasterFormat::Bmp),
-            "ppm" => export::export_raster(&rendered, export::RasterFormat::Ppm),
+            "png" | "jpg" | "jpeg" | "gif" | "bmp" | "ppm" => {
+                let format = match ext {
+                    "png" => export::RasterFormat::Png,
+                    "jpg" | "jpeg" => export::RasterFormat::Jpeg,
+                    "gif" => export::RasterFormat::Gif,
+                    "bmp" => export::RasterFormat::Bmp,
+                    _ => export::RasterFormat::Ppm,
+                };
+                match export::export_raster(&rendered, format) {
+                    Ok(content) => content,
+                    Err(message) => {
+                        eprintln!("omni-fetch: --export: {message}");
+                        std::process::exit(2);
+                    }
+                }
+            }
             "txt" | "text" => export::export_text(&rendered).into_bytes(),
             _ => {
-                eprintln!(
+                let message = format!(
                     "omni-fetch: --export: unknown format for {}; use .svg, .html, .png, .jpg, .gif, .bmp, .ppm or .txt",
                     target.display()
                 );
+                if cfg.privacy {
+                    eprintln!("{}", privacy::scrub_diagnostic(&message));
+                } else {
+                    eprintln!("{message}");
+                }
                 std::process::exit(2);
             }
         };
@@ -2436,12 +2717,18 @@ fn main() {
             use std::io::Write as _;
             let _ = std::io::stdout().write_all(&content);
         } else if let Err(e) = std::fs::write(&target, content) {
-            eprintln!("Failed to write export to {}: {}", target.display(), e);
+            let message = format!("Failed to write export to {}: {}", target.display(), e);
+            if cfg.privacy {
+                eprintln!("{}", privacy::scrub_diagnostic(&message));
+            } else {
+                eprintln!("{message}");
+            }
+            std::process::exit(1);
         } else {
             if cfg.privacy {
                 println!(
                     "Exported output to {}",
-                    privacy::scrub_text(&target.display().to_string())
+                    privacy::scrub_diagnostic(&target.display().to_string())
                 );
             } else {
                 println!("Exported output to {}", target.display());
@@ -2550,6 +2837,68 @@ mod tests {
         let mut cfg = config("preset = imaginary\nmodules = [os]\n");
         let (mods, _) = select_modules(None, None, false, false, &mut cfg);
         assert_eq!(mods, ["os"]);
+    }
+
+    #[test]
+    fn every_module_is_volatile_ttl_or_boot_static() {
+        // Boot-static identity is the only class allowed an eternal
+        // (no-TTL) cache entry. Anything session-, directory- or
+        // hotplug-dependent must be volatile or carry a TTL, or the
+        // first value of the boot is served until reboot.
+        const BOOT_STATIC: &[&str] = &[
+            "os",
+            "kernel",
+            "initsystem",
+            "host",
+            "board",
+            "bios",
+            "tpm",
+            "chassis",
+            "cpu",
+            "cpucache",
+            "physicalmemory",
+            // Layout/custom placeholders never collect.
+            "title",
+            "separator",
+            "break",
+            "colors",
+            "custom",
+        ];
+        for module in crate::modules::ALL_MODULES {
+            let id = module.id;
+            assert!(
+                is_volatile(id) || cache_ttl(id).is_some() || BOOT_STATIC.contains(&id),
+                "{id} would be cached forever"
+            );
+            assert!(
+                !(is_volatile(id) && cache_ttl(id).is_some()),
+                "{id} is both volatile and TTL-cached"
+            );
+        }
+        // The historical eternal-cache bugs, named explicitly.
+        for id in ["git", "quote", "version"] {
+            assert!(is_volatile(id), "{id} must never be cached");
+        }
+        for id in [
+            "battery",
+            "display",
+            "dns",
+            "localip",
+            "netadapter",
+            "wifi",
+            "monitor",
+            "sound",
+            "touchpad",
+            "gpu",
+            "physicaldisk",
+            "font",
+            "wmtheme",
+        ] {
+            assert!(
+                is_volatile(id) || cache_ttl(id).is_some_and(|ttl| ttl <= 300),
+                "{id} needs a short TTL or volatile"
+            );
+        }
     }
 
     #[test]
@@ -2666,8 +3015,6 @@ mod tests {
             None,
             false,
             false,
-            false,
-            false,
             &cfg,
             &engine,
             None,
@@ -2713,8 +3060,6 @@ mod tests {
             )),
             false,
             None,
-            false,
-            false,
             true,
             false,
             &cfg,
@@ -2794,29 +3139,67 @@ mod tests {
             empty_module_reason("battery", find_module("battery"), false, false)
                 .contains("not present")
         );
-        #[cfg(not(target_os = "linux"))]
-        assert!(
-            empty_module_reason("btrfs", find_module("btrfs"), false, false).contains("Linux only"),
-            "{}",
-            empty_module_reason("btrfs", find_module("btrfs"), false, false)
-        );
-        #[cfg(target_os = "linux")]
-        assert!(
-            empty_module_reason("btrfs", find_module("btrfs"), false, false)
-                .contains("not present")
-        );
-        #[cfg(target_os = "windows")]
-        assert!(
-            empty_module_reason("loadavg", find_module("loadavg"), false, false)
-                .contains("Unix only"),
-            "{}",
-            empty_module_reason("loadavg", find_module("loadavg"), false, false)
-        );
+        if !platform::IS_LINUX {
+            assert!(
+                empty_module_reason("btrfs", find_module("btrfs"), false, false)
+                    .contains("Linux only"),
+                "{}",
+                empty_module_reason("btrfs", find_module("btrfs"), false, false)
+            );
+        }
+        if platform::IS_LINUX {
+            assert!(
+                empty_module_reason("btrfs", find_module("btrfs"), false, false)
+                    .contains("not present")
+            );
+        }
+        if !platform::IS_UNIX {
+            assert!(
+                empty_module_reason("loadavg", find_module("loadavg"), false, false)
+                    .contains("Unix only"),
+                "{}",
+                empty_module_reason("loadavg", find_module("loadavg"), false, false)
+            );
+        }
         // No doubled spaces from string continuations.
         for id in ["gpu", "disk", "battery"] {
             assert!(!empty_module_reason(id, find_module(id), false, false).contains("  "));
         }
         assert!(!NETWORK_NEGATIVE_REASON.contains("  "));
+    }
+
+    #[test]
+    fn unavailable_summary_is_one_sorted_row() {
+        // Every selection mode feeds the same summary: --all,
+        // default/preset/config lists and explicit -m alike. The
+        // row is sorted, deduplicated, and dropped platform-only
+        // modules join it instead of warning on stderr.
+        let rows = summary_rows(
+            &["dns", "battery", "editor", "dns", "git", "devenv"],
+            &["btrfs".to_string(), "battery".to_string()],
+            &["invalid configuration: x".to_string()],
+            false,
+        );
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].key, "Unavailable");
+        assert_eq!(rows[0].value, "battery, btrfs, devenv, dns, editor, git");
+        assert_eq!(rows[1].key, "Warnings");
+        assert_eq!(rows[1].value, "invalid configuration: x");
+        assert!(summary_rows(&[], &[], &[], false).is_empty());
+        let rows = summary_rows(&["battery"], &[], &[], true);
+        assert_eq!(rows[0].key, "Недоступно");
+    }
+
+    #[test]
+    fn explicit_show_errors_bypasses_negative_cache() {
+        // `-m display --show-errors` rechecks the collector and
+        // reports the real reason, not a cache skip.
+        assert!(should_bypass_negative_cache(true, true));
+        // Naming modules without diagnostics keeps the cache.
+        assert!(!should_bypass_negative_cache(true, false));
+        // `--all --show-errors` and default runs keep it too.
+        assert!(!should_bypass_negative_cache(false, true));
+        assert!(!should_bypass_negative_cache(false, false));
     }
 
     #[test]
@@ -2830,8 +3213,6 @@ mod tests {
                 None,
                 true,
                 None,
-                true,
-                false,
                 false,
                 false,
                 cfg,
@@ -2839,7 +3220,9 @@ mod tests {
                 None,
             )
         };
-        assert!(resolve(&config("")).error.is_none());
+        let slot = resolve(&config(""));
+        assert!(slot.error.is_none());
+        assert_eq!(slot.unavailable, Some("battery"));
         let slot = resolve(&config("show_errors = true\n"));
         let (id, reason) = slot.error.expect("explained");
         assert_eq!(id, "battery");
@@ -2852,8 +3235,6 @@ mod tests {
             None,
             false,
             None,
-            true,
-            false,
             false,
             false,
             &config("show_errors = true\n"),
@@ -2910,5 +3291,125 @@ mod tests {
         let cfg = config("disk_folders = [\"relative\"]\ntitle_fqdn = yes\n");
         assert_eq!(cfg.diagnostics.len(), 2, "{:?}", cfg.diagnostics);
         assert!(cfg.disk_folders.is_empty());
+    }
+
+    #[test]
+    fn cli_normalization_table() {
+        let norm = |args: &[&str]| {
+            normalize_cli_args(args.iter().map(std::ffi::OsString::from)).map(|tokens| {
+                tokens
+                    .iter()
+                    .map(|t| t.to_string_lossy().into_owned())
+                    .collect::<Vec<_>>()
+            })
+        };
+        // Accepted forms: separate, =value, bundled shorts, attached
+        // short values, dash values via =, gen-config target/force.
+        for (args, expected) in [
+            (vec!["--json"], vec!["--json"]),
+            (vec!["-ja"], vec!["--json", "--all"]),
+            (vec!["--theme=nord"], vec!["--theme", "nord"]),
+            (vec!["-t", "nord"], vec!["--theme", "nord"]),
+            (vec!["-tnord"], vec!["--theme", "nord"]),
+            (vec!["-t=nord"], vec!["--theme", "nord"]),
+            (vec!["-jm", "os,cpu"], vec!["--json", "--modules", "os,cpu"]),
+            (vec!["--logo=-odd"], vec!["--logo", "-odd"]),
+            (vec!["--export=out.svg"], vec!["--export", "out.svg"]),
+            (vec!["--config-schema"], vec!["--config-schema"]),
+            (
+                vec!["--gen-config", "x.toml", "--gen-config-force"],
+                vec!["--gen-config", "x.toml", "--gen-config-force"],
+            ),
+            (
+                vec!["--gen-config-force", "--gen-config"],
+                vec!["--gen-config-force", "--gen-config"],
+            ),
+            (vec!["--gen-config", "-"], vec!["--gen-config", "-"]),
+            (vec!["--completion", "fish"], vec!["--completion", "fish"]),
+        ] {
+            assert_eq!(norm(&args).unwrap(), expected, "{args:?}");
+        }
+        // Rejected forms: unknown, missing/swallowed values, boolean
+        // with a value, positionals, invalid enumerated values.
+        for (args, needle) in [
+            (vec!["--bogus"], "unknown option '--bogus'"),
+            (vec!["--bogus=secret"], "unknown option '--bogus'"),
+            (vec!["-x"], "unknown option '-x'"),
+            (vec!["-jx"], "unknown option '-x'"),
+            (vec!["--theme"], "--theme requires a value"),
+            (vec!["--theme", "--json"], "--theme requires a value"),
+            (vec!["-t"], "--theme requires a value"),
+            (vec!["--logo"], "--logo requires a value"),
+            (vec!["--export"], "--export requires a value"),
+            (vec!["--preset"], "--preset requires a value"),
+            (vec!["--modules"], "--modules requires a value"),
+            (vec!["--quotes-file"], "--quotes-file requires a value"),
+            (vec!["--completion"], "--completion requires a value"),
+            (vec!["--json=true"], "--json does not take a value"),
+            (vec!["positional"], "unexpected positional"),
+            (vec!["--", "--json"], "unexpected positional"),
+            (vec!["-"], "unexpected positional"),
+            (vec!["--theme="], "non-empty"),
+            (vec!["--theme", "nope"], "unknown theme"),
+            (vec!["--gradient", "nope"], "unknown gradient"),
+            (vec!["--border-title", "middle"], "left, center, or right"),
+            (vec!["--completion", "tcsh"], "bash, zsh, fish"),
+            (vec!["--modules", ",,"], "list of module IDs"),
+            (vec!["--exclude", ""], "non-empty"),
+            (vec!["--gen-config", "--json"], "cannot be combined"),
+            (vec!["--json", "--gen-config"], "cannot be combined"),
+        ] {
+            let error = norm(&args).expect_err(&format!("{args:?} must fail"));
+            assert!(error.contains(needle), "{args:?}: {error}");
+            assert!(!error.contains("secret"), "value echoed: {error}");
+        }
+    }
+
+    #[test]
+    fn git_module_joins_preset_selection() {
+        // --git with a preset (or --all/--fast, which resolve to
+        // preset lists) appends git instead of being dropped.
+        let mut cfg = config("");
+        let (mods, _) = select_modules(
+            None,
+            builtin_preset_modules("minimal"),
+            true,
+            true,
+            &mut cfg,
+        );
+        assert_eq!(mods.last().map(String::as_str), Some("git"), "{mods:?}");
+        // Already present: no duplicate.
+        let mut cfg = config("");
+        let (mods, _) = select_modules(
+            None,
+            Some(vec!["os".into(), "git".into()]),
+            true,
+            true,
+            &mut cfg,
+        );
+        assert_eq!(mods, ["os", "git"]);
+        // Explicit -m stays exactly as named.
+        let mut cfg = config("");
+        let (mods, _) = select_modules(Some(vec!["os".into()]), None, false, true, &mut cfg);
+        assert_eq!(mods, ["os"]);
+    }
+
+    #[test]
+    fn config_notices_detailed_vs_compact() {
+        let diagnostics = vec![
+            "/home/u/.config/omni-fetch/config.toml:2: `color` must be a boolean (true or false)"
+                .to_string(),
+            "/home/u/.config/omni-fetch/config.toml:5: unknown theme `nope`".to_string(),
+        ];
+        let path = std::path::Path::new("/home/u/.config/omni-fetch/config.toml");
+        let detailed = config_notices(&diagnostics, Some(path), true);
+        assert_eq!(detailed.len(), 2);
+        assert!(detailed[0].contains("config.toml:2:"), "{detailed:?}");
+        assert!(detailed[1].contains("unknown theme"), "{detailed:?}");
+        let compact = config_notices(&diagnostics, Some(path), false);
+        assert_eq!(compact.len(), 1);
+        assert!(!compact[0].contains("/home/u"), "{compact:?}");
+        assert!(compact[0].contains("(and 1 more)"), "{compact:?}");
+        assert!(config_notices(&[], Some(path), true).is_empty());
     }
 }

@@ -11,6 +11,63 @@
 pub mod raster;
 pub use raster::{RasterFormat, export_raster, export_text};
 
+/// Terminal cell width: 0 for combining/zero-width marks and control
+/// characters, 2 for East Asian wide ranges, 1 for everything else.
+/// A rough table is enough here; the alternative (a unicode-width
+/// table) would dwarf the font. Shared by the SVG width calculation
+/// and the raster cell parser so both agree on wide characters.
+pub(crate) fn char_width(ch: char) -> usize {
+    let cp = ch as u32;
+    match cp {
+        0x0000..=0x001F | 0x007F..=0x009F => 0,
+        0x0300..=0x036F
+        | 0x1AB0..=0x1AFF
+        | 0x1DC0..=0x1DFF
+        | 0x200B..=0x200F
+        | 0x20D0..=0x20FF
+        | 0xFE00..=0xFE0F
+        | 0xFE20..=0xFE2F
+        | 0xFEFF => 0,
+        0x1100..=0x115F
+        | 0x2E80..=0xA4CF
+        | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE6F
+        | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6
+        | 0x1F300..=0x1F9FF
+        | 0x20000..=0x3FFFD => 2,
+        _ => 1,
+    }
+}
+
+/// Visible width of a text segment starting at column `start_col`:
+/// wide characters count 2, combining marks and control characters
+/// 0, tabs advance to the next multiple of 8.
+fn display_width(segment: &str, start_col: usize) -> usize {
+    // Fast path: printable ASCII is one cell per byte.
+    if segment.bytes().all(|b| (0x20..0x7F).contains(&b)) {
+        return segment.len();
+    }
+    let mut col = start_col;
+    for ch in segment.chars() {
+        if ch == '\t' {
+            col += 8 - col % 8;
+        } else {
+            col += char_width(ch);
+        }
+    }
+    col - start_col
+}
+
+/// Whether `ch` may appear in XML 1.0 text. Control characters
+/// other than tab (and the non-characters U+FFFE/U+FFFF) make an
+/// SVG file unparseable, so they are dropped on export; a stray
+/// BEL or NUL in a module value must not corrupt the whole file.
+fn xml_text_char(ch: char) -> bool {
+    ch == '\t' || (!ch.is_control() && !matches!(ch, '\u{FFFE}' | '\u{FFFF}'))
+}
+
 /// Appends `line` to `out` with ANSI escape sequences removed and
 /// `&<>"` HTML-escaped, in one pass over the bytes.
 ///
@@ -360,7 +417,26 @@ impl Styler {
                 chars as f64 * 8.4,
             );
         }
-        out.push_str(piece);
+        if self.fmt == Fmt::Svg && piece.chars().any(|ch| ch == '\t' || !xml_text_char(ch)) {
+            // Drop XML-invalid control characters; expand tabs to
+            // spaces so the rendered text matches the column math
+            // (SVG text has no tab stops of its own here).
+            let mut col = self.col;
+            for ch in piece.chars() {
+                if ch == '\t' {
+                    let spaces = 8 - col % 8;
+                    for _ in 0..spaces {
+                        out.push(' ');
+                    }
+                    col += spaces;
+                } else if xml_text_char(ch) {
+                    out.push(ch);
+                    col += char_width(ch);
+                }
+            }
+        } else {
+            out.push_str(piece);
+        }
         self.col += chars;
     }
 
@@ -382,7 +458,9 @@ impl Styler {
         // pure waste; SVG needs it for rects and the canvas width.
         let count = |styler: &Self, seg: &[u8]| {
             if styler.fmt == Fmt::Svg {
-                char_count(seg)
+                // Segments split only at ASCII bytes, so they are
+                // always valid UTF-8 on char boundaries.
+                display_width(std::str::from_utf8(seg).unwrap_or(""), styler.col)
             } else {
                 0
             }
@@ -472,83 +550,6 @@ impl Styler {
     }
 }
 
-/// Number of Unicode scalar values in a UTF-8 byte slice (continuation
-/// bytes don't count). Wide characters count as one.
-///
-/// The scalar filter does not auto-vectorize at opt-level "s" on the
-/// x86-64-v2 musl build (5.6 us per 9 KiB measured), so x86_64 counts
-/// continuation bytes with SSE2 (baseline) and, for segments of at
-/// least 32 bytes, AVX2 inline asm (0.44 us per 9 KiB; a 32-byte
-/// segment drops from 20 ns to 7 ns including feature detection).
-/// Other architectures keep the scalar loop.
-fn char_count(bytes: &[u8]) -> usize {
-    #[cfg(target_arch = "x86_64")]
-    {
-        if bytes.len() >= 32 && is_x86_feature_detected!("avx2") {
-            unsafe { char_count_avx2(bytes) }
-        } else {
-            char_count_sse2(bytes)
-        }
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        bytes.iter().filter(|&&b| b & 0xC0 != 0x80).count()
-    }
-}
-
-#[cfg(target_arch = "x86_64")]
-fn char_count_sse2(bytes: &[u8]) -> usize {
-    use core::arch::x86_64::*;
-    let mut i = 0;
-    let mut n = 0usize;
-    // SAFETY: SSE2 is part of the x86-64 baseline; loads stay within
-    // `bytes` by the loop condition.
-    unsafe {
-        let c0 = _mm_set1_epi8(0xC0u8 as i8);
-        let cont = _mm_set1_epi8(0x80u8 as i8);
-        while i + 16 <= bytes.len() {
-            let chunk = _mm_loadu_si128(bytes.as_ptr().add(i) as *const __m128i);
-            let mask = _mm_movemask_epi8(_mm_cmpeq_epi8(_mm_and_si128(chunk, c0), cont)) as u32;
-            n += 16 - mask.count_ones() as usize;
-            i += 16;
-        }
-    }
-    n + bytes[i..].iter().filter(|&&b| b & 0xC0 != 0x80).count()
-}
-
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-unsafe fn char_count_avx2(bytes: &[u8]) -> usize {
-    use core::arch::x86_64::*;
-    let c0 = _mm256_set1_epi8(0xC0u8 as i8);
-    let cont = _mm256_set1_epi8(0x80u8 as i8);
-    let mut i = 0;
-    let mut n = 0usize;
-    while i + 32 <= bytes.len() {
-        let mask: u32;
-        // SAFETY: caller checked AVX2 via feature detection; the load
-        // stays within `bytes` by the loop condition. The scratch
-        // register is named explicitly so it cannot alias the keys.
-        unsafe {
-            core::arch::asm!(
-                "vmovdqu ymm0, [{p}]",
-                "vpand ymm0, ymm0, {c0}",
-                "vpcmpeqb ymm0, ymm0, {cont}",
-                "vpmovmskb {mask:e}, ymm0",
-                p = in(reg) bytes.as_ptr().add(i),
-                c0 = in(ymm_reg) c0,
-                cont = in(ymm_reg) cont,
-                out("ymm0") _,
-                mask = lateout(reg) mask,
-                options(pure, readonly, nostack)
-            );
-        }
-        n += 32 - mask.count_ones() as usize;
-        i += 32;
-    }
-    n + char_count_sse2(&bytes[i..])
-}
-
 pub fn export_html(rendered: &str) -> String {
     let mut html = String::with_capacity(rendered.len() * 2 + 256);
     html.push_str("<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n");
@@ -595,8 +596,8 @@ pub fn export_svg(rendered: &str) -> String {
         lines += 1;
     }
     // 20px padding each side plus 8.4px per character (14px monospace).
-    let width = 40 + (styler.max_col * 84).div_ceil(10);
-    let height = lines * 20 + 40;
+    let width = 40usize.saturating_add(styler.max_col.saturating_mul(84).div_ceil(10));
+    let height = lines.saturating_mul(20).saturating_add(40);
     let mut svg = String::with_capacity(body.len() + 512);
     svg.push_str("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"");
     push_usize(&mut svg, width);
@@ -786,5 +787,21 @@ mod tests {
         // longest visible line is 4 chars -> 40 + ceil(4 * 8.4) = 74.
         let svg = export_svg("ééé\n\x1b[31mabcd\x1b[0m\n");
         assert!(svg.contains("width=\"74\""), "{svg}");
+    }
+
+    #[test]
+    fn svg_drops_control_chars_and_counts_wide() {
+        // XML-invalid controls are dropped, not emitted raw; tab
+        // expands to the next multiple-of-8 stop.
+        let svg = export_svg("a\x07b\x00c\x1fd\te\n");
+        assert!(!svg.contains('\x07') && !svg.contains('\x00'), "{svg:?}");
+        assert!(svg.contains("abcd    e"), "{svg}");
+        // Wide characters count 2 cells, combining marks 0:
+        // "中文" is 4 cells, "e\u{301}" is 1 -> width 40+ceil(4*8.4)=74.
+        let svg = export_svg("\u{4e2d}\u{6587}\ne\u{301}\n");
+        assert!(svg.contains("width=\"74\""), "{svg}");
+        // Background rect follows the wide run: x = 20 + 4*8.4.
+        let svg = export_svg("\u{4e2d}\u{6587}\x1b[41mX\x1b[0m\n");
+        assert!(svg.contains("x=\"53.6\""), "{svg}");
     }
 }

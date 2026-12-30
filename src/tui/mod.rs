@@ -285,7 +285,7 @@ fn detect_distro_id() -> String {
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        if let Ok(content) = fs::read_to_string("/etc/os-release") {
+        if let Some(content) = crate::utils::read_to_string("/etc/os-release") {
             for line in content.lines() {
                 if let Some(id) = line.strip_prefix("ID=") {
                     let id = id.trim().trim_matches('"').trim_matches('\'');
@@ -317,6 +317,10 @@ pub enum Key {
     Home,
     End,
     Char(char),
+    /// An escape sequence we do not use (mouse, focus in/out,
+    /// bracketed paste, F-keys, Alt+key, ...). Ignored, unlike a
+    /// bare Esc, which cancels.
+    Ignored,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -521,6 +525,7 @@ impl Wizard {
         self.message = None;
         match key {
             Key::Esc => return Action::Cancel,
+            Key::Ignored => return Action::Continue,
             Key::Char('q') | Key::Char('\x03') | Key::Char('\x04') => return Action::Cancel,
             Key::Up | Key::Char('k') => self.move_cursor(-1),
             Key::Down | Key::Char('j') => self.move_cursor(1),
@@ -1016,11 +1021,8 @@ fn terminal_size() -> (usize, usize) {
             return (ws.ws_col as usize, ws.ws_row as usize);
         }
     }
-    #[cfg(windows)]
-    {
-        if let Some(size) = crate::platform::windows::console_window_size() {
-            return size;
-        }
+    if let Some(size) = crate::platform::console_window_size() {
+        return size;
     }
     (80, 24)
 }
@@ -1065,6 +1067,58 @@ fn read_byte(timeout_ms: i32) -> Option<u8> {
 }
 
 /// Read one key. `None` on EOF/error (treated as cancel).
+/// Classify a completed CSI/SS3 sequence by its parameter bytes and
+/// final byte. Unknown sequences are `Ignored`, never `Esc`: mouse
+/// reports, focus in/out, F-keys and friends must not cancel the
+/// wizard the way a bare Esc does.
+fn classify_escape(params: &[u8], final_byte: u8) -> Key {
+    match (params, final_byte) {
+        (_, b'A') => Key::Up,
+        (_, b'B') => Key::Down,
+        (_, b'C') => Key::Right,
+        (_, b'D') => Key::Left,
+        (_, b'H') => Key::Home,
+        (_, b'F') => Key::End,
+        (_, b'Z') => Key::Left, // Shift-Tab: previous step
+        (b"5", b'~') => Key::PageUp,
+        (b"6", b'~') => Key::PageDown,
+        (b"1" | b"7", b'~') => Key::Home,
+        (b"4" | b"8", b'~') => Key::End,
+        _ => Key::Ignored,
+    }
+}
+
+/// Swallow an OSC/DCS/APC/SOS/PM string sequence up to BEL or ST
+/// (`ESC \`), with a cap so a broken stream cannot hang the wizard.
+fn swallow_string_sequence() {
+    let mut prev_esc = false;
+    for _ in 0..4096 {
+        let Some(b) = read_byte(25) else { return };
+        if b == 0x07 || (prev_esc && b == b'\\') {
+            return;
+        }
+        prev_esc = b == 0x1B;
+    }
+}
+
+/// Swallow bracketed-paste content up to `ESC [ 201 ~` so pasted
+/// text cannot act as keystrokes.
+fn swallow_bracketed_paste() {
+    const END: &[u8] = b"\x1b[201~";
+    let mut matched = 0usize;
+    for _ in 0..64 * 1024 {
+        let Some(b) = read_byte(25) else { return };
+        if b == END[matched] {
+            matched += 1;
+            if matched == END.len() {
+                return;
+            }
+        } else {
+            matched = usize::from(b == END[0]);
+        }
+    }
+}
+
 fn read_key() -> Option<Key> {
     let byte = read_byte(-1)?;
     Some(match byte {
@@ -1075,34 +1129,40 @@ fn read_key() -> Option<Key> {
             let Some(next) = read_byte(25) else {
                 return Some(Key::Esc);
             };
-            if next != b'[' && next != b'O' {
-                return Some(Key::Esc);
+            match next {
+                b'[' | b'O' => {}
+                // String sequences: consume to their terminator.
+                b']' | b'P' | b'X' | b'^' | b'_' => {
+                    swallow_string_sequence();
+                    return Some(Key::Ignored);
+                }
+                // Alt+key and friends: not a bare Esc.
+                _ => return Some(Key::Ignored),
             }
             let mut params = Vec::new();
+            let mut consumed = 0usize;
             loop {
+                consumed += 1;
+                if consumed > 1024 {
+                    return Some(Key::Ignored);
+                }
                 let Some(b) = read_byte(25) else {
-                    return Some(Key::Esc);
+                    // Incomplete sequence: ignore, do not cancel.
+                    return Some(Key::Ignored);
                 };
                 if (0x40..=0x7E).contains(&b) {
-                    return Some(match (params.as_slice(), b) {
-                        (_, b'A') => Key::Up,
-                        (_, b'B') => Key::Down,
-                        (_, b'C') => Key::Right,
-                        (_, b'D') => Key::Left,
-                        (_, b'H') => Key::Home,
-                        (_, b'F') => Key::End,
-                        (_, b'Z') => Key::Left, // Shift-Tab: previous step
-                        (b"5", b'~') => Key::PageUp,
-                        (b"6", b'~') => Key::PageDown,
-                        (b"1" | b"7", b'~') => Key::Home,
-                        (b"4" | b"8", b'~') => Key::End,
-                        _ => Key::Esc,
-                    });
+                    if params == b"200" && b == b'~' {
+                        swallow_bracketed_paste();
+                        return Some(Key::Ignored);
+                    }
+                    return Some(classify_escape(&params, b));
                 }
-                params.push(b);
-                if params.len() > 8 {
-                    return Some(Key::Esc);
+                if params.len() < 64 {
+                    params.push(b);
                 }
+                // Overlong params: keep consuming to the final
+                // byte (bounded by `consumed`) instead of bailing
+                // out mid-sequence.
             }
         }
         _ if byte < 0x80 => Key::Char(byte as char),
@@ -1122,7 +1182,6 @@ fn read_key() -> Option<Key> {
         }
     })
 }
-
 fn run_wizard(path: &Path) -> Option<Choices> {
     let _guard = TerminalGuard::enter()?;
     let distro_id = detect_distro_id();
@@ -1491,5 +1550,26 @@ mod tests {
         assert!(sample_config().contains("[format]"));
         let cfg = Config::parse(&sample_config());
         assert!(cfg.diagnostics.is_empty(), "{:?}", cfg.diagnostics);
+    }
+
+    #[test]
+    fn unknown_escapes_are_ignored_not_cancel() {
+        // Focus in/out, mouse SGR, F1, modified F-keys, kitty keys.
+        assert_eq!(classify_escape(b"", b'I'), Key::Ignored);
+        assert_eq!(classify_escape(b"", b'O'), Key::Ignored);
+        assert_eq!(classify_escape(b"<0;10;20", b'M'), Key::Ignored);
+        assert_eq!(classify_escape(b"", b'P'), Key::Ignored);
+        assert_eq!(classify_escape(b"1;5", b'P'), Key::Ignored);
+        assert_eq!(classify_escape(b"57399", b'u'), Key::Ignored);
+        assert_eq!(classify_escape(b"200", b'~'), Key::Ignored);
+        // Known keys still classify.
+        assert_eq!(classify_escape(b"", b'A'), Key::Up);
+        assert_eq!(classify_escape(b"1;5", b'C'), Key::Right);
+        assert_eq!(classify_escape(b"5", b'~'), Key::PageUp);
+        assert_eq!(classify_escape(b"", b'Z'), Key::Left);
+        // And Ignored never cancels the wizard; bare Esc does.
+        let mut w = Wizard::new("/tmp/x.toml".to_string(), false);
+        assert_eq!(w.handle_key(Key::Ignored), Action::Continue);
+        assert_eq!(w.handle_key(Key::Esc), Action::Cancel);
     }
 }

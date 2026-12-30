@@ -170,7 +170,7 @@ use crate::config::{Config, explicit};
 pub fn user_preset_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::with_capacity(2);
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
-        && !xdg.is_empty()
+        && Path::new(&xdg).is_absolute()
     {
         dirs.push(PathBuf::from(xdg).join("omni-fetch/presets"));
     }
@@ -311,9 +311,9 @@ fn apply_preset_in(
         )));
     };
     if let Some(path) = find_user_preset_file(stem, dirs, seen) {
-        let content = std::fs::read_to_string(&path).map_err(|err| {
+        let content = crate::utils::read_to_string(&path).ok_or_else(|| {
             PresetError::Invalid(format!(
-                "omni-fetch: could not read preset file {}: {err}",
+                "omni-fetch: could not read preset file {}",
                 path.display()
             ))
         })?;
@@ -434,8 +434,8 @@ pub fn list_user_presets(dirs: &[PathBuf]) -> Vec<UserPresetInfo> {
             {
                 continue;
             }
-            let (description, module_count, error) = match std::fs::read_to_string(&path) {
-                Ok(content) => {
+            let (description, module_count, error) = match crate::utils::read_to_string(&path) {
+                Some(content) => {
                     let cfg = Config::parse_named(&content, &path);
                     let count = if cfg.explicit & explicit::MODULES != 0 {
                         Some(
@@ -454,7 +454,7 @@ pub fn list_user_presets(dirs: &[PathBuf]) -> Vec<UserPresetInfo> {
                     };
                     (cfg.description, count, cfg.diagnostics.into_iter().next())
                 }
-                Err(err) => (None, None, Some(format!("could not read: {err}"))),
+                None => (None, None, Some("could not read".to_string())),
             };
             found.push(UserPresetInfo {
                 name: name.to_string(),

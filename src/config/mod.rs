@@ -3,7 +3,6 @@
 //! supported syntax.
 
 use std::borrow::Cow;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::ui::themes::{find_theme, valid_color_spec};
@@ -332,7 +331,11 @@ impl Config {
             }
         }
 
-        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        // XDG spec: relative base directories are ignored, or the
+        // current directory could supply the config.
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+            && Path::new(&xdg).is_absolute()
+        {
             let p = PathBuf::from(xdg).join("omni-fetch/config.toml");
             if p.exists() {
                 return Some(p);
@@ -364,10 +367,12 @@ impl Config {
     /// yields defaults plus a diagnostic.
     pub fn load(custom: Option<&Path>) -> Result<(Self, Option<PathBuf>), String> {
         if let Some(path) = custom {
-            return match fs::read_to_string(path) {
-                Ok(content) => Ok((Self::parse(&content), Some(path.to_path_buf()))),
-                Err(err) => Err(format!(
-                    "omni-fetch: could not read config {}: {err}",
+            // Non-blocking capped read: a FIFO config cannot hang
+            // the run, and an oversized one is an error, not OOM.
+            return match crate::utils::read_to_string(path) {
+                Some(content) => Ok((Self::parse_named(&content, path), Some(path.to_path_buf()))),
+                None => Err(format!(
+                    "omni-fetch: could not read config {}",
                     path.display()
                 )),
             };
@@ -379,7 +384,7 @@ impl Config {
         {
             candidates.push(PathBuf::from(env_path));
         }
-        if let Some(xdg) = crate::utils::env_bytes(c"XDG_CONFIG_HOME")
+        if let Some(xdg) = crate::utils::xdg_dir_bytes(c"XDG_CONFIG_HOME")
             && let Ok(xdg) = std::str::from_utf8(xdg)
         {
             candidates.push(PathBuf::from(xdg).join("omni-fetch/config.toml"));
@@ -404,13 +409,13 @@ impl Config {
             }
         }
         for path in unique {
-            match fs::read_to_string(&path) {
-                Ok(content) => return Ok((Self::parse(&content), Some(path))),
-                Err(err) => {
-                    if err.kind() != std::io::ErrorKind::NotFound && path.exists() {
+            match crate::utils::read_to_string(&path) {
+                Some(content) => return Ok((Self::parse_named(&content, &path), Some(path))),
+                None => {
+                    if path.exists() {
                         let mut cfg = Self::default();
                         cfg.diagnostics
-                            .push(format!("could not read config {}: {err}", path.display()));
+                            .push(format!("could not read config {}", path.display()));
                         return Ok((cfg, None));
                     }
                 }
@@ -419,6 +424,7 @@ impl Config {
         Ok((Self::default(), None))
     }
 
+    #[allow(dead_code)] // Test/helper entry point; load() uses parse_named.
     pub fn parse(content: &str) -> Self {
         Self::parse_named(content, Path::new(""))
     }
@@ -737,6 +743,10 @@ fn parse_content(content: &str, mut cfg: Option<&mut Config>, mut checker: Optio
     // Config to read them back from).
     let mut bar_yellow: Option<(usize, usize)> = None;
     let mut bar_red: Option<(usize, usize)> = None;
+    // (section, key, first line) for duplicate-key diagnostics.
+    // Config files are small; a linear scan beats a hash set here
+    // and keeps the default parse allocation-light.
+    let mut seen_keys: Vec<(&str, String, usize)> = Vec::new();
     let mut lines = (1..).zip(content.lines()).peekable();
     while let Some((line_no, raw_line)) = lines.next() {
         let line = raw_line.trim();
@@ -810,6 +820,40 @@ fn parse_content(content: &str, mut cfg: Option<&mut Config>, mut checker: Optio
             if !Value::check(raw_value, line_no, raw_key, checker) {
                 continue;
             }
+            // Duplicate keys: the later (valid) value still wins, as
+            // it always has, but it is no longer silent — a repeated
+            // key is almost always a forgotten earlier line. The two
+            // alias pairs (`border`/`[border] enabled`, top-level and
+            // `[style]` theme) count as the same key.
+            let canonical: (&str, &str) = match (section, key) {
+                ("border", "enabled") => ("", "border"),
+                ("style", "theme") => ("", "theme"),
+                // A quoted top-level `theme` is a module value
+                // override, not the palette: not a duplicate of
+                // `[style] theme`.
+                ("", "theme") if value.quoted => ("values", "theme"),
+                _ => (section, key),
+            };
+            if let Some((_, _, first_line)) = seen_keys
+                .iter()
+                .find(|(sec, seen, _)| *sec == canonical.0 && seen == canonical.1)
+            {
+                let first_line = *first_line;
+                let where_ = if canonical.0.is_empty() {
+                    String::new()
+                } else {
+                    format!(" in `[{section}]`")
+                };
+                checker.error(
+                    line_no,
+                    format_args!(
+                        "duplicate key `{raw_key}`{where_} (first defined at line {first_line}); \
+                         the later value wins"
+                    ),
+                );
+            } else {
+                seen_keys.push((canonical.0, canonical.1.to_string(), line_no));
+            }
             if section.is_empty() && key == "preset" {
                 checker.note_preset(line_no, &value.text);
             }
@@ -858,158 +902,224 @@ fn parse_content(content: &str, mut cfg: Option<&mut Config>, mut checker: Optio
             continue;
         }
 
+        let explicit_bit = match (section, key) {
+            ("", "logo") => explicit::LOGO,
+            ("", "fast") => explicit::FAST,
+            ("", "cache") => explicit::CACHE,
+            ("", "color") => explicit::COLOR,
+            ("", "border") | ("border", "enabled") => explicit::BORDER,
+            ("", "preset") => explicit::PRESET,
+            ("", "description") => explicit::DESCRIPTION,
+            ("", "theme") if !value.quoted => explicit::THEME,
+            ("style", "theme") => explicit::THEME,
+            ("bar", "width") => explicit::BAR_WIDTH,
+            ("bar", "fill") => explicit::BAR_FILL,
+            ("bar", "empty") => explicit::BAR_EMPTY,
+            ("bar", "yellow_at") => explicit::BAR_YELLOW,
+            ("bar", "red_at") => explicit::BAR_RED,
+            ("bar", "mono") => explicit::BAR_MONO,
+            ("", "privacy") => explicit::PRIVACY,
+            ("style", "separator") => explicit::SEPARATOR,
+            ("style", "key_width") => explicit::KEY_WIDTH,
+            ("style", "key_padding_left") => explicit::KEY_PADDING_LEFT,
+            ("style", "separator_color") => explicit::SEPARATOR_COLOR,
+            ("border", "title_align") => explicit::BORDER_ALIGN,
+            ("style", "key_color") => explicit::KEY_COLOR,
+            ("style", "title_color") => explicit::TITLE_COLOR,
+            ("style", "title_user_color") => explicit::TITLE_USER_COLOR,
+            ("style", "title_at_color") => explicit::TITLE_AT_COLOR,
+            ("style", "title_host_color") => explicit::TITLE_HOST_COLOR,
+            ("", "show_errors") => explicit::SHOW_ERRORS,
+            ("", "disk_show_removable") => explicit::DISK_SHOW_REMOVABLE,
+            ("", "disk_show_btrfs_subvolumes") => explicit::DISK_SHOW_BTRFS_SUBVOLUMES,
+            ("", "gpu_hide_integrated") => explicit::GPU_HIDE_INTEGRATED,
+            ("", "gpu_hide_discrete") => explicit::GPU_HIDE_DISCRETE,
+            ("", "title_fqdn") => explicit::TITLE_FQDN,
+            ("style", "bold_key") => explicit::BOLD_KEY,
+            ("style", "key_language") => explicit::KEY_LANGUAGE,
+            ("style", "disable_linewrap") => explicit::DISABLE_LINEWRAP,
+            ("", "logo_file") => explicit::LOGO_FILE,
+            ("", "image") => explicit::IMAGE,
+            ("", "image_cols") => explicit::IMAGE_COLS,
+            ("", "image_rows") => explicit::IMAGE_ROWS,
+            ("", "image_protocol") => explicit::IMAGE_PROTOCOL,
+            ("", "logo_padding_left") => explicit::LOGO_PADDING_LEFT,
+            ("", "logo_padding_right") => explicit::LOGO_PADDING_RIGHT,
+            ("", "logo_padding_top") => explicit::LOGO_PADDING_TOP,
+            ("", "logo_padding_bottom") => explicit::LOGO_PADDING_BOTTOM,
+            ("network", "weather_ip") => explicit::WEATHER_IP,
+            ("network", "weather_host") => explicit::WEATHER_HOST,
+            ("network", "weather_location") => explicit::WEATHER_LOCATION,
+            ("network", "weather_format") => explicit::WEATHER_FORMAT,
+            ("network", "weather_unit") => explicit::WEATHER_UNIT,
+            ("network", "publicip_host") => explicit::PUBLICIP_HOST,
+            ("network", "publicip_fallback") => explicit::PUBLICIP_FALLBACK,
+            ("network", "timeout_ms") => explicit::NETWORK_TIMEOUT,
+            ("network", "foreground_timeout_ms") => explicit::NETWORK_FG_TIMEOUT,
+            ("command", "timeout_ms") => explicit::COMMAND_TIMEOUT,
+            ("media", "timeout_ms") => explicit::MEDIA_TIMEOUT,
+            ("units", "binary_prefix") => explicit::UNITS_SI,
+            ("units", "ndigits") => explicit::UNITS_NDIGITS,
+            ("units", "space_before_unit") => explicit::UNITS_SPACE,
+            _ => 0,
+        };
+        let was_explicit = cfg
+            .as_deref()
+            .is_some_and(|cfg| cfg.explicit & explicit_bit != 0);
         if let Some(cfg) = cfg.as_deref_mut() {
-            cfg.explicit |= match (section, key) {
-                ("", "logo") => explicit::LOGO,
-                ("", "fast") => explicit::FAST,
-                ("", "cache") => explicit::CACHE,
-                ("", "color") => explicit::COLOR,
-                ("", "border") | ("border", "enabled") => explicit::BORDER,
-                ("", "preset") => explicit::PRESET,
-                ("", "description") => explicit::DESCRIPTION,
-                ("", "theme") if !value.quoted => explicit::THEME,
-                ("style", "theme") => explicit::THEME,
-                ("bar", "width") => explicit::BAR_WIDTH,
-                ("bar", "fill") => explicit::BAR_FILL,
-                ("bar", "empty") => explicit::BAR_EMPTY,
-                ("bar", "yellow_at") => explicit::BAR_YELLOW,
-                ("bar", "red_at") => explicit::BAR_RED,
-                ("bar", "mono") => explicit::BAR_MONO,
-                ("", "privacy") => explicit::PRIVACY,
-                ("style", "separator") => explicit::SEPARATOR,
-                ("style", "key_width") => explicit::KEY_WIDTH,
-                ("style", "key_padding_left") => explicit::KEY_PADDING_LEFT,
-                ("style", "separator_color") => explicit::SEPARATOR_COLOR,
-                ("border", "title_align") => explicit::BORDER_ALIGN,
-                ("style", "key_color") => explicit::KEY_COLOR,
-                ("style", "title_color") => explicit::TITLE_COLOR,
-                ("style", "title_user_color") => explicit::TITLE_USER_COLOR,
-                ("style", "title_at_color") => explicit::TITLE_AT_COLOR,
-                ("style", "title_host_color") => explicit::TITLE_HOST_COLOR,
-                ("", "show_errors") => explicit::SHOW_ERRORS,
-                ("", "disk_show_removable") => explicit::DISK_SHOW_REMOVABLE,
-                ("", "disk_show_btrfs_subvolumes") => explicit::DISK_SHOW_BTRFS_SUBVOLUMES,
-                ("", "gpu_hide_integrated") => explicit::GPU_HIDE_INTEGRATED,
-                ("", "gpu_hide_discrete") => explicit::GPU_HIDE_DISCRETE,
-                ("", "title_fqdn") => explicit::TITLE_FQDN,
-                ("style", "bold_key") => explicit::BOLD_KEY,
-                ("style", "key_language") => explicit::KEY_LANGUAGE,
-                ("style", "disable_linewrap") => explicit::DISABLE_LINEWRAP,
-                ("", "logo_file") => explicit::LOGO_FILE,
-                ("", "image") => explicit::IMAGE,
-                ("", "image_cols") => explicit::IMAGE_COLS,
-                ("", "image_rows") => explicit::IMAGE_ROWS,
-                ("", "image_protocol") => explicit::IMAGE_PROTOCOL,
-                ("", "logo_padding_left") => explicit::LOGO_PADDING_LEFT,
-                ("", "logo_padding_right") => explicit::LOGO_PADDING_RIGHT,
-                ("", "logo_padding_top") => explicit::LOGO_PADDING_TOP,
-                ("", "logo_padding_bottom") => explicit::LOGO_PADDING_BOTTOM,
-                ("network", "weather_ip") => explicit::WEATHER_IP,
-                ("network", "weather_host") => explicit::WEATHER_HOST,
-                ("network", "weather_location") => explicit::WEATHER_LOCATION,
-                ("network", "weather_format") => explicit::WEATHER_FORMAT,
-                ("network", "weather_unit") => explicit::WEATHER_UNIT,
-                ("network", "publicip_host") => explicit::PUBLICIP_HOST,
-                ("network", "publicip_fallback") => explicit::PUBLICIP_FALLBACK,
-                ("network", "timeout_ms") => explicit::NETWORK_TIMEOUT,
-                ("network", "foreground_timeout_ms") => explicit::NETWORK_FG_TIMEOUT,
-                ("command", "timeout_ms") => explicit::COMMAND_TIMEOUT,
-                ("media", "timeout_ms") => explicit::MEDIA_TIMEOUT,
-                ("units", "binary_prefix") => explicit::UNITS_SI,
-                ("units", "ndigits") => explicit::UNITS_NDIGITS,
-                ("units", "space_before_unit") => explicit::UNITS_SPACE,
-                _ => 0,
-            };
+            cfg.explicit |= explicit_bit;
         }
-        let cfg = cfg.as_deref_mut();
         let setting = match (section, key) {
-            ("", "logo") => Setting::Logo(cfg.map(|c| &mut c.logo)),
-            ("", "fast") => Setting::Boolean(cfg.map(|c| &mut c.fast)),
-            ("", "cache") => Setting::Boolean(cfg.map(|c| &mut c.cache)),
-            ("", "color") => Setting::Boolean(cfg.map(|c| &mut c.color)),
-            ("", "border") | ("border", "enabled") => Setting::Boolean(cfg.map(|c| &mut c.border)),
-            ("", "preset") => Setting::Preset(cfg.map(|c| &mut c.preset)),
-            ("", "description") => Setting::Description(cfg.map(|c| &mut c.description)),
-            ("", "theme") if value.quoted => Setting::Module(cfg.map(|c| &mut c.values)),
-            ("", "theme") | ("style", "theme") => Setting::Theme(cfg.map(|c| &mut c.theme)),
-            ("bar", "width") => Setting::Width(cfg.map(|c| &mut c.bar_width), usize::MAX),
-            ("bar", "fill") => Setting::Text(cfg.map(|c| &mut c.bar_fill)),
-            ("bar", "empty") => Setting::Text(cfg.map(|c| &mut c.bar_empty)),
-            ("bar", "yellow_at") => Setting::Percent(cfg.map(|c| &mut c.bar_yellow_at)),
-            ("bar", "red_at") => Setting::Percent(cfg.map(|c| &mut c.bar_red_at)),
-            ("bar", "mono") => Setting::Boolean(cfg.map(|c| &mut c.bar_mono)),
-            ("", "privacy") => Setting::Boolean(cfg.map(|c| &mut c.privacy)),
-            ("style", "separator") => Setting::Separator(cfg.map(|c| &mut c.separator)),
-            ("style", "key_width") => Setting::Width(cfg.map(|c| &mut c.key_width), MAX_KEY_WIDTH),
-            ("style", "key_padding_left") => {
-                Setting::Width(cfg.map(|c| &mut c.key_padding_left), MAX_KEY_WIDTH)
+            ("", "logo") => Setting::Logo(cfg.as_deref_mut().map(|c| &mut c.logo)),
+            ("", "fast") => Setting::Boolean(cfg.as_deref_mut().map(|c| &mut c.fast)),
+            ("", "cache") => Setting::Boolean(cfg.as_deref_mut().map(|c| &mut c.cache)),
+            ("", "color") => Setting::Boolean(cfg.as_deref_mut().map(|c| &mut c.color)),
+            ("", "border") | ("border", "enabled") => {
+                Setting::Boolean(cfg.as_deref_mut().map(|c| &mut c.border))
             }
-            ("style", "separator_color") => Setting::Color(cfg.map(|c| &mut c.separator_color)),
-            ("border", "title_align") => Setting::Alignment(cfg.map(|c| &mut c.border_title_align)),
-            ("", "image") => Setting::ImagePath(cfg.map(|c| &mut c.image)),
-            ("", "logo_file") => Setting::ImagePath(cfg.map(|c| &mut c.logo_file)),
-            ("", "image_cols") => {
-                Setting::ImageSize(cfg.map(|c| &mut c.image_cols), crate::ui::image::MAX_COLS)
+            ("", "preset") => Setting::Preset(cfg.as_deref_mut().map(|c| &mut c.preset)),
+            ("", "description") => {
+                Setting::Description(cfg.as_deref_mut().map(|c| &mut c.description))
             }
-            ("", "image_rows") => {
-                Setting::ImageSize(cfg.map(|c| &mut c.image_rows), crate::ui::image::MAX_ROWS)
+            ("", "theme") if value.quoted => {
+                Setting::Module(cfg.as_deref_mut().map(|c| &mut c.values))
             }
-            ("", "image_protocol") => Setting::ImageProtocol(cfg.map(|c| &mut c.image_protocol)),
-            ("style", "key_color") => Setting::Color(cfg.map(|c| &mut c.key_color)),
-            ("style", "title_color") => Setting::Color(cfg.map(|c| &mut c.title_color)),
-            ("style", "title_user_color") => Setting::Color(cfg.map(|c| &mut c.title_user_color)),
-            ("style", "title_at_color") => Setting::Color(cfg.map(|c| &mut c.title_at_color)),
-            ("style", "title_host_color") => Setting::Color(cfg.map(|c| &mut c.title_host_color)),
-            ("", "show_errors") => Setting::Boolean(cfg.map(|c| &mut c.show_errors)),
+            ("", "theme") | ("style", "theme") => {
+                Setting::Theme(cfg.as_deref_mut().map(|c| &mut c.theme))
+            }
+            ("bar", "width") => {
+                Setting::Width(cfg.as_deref_mut().map(|c| &mut c.bar_width), usize::MAX)
+            }
+            ("bar", "fill") => Setting::Text(cfg.as_deref_mut().map(|c| &mut c.bar_fill)),
+            ("bar", "empty") => Setting::Text(cfg.as_deref_mut().map(|c| &mut c.bar_empty)),
+            ("bar", "yellow_at") => {
+                Setting::Percent(cfg.as_deref_mut().map(|c| &mut c.bar_yellow_at))
+            }
+            ("bar", "red_at") => Setting::Percent(cfg.as_deref_mut().map(|c| &mut c.bar_red_at)),
+            ("bar", "mono") => Setting::Boolean(cfg.as_deref_mut().map(|c| &mut c.bar_mono)),
+            ("", "privacy") => Setting::Boolean(cfg.as_deref_mut().map(|c| &mut c.privacy)),
+            ("style", "separator") => {
+                Setting::Separator(cfg.as_deref_mut().map(|c| &mut c.separator))
+            }
+            ("style", "key_width") => {
+                Setting::Width(cfg.as_deref_mut().map(|c| &mut c.key_width), MAX_KEY_WIDTH)
+            }
+            ("style", "key_padding_left") => Setting::Width(
+                cfg.as_deref_mut().map(|c| &mut c.key_padding_left),
+                MAX_KEY_WIDTH,
+            ),
+            ("style", "separator_color") => {
+                Setting::Color(cfg.as_deref_mut().map(|c| &mut c.separator_color))
+            }
+            ("border", "title_align") => {
+                Setting::Alignment(cfg.as_deref_mut().map(|c| &mut c.border_title_align))
+            }
+            ("", "image") => Setting::ImagePath(cfg.as_deref_mut().map(|c| &mut c.image)),
+            ("", "logo_file") => Setting::ImagePath(cfg.as_deref_mut().map(|c| &mut c.logo_file)),
+            ("", "image_cols") => Setting::ImageSize(
+                cfg.as_deref_mut().map(|c| &mut c.image_cols),
+                crate::ui::image::MAX_COLS,
+            ),
+            ("", "image_rows") => Setting::ImageSize(
+                cfg.as_deref_mut().map(|c| &mut c.image_rows),
+                crate::ui::image::MAX_ROWS,
+            ),
+            ("", "image_protocol") => {
+                Setting::ImageProtocol(cfg.as_deref_mut().map(|c| &mut c.image_protocol))
+            }
+            ("style", "key_color") => Setting::Color(cfg.as_deref_mut().map(|c| &mut c.key_color)),
+            ("style", "title_color") => {
+                Setting::Color(cfg.as_deref_mut().map(|c| &mut c.title_color))
+            }
+            ("style", "title_user_color") => {
+                Setting::Color(cfg.as_deref_mut().map(|c| &mut c.title_user_color))
+            }
+            ("style", "title_at_color") => {
+                Setting::Color(cfg.as_deref_mut().map(|c| &mut c.title_at_color))
+            }
+            ("style", "title_host_color") => {
+                Setting::Color(cfg.as_deref_mut().map(|c| &mut c.title_host_color))
+            }
+            ("", "show_errors") => Setting::Boolean(cfg.as_deref_mut().map(|c| &mut c.show_errors)),
             ("", "disk_show_removable") => {
-                Setting::Boolean(cfg.map(|c| &mut c.disk_show_removable))
+                Setting::Boolean(cfg.as_deref_mut().map(|c| &mut c.disk_show_removable))
             }
-            ("", "disk_show_btrfs_subvolumes") => {
-                Setting::Boolean(cfg.map(|c| &mut c.disk_show_btrfs_subvolumes))
-            }
+            ("", "disk_show_btrfs_subvolumes") => Setting::Boolean(
+                cfg.as_deref_mut()
+                    .map(|c| &mut c.disk_show_btrfs_subvolumes),
+            ),
             ("", "gpu_hide_integrated") => {
-                Setting::Boolean(cfg.map(|c| &mut c.gpu_hide_integrated))
+                Setting::Boolean(cfg.as_deref_mut().map(|c| &mut c.gpu_hide_integrated))
             }
-            ("", "gpu_hide_discrete") => Setting::Boolean(cfg.map(|c| &mut c.gpu_hide_discrete)),
-            ("", "title_fqdn") => Setting::Boolean(cfg.map(|c| &mut c.title_fqdn)),
-            ("style", "bold_key") => Setting::Boolean(cfg.map(|c| &mut c.bold_key)),
-            ("style", "key_language") => Setting::KeyLanguage(cfg.map(|c| &mut c.key_language)),
-            ("style", "disable_linewrap") => Setting::Boolean(cfg.map(|c| &mut c.disable_linewrap)),
+            ("", "gpu_hide_discrete") => {
+                Setting::Boolean(cfg.as_deref_mut().map(|c| &mut c.gpu_hide_discrete))
+            }
+            ("", "title_fqdn") => Setting::Boolean(cfg.as_deref_mut().map(|c| &mut c.title_fqdn)),
+            ("style", "bold_key") => Setting::Boolean(cfg.as_deref_mut().map(|c| &mut c.bold_key)),
+            ("style", "key_language") => {
+                Setting::KeyLanguage(cfg.as_deref_mut().map(|c| &mut c.key_language))
+            }
+            ("style", "disable_linewrap") => {
+                Setting::Boolean(cfg.as_deref_mut().map(|c| &mut c.disable_linewrap))
+            }
             ("", "logo_padding_left") => {
-                Setting::LogoPadding(cfg.map(|c| &mut c.logo_padding_left))
+                Setting::LogoPadding(cfg.as_deref_mut().map(|c| &mut c.logo_padding_left))
             }
             ("", "logo_padding_right") => {
-                Setting::LogoPadding(cfg.map(|c| &mut c.logo_padding_right))
+                Setting::LogoPadding(cfg.as_deref_mut().map(|c| &mut c.logo_padding_right))
             }
-            ("", "logo_padding_top") => Setting::LogoPadding(cfg.map(|c| &mut c.logo_padding_top)),
+            ("", "logo_padding_top") => {
+                Setting::LogoPadding(cfg.as_deref_mut().map(|c| &mut c.logo_padding_top))
+            }
             ("", "logo_padding_bottom") => {
-                Setting::LogoPaddingBottom(cfg.map(|c| &mut c.logo_padding_bottom))
+                Setting::LogoPaddingBottom(cfg.as_deref_mut().map(|c| &mut c.logo_padding_bottom))
             }
-            ("network", "weather_ip") => Setting::Text(cfg.map(|c| &mut c.weather_ip)),
-            ("network", "weather_host") => Setting::Text(cfg.map(|c| &mut c.weather_host)),
-            ("network", "weather_location") => Setting::Text(cfg.map(|c| &mut c.weather_location)),
-            ("network", "weather_format") => Setting::Text(cfg.map(|c| &mut c.weather_format)),
+            ("network", "weather_ip") => {
+                Setting::Text(cfg.as_deref_mut().map(|c| &mut c.weather_ip))
+            }
+            ("network", "weather_host") => {
+                Setting::Text(cfg.as_deref_mut().map(|c| &mut c.weather_host))
+            }
+            ("network", "weather_location") => {
+                Setting::Text(cfg.as_deref_mut().map(|c| &mut c.weather_location))
+            }
+            ("network", "weather_format") => {
+                Setting::Text(cfg.as_deref_mut().map(|c| &mut c.weather_format))
+            }
             ("network", "weather_unit") => {
-                Setting::WeatherUnit(cfg.map(|c| &mut c.weather_imperial))
+                Setting::WeatherUnit(cfg.as_deref_mut().map(|c| &mut c.weather_imperial))
             }
-            ("network", "publicip_host") => Setting::Text(cfg.map(|c| &mut c.publicip_host)),
+            ("network", "publicip_host") => {
+                Setting::Text(cfg.as_deref_mut().map(|c| &mut c.publicip_host))
+            }
             ("network", "publicip_fallback") => {
-                Setting::Text(cfg.map(|c| &mut c.publicip_fallback))
+                Setting::Text(cfg.as_deref_mut().map(|c| &mut c.publicip_fallback))
             }
-            ("network", "timeout_ms") => Setting::TimeoutMs(cfg.map(|c| &mut c.network_timeout_ms)),
-            ("network", "foreground_timeout_ms") => {
-                Setting::TimeoutMs(cfg.map(|c| &mut c.network_foreground_timeout_ms))
+            ("network", "timeout_ms") => {
+                Setting::TimeoutMs(cfg.as_deref_mut().map(|c| &mut c.network_timeout_ms))
             }
-            ("command", "timeout_ms") => Setting::TimeoutMs(cfg.map(|c| &mut c.command_timeout_ms)),
-            ("media", "timeout_ms") => Setting::TimeoutMs(cfg.map(|c| &mut c.media_timeout_ms)),
-            ("units", "binary_prefix") => Setting::BinaryPrefix(cfg.map(|c| &mut c.units_si)),
-            ("units", "ndigits") => Setting::Ndigits(cfg.map(|c| &mut c.units_ndigits)),
+            ("network", "foreground_timeout_ms") => Setting::TimeoutMs(
+                cfg.as_deref_mut()
+                    .map(|c| &mut c.network_foreground_timeout_ms),
+            ),
+            ("command", "timeout_ms") => {
+                Setting::TimeoutMs(cfg.as_deref_mut().map(|c| &mut c.command_timeout_ms))
+            }
+            ("media", "timeout_ms") => {
+                Setting::TimeoutMs(cfg.as_deref_mut().map(|c| &mut c.media_timeout_ms))
+            }
+            ("units", "binary_prefix") => {
+                Setting::BinaryPrefix(cfg.as_deref_mut().map(|c| &mut c.units_si))
+            }
+            ("units", "ndigits") => {
+                Setting::Ndigits(cfg.as_deref_mut().map(|c| &mut c.units_ndigits))
+            }
             ("units", "space_before_unit") => {
-                Setting::Boolean(cfg.map(|c| &mut c.units_space_before_unit))
+                Setting::Boolean(cfg.as_deref_mut().map(|c| &mut c.units_space_before_unit))
             }
-            ("keys", _) => Setting::Module(cfg.map(|c| &mut c.keys)),
-            ("format", _) => Setting::Module(cfg.map(|c| &mut c.format)),
-            ("values" | "", _) => Setting::Module(cfg.map(|c| &mut c.values)),
+            ("keys", _) => Setting::Module(cfg.as_deref_mut().map(|c| &mut c.keys)),
+            ("format", _) => Setting::Module(cfg.as_deref_mut().map(|c| &mut c.format)),
+            ("values" | "", _) => Setting::Module(cfg.as_deref_mut().map(|c| &mut c.values)),
             ("bar" | "border" | "style" | "network" | "command" | "media" | "units", _) => {
                 if let Some(checker) = checker.as_deref_mut() {
                     checker.error(
@@ -1032,7 +1142,7 @@ fn parse_content(content: &str, mut cfg: Option<&mut Config>, mut checker: Optio
                 bar_red = Some((n, line_no));
             }
         }
-        setting.apply(
+        let applied = setting.apply(
             value,
             raw_key,
             key,
@@ -1040,6 +1150,16 @@ fn parse_content(content: &str, mut cfg: Option<&mut Config>, mut checker: Optio
             line_no,
             checker.as_deref_mut(),
         );
+        if !applied
+            && !was_explicit
+            && let Some(cfg) = cfg.as_deref_mut()
+        {
+            // The invalid value was not applied, so it must not count
+            // as explicitly set either (a preset overlay would
+            // otherwise replace the main config's value with this
+            // file's default).
+            cfg.explicit &= !explicit_bit;
+        }
     }
     // Cross-field bar validation, same semantics as other invalid
     // values: an error diagnostic (check-config exits 1) and the
@@ -1082,10 +1202,18 @@ impl Setting<'_> {
         section: &str,
         line: usize,
         checker: Option<&mut Checker>,
-    ) {
+    ) -> bool {
+        // Returns whether the value was valid and applied. An
+        // invalid value changes nothing: the previous/default value
+        // stands, and the caller does not mark the setting explicit,
+        // so a preset file cannot overlay a typo over the main
+        // config's good value.
         let text: &str = &value.text;
         match self {
-            Self::Text(target) => set_text(target, text),
+            Self::Text(target) => {
+                set_text(target, text);
+                true
+            }
             Self::Logo(target) => {
                 // Known modes are case-insensitive; anything else is a
                 // distro ID and is passed through as written.
@@ -1097,31 +1225,36 @@ impl Setting<'_> {
                 } else {
                     set_text(target, text);
                 }
+                true
             }
             Self::Color(target) => {
-                if let Some(checker) = checker
-                    && !valid_color_spec(text)
-                {
-                    checker.error(
-                        line,
-                        format_args!(
-                            "`{raw_key}` must be a #RRGGBB color or a color name, got `{text}`"
-                        ),
-                    );
+                if !valid_color_spec(text) {
+                    if let Some(checker) = checker {
+                        checker.error(
+                            line,
+                            format_args!(
+                                "`{raw_key}` must be a #RRGGBB color or a color name, got `{text}`"
+                            ),
+                        );
+                    }
+                    return false;
                 }
                 set_optional_text(target, text);
+                true
             }
             Self::Alignment(target) => {
                 let lowered = text.to_ascii_lowercase();
-                if let Some(checker) = checker
-                    && !matches!(lowered.as_str(), "left" | "center" | "right")
-                {
-                    checker.error(
-                        line,
-                        format_args!("`{raw_key}` must be left, center, or right"),
-                    );
+                if !matches!(lowered.as_str(), "left" | "center" | "right") {
+                    if let Some(checker) = checker {
+                        checker.error(
+                            line,
+                            format_args!("`{raw_key}` must be left, center, or right"),
+                        );
+                    }
+                    return false;
                 }
                 set_text(target, &lowered);
+                true
             }
             Self::WeatherUnit(target) => {
                 // An invalid unit keeps the metric default instead of
@@ -1131,11 +1264,13 @@ impl Setting<'_> {
                         if let Some(target) = target {
                             *target = false;
                         }
+                        true
                     }
                     "imperial" => {
                         if let Some(target) = target {
                             *target = true;
                         }
+                        true
                     }
                     _ => {
                         if let Some(checker) = checker {
@@ -1146,6 +1281,7 @@ impl Setting<'_> {
                                 ),
                             );
                         }
+                        false
                     }
                 }
             }
@@ -1159,28 +1295,40 @@ impl Setting<'_> {
                 let _ = checker;
                 let _ = line;
                 set_optional_text(target, text);
+                true
             }
-            Self::Description(target) => set_optional_text(target, text),
+            Self::Description(target) => {
+                set_optional_text(target, text);
+                true
+            }
             Self::Theme(target) => {
-                if let Some(checker) = checker
-                    && find_theme(text).is_none()
-                {
-                    checker.error(line, format_args!("unknown theme `{text}`"));
+                if find_theme(text).is_none() {
+                    if let Some(checker) = checker {
+                        checker.error(line, format_args!("unknown theme `{text}`"));
+                    }
+                    return false;
                 }
                 set_optional_text(target, text);
+                true
             }
             Self::Boolean(target) => {
-                if let Some(checker) = checker
-                    && (value.quoted || !matches!(text, "true" | "false"))
-                {
-                    checker.error(
-                        line,
-                        format_args!("`{raw_key}` must be a boolean (true or false)"),
-                    );
+                // Only the two literals apply. Anything else (`yes`,
+                // `1`, a quoted "true") is diagnosed and leaves the
+                // previous/default value standing instead of being
+                // read as `false`.
+                if value.quoted || !matches!(text, "true" | "false") {
+                    if let Some(checker) = checker {
+                        checker.error(
+                            line,
+                            format_args!("`{raw_key}` must be a boolean (true or false)"),
+                        );
+                    }
+                    return false;
                 }
                 if let Some(target) = target {
                     *target = text == "true";
                 }
+                true
             }
             Self::TimeoutMs(target) => {
                 let timeout = (!value.quoted)
@@ -1198,6 +1346,7 @@ impl Setting<'_> {
                 if let (Some(target), Some(timeout)) = (target, timeout) {
                     *target = timeout;
                 }
+                timeout.is_some()
             }
             Self::BinaryPrefix(target) => {
                 let lowered = text.to_ascii_lowercase();
@@ -1217,6 +1366,7 @@ impl Setting<'_> {
                 if let (Some(target), Some(si)) = (target, si) {
                     *target = si;
                 }
+                si.is_some()
             }
             Self::Ndigits(target) => {
                 let ndigits = (!value.quoted)
@@ -1231,6 +1381,7 @@ impl Setting<'_> {
                 if let (Some(target), Some(ndigits)) = (target, ndigits) {
                     *target = Some(ndigits);
                 }
+                ndigits.is_some()
             }
             Self::Width(target, max) => {
                 let width = (!value.quoted)
@@ -1255,6 +1406,7 @@ impl Setting<'_> {
                 if let (Some(target), Some(width)) = (target, width) {
                     *target = width;
                 }
+                width.is_some()
             }
             Self::Percent(target) => {
                 let pct = (!value.quoted)
@@ -1272,6 +1424,7 @@ impl Setting<'_> {
                 if let (Some(target), Some(pct)) = (target, pct) {
                     *target = pct;
                 }
+                pct.is_some()
             }
             Self::Separator(target) => {
                 if let Some(checker) = checker
@@ -1284,6 +1437,9 @@ impl Setting<'_> {
                 }
                 if text.chars().count() <= 32 {
                     set_text(target, text);
+                    true
+                } else {
+                    false
                 }
             }
             Self::ImagePath(target) => {
@@ -1291,6 +1447,7 @@ impl Setting<'_> {
                 if let Some(target) = target {
                     *target = (!text.is_empty()).then(|| text.to_string());
                 }
+                true
             }
             Self::ImageSize(target, max) => {
                 let size = (!value.quoted)
@@ -1310,6 +1467,7 @@ impl Setting<'_> {
                 if let (Some(target), Some(size)) = (target, size) {
                     *target = Some(size);
                 }
+                size.is_some()
             }
             Self::ImageProtocol(target) => {
                 let choice = crate::ui::image::ProtocolChoice::parse(text);
@@ -1326,6 +1484,7 @@ impl Setting<'_> {
                 if let (Some(target), Some(choice)) = (target, choice) {
                     *target = choice;
                 }
+                choice.is_some()
             }
             Self::KeyLanguage(target) => {
                 let language = KeyLanguage::parse(text);
@@ -1340,6 +1499,7 @@ impl Setting<'_> {
                 if let (Some(target), Some(language)) = (target, language) {
                     *target = language;
                 }
+                language.is_some()
             }
             Self::LogoPadding(target) => {
                 let padding = logo_padding_value(value.quoted, text);
@@ -1354,6 +1514,7 @@ impl Setting<'_> {
                 if let (Some(target), Some(padding)) = (target, padding) {
                     *target = padding;
                 }
+                padding.is_some()
             }
             Self::LogoPaddingBottom(target) => {
                 let padding = logo_padding_value(value.quoted, text);
@@ -1368,6 +1529,7 @@ impl Setting<'_> {
                 if let (Some(target), Some(padding)) = (target, padding) {
                     *target = Some(padding);
                 }
+                padding.is_some()
             }
             Self::Module(target) => {
                 if let Some(checker) = checker {
@@ -1376,6 +1538,7 @@ impl Setting<'_> {
                 if let Some(target) = target {
                     target.insert(key.to_string(), text.to_string());
                 }
+                true
             }
         }
     }
@@ -1870,5 +2033,60 @@ mod tests {
         let preset = Config::parse("[style]\nkey_language = auto\n");
         cfg.overlay_preset(preset);
         assert_eq!(cfg.key_language, KeyLanguage::Auto);
+    }
+    #[test]
+    fn invalid_boolean_keeps_previous_value() {
+        // Defaults that are true must survive a typo instead of
+        // being read as false.
+        let cfg = Config::parse("color = yes\ncache = 1\n[style]\nbold_key = \"true\"\n");
+        assert!(cfg.color && cfg.cache && cfg.bold_key, "{cfg:?}");
+        assert_eq!(cfg.diagnostics.len(), 3, "{:?}", cfg.diagnostics);
+        // An earlier valid value survives a later invalid duplicate.
+        let cfg = Config::parse("color = false\ncolor = maybe\n");
+        assert!(!cfg.color);
+        assert_eq!(cfg.diagnostics.len(), 2, "{:?}", cfg.diagnostics);
+        // Valid literals still apply, both ways.
+        let cfg = Config::parse("color = false\ncache = true\n");
+        assert!(!cfg.color && cfg.cache);
+        assert!(cfg.diagnostics.is_empty(), "{:?}", cfg.diagnostics);
+    }
+
+    #[test]
+    fn invalid_preset_value_does_not_overlay() {
+        // A preset typo must not replace the main config's value
+        // with the preset file's default.
+        let mut cfg = Config::parse("color = false\ntheme = nord\n[bar]\nwidth = 24\n");
+        let preset = Config::parse("color = yes\ntheme = nope\n[bar]\nwidth = -1\n");
+        assert_eq!(preset.diagnostics.len(), 3, "{:?}", preset.diagnostics);
+        cfg.overlay_preset(preset);
+        assert!(!cfg.color);
+        assert_eq!(cfg.theme.as_deref(), Some("nord"));
+        assert_eq!(cfg.bar_width, 24);
+    }
+
+    #[test]
+    fn duplicate_keys_are_diagnosed_last_valid_wins() {
+        let cfg =
+            Config::parse("color = false\ncolor = true\n[style]\nkey_width = 8\nkey_width = 9\n");
+        assert!(cfg.color, "later value wins");
+        assert_eq!(cfg.key_width, 9);
+        assert_eq!(cfg.diagnostics.len(), 2, "{:?}", cfg.diagnostics);
+        assert!(
+            cfg.diagnostics[0].contains("duplicate key `color`")
+                && cfg.diagnostics[0].contains("line 1"),
+            "{:?}",
+            cfg.diagnostics
+        );
+        // Alias pairs count as duplicates; distinct keys in a
+        // reopened section do not.
+        let cfg = Config::parse(
+            "border = true\n[border]\nenabled = false\n[style]\nkey_width = 8\n[bar]\nwidth = 10\n[style]\nbold_key = false\n",
+        );
+        assert!(!cfg.border);
+        assert_eq!(cfg.diagnostics.len(), 1, "{:?}", cfg.diagnostics);
+        // Module sections: case-normalized duplicates count too.
+        let cfg = Config::parse("[values]\nMemory = a\nmemory = b\n");
+        assert_eq!(cfg.values["memory"], "b");
+        assert_eq!(cfg.diagnostics.len(), 1, "{:?}", cfg.diagnostics);
     }
 }

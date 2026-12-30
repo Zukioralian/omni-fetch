@@ -1,5 +1,4 @@
 use crate::utils::{FastMap, FastMapExt as _};
-use std::fs;
 use std::path::Path;
 
 const EFI_GLOBAL_GUID: &str = "8be4df61-93ca-11d2-aa0d-00e098032b8c";
@@ -34,18 +33,21 @@ fn decode_efi_load_option_desc(data: &[u8]) -> Option<String> {
 /// So the detailed payloads are opt-in and the default path only reports the
 /// UEFI mode from a cheap `stat`.
 fn read_efi_boot_info(efivars: &Path, vars: &mut FastMap<String, String>) -> Option<String> {
-    if let Ok(sb) = fs::read(efivars.join(format!("SecureBoot-{}", EFI_GLOBAL_GUID)))
+    if let Some(sb) =
+        crate::utils::read_bytes_capped(efivars.join(format!("SecureBoot-{EFI_GLOBAL_GUID}")), 4096)
         && sb.len() >= 5
     {
         let enabled = if sb[4] == 1 { "enabled" } else { "disabled" };
         vars.insert("secure_boot".into(), enabled.into());
     }
-    if let Ok(bc) = fs::read(efivars.join(format!("BootCurrent-{}", EFI_GLOBAL_GUID)))
-        && bc.len() >= 6
+    if let Some(bc) = crate::utils::read_bytes_capped(
+        efivars.join(format!("BootCurrent-{EFI_GLOBAL_GUID}")),
+        4096,
+    ) && bc.len() >= 6
     {
         let num = u16::from_le_bytes([bc[4], bc[5]]);
         let boot_var = format!("Boot{:04X}-{}", num, EFI_GLOBAL_GUID);
-        if let Ok(opt) = fs::read(efivars.join(boot_var)) {
+        if let Some(opt) = crate::utils::read_bytes_capped(efivars.join(boot_var), 64 * 1024) {
             return decode_efi_load_option_desc(&opt);
         }
     }

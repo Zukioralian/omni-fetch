@@ -131,8 +131,13 @@ struct RawInputDeviceList {
     kind: u32,
 }
 
-/// RID_DEVICE_INFO. The union is the keyboard arm (6 x u32); the HID
-/// arm sits at offset 8: vendor, product, version, usage page, usage.
+/// `RID_DEVICE_INFO` is 32 bytes: `cbSize` + `dwType`, then a
+/// 24-byte union whose largest arm is the keyboard one (6 x u32).
+/// The HID arm sits at offset 8: vendor, product, version, usage
+/// page, usage, then 8 bytes of union tail. The previous layout
+/// padded the tail with 3 x u32, making the struct 36 bytes;
+/// `GetRawInputDeviceInfoW` checks `cbSize` against the real
+/// size and rejected every device.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct RidDeviceInfo {
@@ -143,7 +148,7 @@ struct RidDeviceInfo {
     version: u32,
     usage_page: u16,
     usage: u16,
-    _pad: [u32; 3],
+    _union_tail: [u32; 2],
 }
 
 const RIM_TYPEHID: u32 = 2;
@@ -246,7 +251,7 @@ fn raw_input_devices(kind: HidKind) -> Option<Vec<String>> {
             version: 0,
             usage_page: 0,
             usage: 0,
-            _pad: [0; 3],
+            _union_tail: [0; 2],
         };
         let mut size = size_of::<RidDeviceInfo>() as u32;
         let rc = unsafe {
@@ -257,7 +262,10 @@ fn raw_input_devices(kind: HidKind) -> Option<Vec<String>> {
                 &mut size,
             )
         };
-        if rc == u32::MAX || classify(info.usage_page, info.usage) != Some(kind) {
+        if rc == u32::MAX
+            || info.kind != RIM_TYPEHID
+            || classify(info.usage_page, info.usage) != Some(kind)
+        {
             continue;
         }
         // Device path, for the product/manufacturer strings.
@@ -354,6 +362,16 @@ pub(super) fn gamepad() -> Collected {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rid_device_info_is_32_bytes_with_hid_arm_offsets() {
+        assert_eq!(size_of::<RidDeviceInfo>(), 32);
+        assert_eq!(std::mem::offset_of!(RidDeviceInfo, vendor), 8);
+        assert_eq!(std::mem::offset_of!(RidDeviceInfo, product), 12);
+        assert_eq!(std::mem::offset_of!(RidDeviceInfo, version), 16);
+        assert_eq!(std::mem::offset_of!(RidDeviceInfo, usage_page), 20);
+        assert_eq!(std::mem::offset_of!(RidDeviceInfo, usage), 22);
+    }
 
     #[test]
     fn classify_by_usage() {

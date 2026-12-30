@@ -21,20 +21,23 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
         let c_mount = CString::new(mount.as_bytes()).ok()?;
         let mut stat: MaybeUninit<libc::statfs> = MaybeUninit::uninit();
         let rc = unsafe {
-            crate::utils::raw_sys::sys_statfs(c_mount.as_ptr() as *const u8, stat.as_mut_ptr())
+            crate::utils::raw_sys::sys_statfs(c_mount.as_ptr().cast::<u8>(), stat.as_mut_ptr())
         };
         if rc != 0 {
             continue;
         }
         let stat = unsafe { stat.assume_init() };
+        // f_frsize/f_bsize are i64 on Linux x86_64, u64 on Android.
+        #[allow(clippy::useless_conversion, clippy::unnecessary_fallible_conversions)]
         #[cfg(target_os = "linux")]
         let block = if stat.f_frsize > 0 {
-            stat.f_frsize as u64
+            u64::try_from(stat.f_frsize).unwrap_or(0)
         } else {
-            stat.f_bsize as u64
+            u64::try_from(stat.f_bsize).unwrap_or(0)
         };
+        #[allow(clippy::useless_conversion, clippy::unnecessary_fallible_conversions)]
         #[cfg(not(target_os = "linux"))]
-        let block = stat.f_bsize as u64;
+        let block = u64::try_from(stat.f_bsize).unwrap_or(0);
         let total = stat.f_blocks * block;
         let free = stat.f_bfree * block;
         let avail = stat.f_bavail * block;

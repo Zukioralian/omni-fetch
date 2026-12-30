@@ -258,7 +258,10 @@ fn embedded_find(name: &str, mini: bool, exact: bool) -> Option<Logo> {
 }
 
 fn read_logo_file(path: &Path) -> Option<Logo> {
-    let content = std::fs::read_to_string(path).ok()?;
+    // Asset-dir art gets the same FIFO/size guard as --logo-file:
+    // a stray FIFO in the logo directory must not hang the run.
+    let data = crate::utils::read_regular_file_capped(path, MAX_LOGO_FILE_BYTES).ok()?;
+    let content = String::from_utf8(data).ok()?;
     Logo::from_text(Cow::Owned(content))
 }
 
@@ -290,17 +293,21 @@ pub fn load_logo_file(path: &Path) -> Result<Logo, String> {
     } else {
         path
     };
-    let meta = std::fs::metadata(path)
-        .map_err(|e| format!("cannot read logo file {}: {e}", path.display()))?;
-    if meta.len() > MAX_LOGO_FILE_BYTES {
-        return Err(format!(
-            "logo file {} is {} bytes, over the {MAX_LOGO_FILE_BYTES} byte limit",
-            path.display(),
-            meta.len()
-        ));
-    }
-    let content = std::fs::read_to_string(path)
-        .map_err(|e| format!("cannot read logo file {}: {e}", path.display()))?;
+    let data =
+        crate::utils::read_regular_file_capped(path, MAX_LOGO_FILE_BYTES).map_err(|e| match e {
+            crate::utils::CappedReadError::TooLarge => format!(
+                "logo file {} is over the {MAX_LOGO_FILE_BYTES} byte limit",
+                path.display()
+            ),
+            crate::utils::CappedReadError::NotRegular => {
+                format!("logo file {} is not a regular file", path.display())
+            }
+            crate::utils::CappedReadError::Io(err) => {
+                format!("cannot read logo file {}: {err}", path.display())
+            }
+        })?;
+    let content = String::from_utf8(data)
+        .map_err(|_| format!("logo file {} is not valid UTF-8", path.display()))?;
     let cleaned = strip_escapes(&content);
     let logo = Logo::from_text(Cow::Owned(cleaned))
         .ok_or_else(|| format!("logo file {} has no non-blank lines", path.display()))?;
