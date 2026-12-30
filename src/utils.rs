@@ -1528,7 +1528,7 @@ pub fn boot_epoch_ns() -> i64 {
             + (realtime.tv_nsec as i128 - boottime.tv_nsec as i128);
         diff_ns.clamp(i64::MIN as i128, i64::MAX as i128) as i64
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(darwin_like)]
     {
         let mut tv = libc::timeval {
             tv_sec: 0,
@@ -1581,7 +1581,7 @@ pub fn get_uptime() -> Option<u64> {
             None
         }
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(darwin_like)]
     {
         let boot = boot_epoch_ns();
         if boot == 0 {
@@ -2041,7 +2041,7 @@ pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> boo
             }
         }
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(darwin_like)]
     {
         let dup = unsafe { libc::dup(fd) };
         if dup < 0 {
@@ -3201,7 +3201,7 @@ pub fn mounts_bytes() -> Option<&'static [u8]> {
     static CACHE: std::sync::OnceLock<Option<Box<[u8]>>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            #[cfg(target_os = "macos")]
+            #[cfg(darwin_like)]
             {
                 darwin_mounts_bytes()
             }
@@ -3221,7 +3221,7 @@ pub fn mounts_bytes() -> Option<&'static [u8]> {
         .as_deref()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(darwin_like)]
 fn darwin_mounts_bytes() -> Option<Box<[u8]>> {
     let flags = libc::MNT_NOWAIT;
     let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, flags) };
@@ -3353,7 +3353,7 @@ pub fn meminfo() -> Option<&'static MemInfo> {
     static CACHE: std::sync::OnceLock<Option<MemInfo>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            #[cfg(target_os = "macos")]
+            #[cfg(darwin_like)]
             {
                 darwin_meminfo()
             }
@@ -3399,7 +3399,7 @@ pub fn meminfo() -> Option<&'static MemInfo> {
         .as_ref()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(darwin_like)]
 fn darwin_meminfo() -> Option<MemInfo> {
     let total = {
         let mut v: u64 = 0;
@@ -3490,7 +3490,7 @@ pub fn loadavg_bytes() -> Option<&'static [u8]> {
     static CACHE: std::sync::OnceLock<Option<Box<[u8]>>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            #[cfg(target_os = "macos")]
+            #[cfg(darwin_like)]
             {
                 let mut avg = [0f64; 3];
                 let n = unsafe { libc::getloadavg(avg.as_mut_ptr(), 3) };
@@ -3527,7 +3527,7 @@ pub fn cpu_online_bytes() -> Option<&'static [u8]> {
     static CACHE: std::sync::OnceLock<Option<Box<[u8]>>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            #[cfg(target_os = "macos")]
+            #[cfg(darwin_like)]
             {
                 let n = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
                 if n <= 0 {

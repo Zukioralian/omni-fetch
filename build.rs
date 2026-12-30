@@ -19,9 +19,17 @@ fn main() {
     // plain `target_os = "linux"` stays for things Android really lacks
     // (btrfs, hwmon lm, desktop session plumbing).
     println!("cargo:rustc-check-cfg=cfg(linux_like)");
+    println!("cargo:rustc-check-cfg=cfg(darwin_like)");
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os == "linux" || target_os == "android" {
         println!("cargo:rustc-cfg=linux_like");
+    }
+    // iOS/iPadOS/tvOS share the Darwin kernel, sysctl and (on iOS)
+    // IOKit with macOS, so they reuse the macOS backend folder with
+    // per-OS overrides inside it. Jailbroken devices only: a stock
+    // device gives a terminal binary no way to run at all.
+    if matches!(target_os.as_str(), "macos" | "ios" | "tvos") {
+        println!("cargo:rustc-cfg=darwin_like");
     }
     println!("cargo:rerun-if-changed=assets");
     println!("cargo:rerun-if-changed=build.rs");

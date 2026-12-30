@@ -68,7 +68,7 @@ use std::path::Path;
 
 #[cfg(target_os = "linux")]
 const CACHE_DIR: &str = "/dev/shm/omni-fetch";
-#[cfg(target_os = "macos")]
+#[cfg(darwin_like)]
 const CACHE_DIR: &str = "/tmp/omni-fetch";
 #[cfg(windows)]
 fn cache_dir() -> &'static str {
@@ -80,7 +80,7 @@ fn cache_dir() -> &'static str {
         format!("{temp}\\omni-fetch")
     })
 }
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", darwin_like))]
 fn cache_dir() -> &'static str {
     CACHE_DIR
 }
@@ -271,7 +271,7 @@ fn statx_no_sync(path: &std::ffi::CStr) -> Option<StatxInfo> {
         let _ = path;
         None
     }
-    #[cfg(any(target_os = "macos", target_os = "android"))]
+    #[cfg(any(darwin_like, target_os = "android"))]
     {
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
         let rc = unsafe { libc::fstatat(AT_FDCWD, path.as_ptr(), &mut st, 0) };

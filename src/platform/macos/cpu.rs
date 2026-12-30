@@ -5,10 +5,19 @@ use super::*;
 // ---------------------------------------------------------------------------
 
 pub(super) fn cpu() -> Collected {
+    // machdep.cpu.brand_string exists on macOS only; on iOS/tvOS
+    // hw.machine is the device identifier, not a chip name, so the
+    // honest label is the family, not an invented A-series model.
     let model = cpu_brand()
         .map(|s| s.to_string())
-        .or_else(|| sysctl_str(c"hw.machine"))
-        .unwrap_or_else(|| "Apple CPU".into());
+        .or_else(|| {
+            if cfg!(target_os = "macos") {
+                sysctl_str(c"hw.machine")
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| "Apple Silicon".into());
     let threads = sysctl_i32(c"hw.logicalcpu")
         .or_else(|| sysctl_i32(c"hw.ncpu"))
         .unwrap_or(1)
@@ -392,7 +401,9 @@ pub(super) fn gpu(hide_igpu: bool, hide_dgpu: bool) -> Collected {
         cpu_brand()
             .filter(|brand| brand.starts_with("Apple"))
             .map(|brand| vec![format!("{brand} GPU")])
-            .unwrap_or_default()
+            // iOS/tvOS: no brand string; the AGXAccelerator registry
+            // entry is the GPU source fastfetch reads there (MIT).
+            .unwrap_or_else(|| iokit_names(c"AGXAccelerator"))
     } else {
         let mut names = iokit_names(c"IOAccelerator");
         if names.is_empty() {
@@ -417,11 +428,14 @@ pub(super) fn gpu(hide_igpu: bool, hide_dgpu: bool) -> Collected {
 }
 
 pub(super) fn gpudriver() -> Collected {
-    display_only(if is_apple_silicon() {
-        "macOS GPU Driver (Metal)".into()
-    } else {
-        "macOS GPU Driver".into()
-    })
+    display_only(
+        match (cfg!(target_os = "macos"), is_apple_silicon()) {
+            (true, true) => "macOS GPU Driver (Metal)",
+            (true, false) => "macOS GPU Driver",
+            (false, _) => "Apple GPU Driver (Metal)",
+        }
+        .into(),
+    )
 }
 
 pub(super) fn vulkan() -> Collected {

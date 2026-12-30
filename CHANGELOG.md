@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2 - unreleased
+
+### English
+
+- iOS, iPadOS and tvOS port (aarch64, jailbroken devices only). Experimental and untested on real hardware; support is not guaranteed. The Darwin backend shared with macOS does the work: `os` reads the marketing version from `kern.osproductversion` and names iPadOS by the device identifier, `host` and `chassis` read `hw.machine`, `packages` counts dpkg stanzas in the jailbreak bootstrap (`/var/jb` rootless or `/` rootful), `de` and `wm` print SpringBoard, and battery, GPU, disks, network and processes come from the same IOKit and sysctl sources as on macOS. Rows with no readable source on these devices stay empty and join the `Unavailable` row: Wi-Fi SSID, Bluetooth, camera, HID, display and resolution, brightness, CPU temperature, media and player, security, theme, icons, font, cursor, wallpaper, terminal font and theme, codec, containers, OpenCL and Vulkan. The split of what works and what stays empty follows fastfetch's iOS port, adapted under the MIT license with attribution in the code. CI gained iOS and tvOS jobs on macOS runners; archives are ad-hoc signed for jailbroken terminals and upload into the release on a tag without holding it up.
+
+### Русский
+
+- Порт на iOS, iPadOS и tvOS (aarch64, только с джейлбрейком). Экспериментально и без теста на реальном железе, работа не гарантируется. Работу делает Darwin-бэкенд, общий с macOS: `os` читает маркетинговую версию из `kern.osproductversion` и называет iPadOS по идентификатору устройства, `host` и `chassis` читают `hw.machine`, `packages` считает записи dpkg в джейлбрейк-бутстрапе (`/var/jb` для rootless, `/` для rootful), `de` и `wm` печатают SpringBoard, а батарея, GPU, диски, сеть и процессы берутся из тех же источников IOKit и sysctl, что на macOS. Строки без читаемого источника на этих устройствах остаются пустыми и попадают в строку `Unavailable`: SSID Wi-Fi, Bluetooth, камера, HID, дисплей и разрешение, яркость, температура CPU, media и player, security, тема, иконки, шрифт, курсор, обои, шрифт и тема терминала, codec, containers, OpenCL и Vulkan. Разделение на работающее и пустое повторяет iOS-порт fastfetch, адаптировано по лицензии MIT с указанием авторства в коде. В CI появились iOS- и tvOS-джобы на macOS-раннерах; архивы подписываются ad-hoc для терминалов с джейлбрейком и на теге сами заливаются в релиз, не задерживая его.
+
 ## 0.2.1 - 2026-12-30
 
 ### English

@@ -8,15 +8,32 @@ pub(super) fn os() -> Collected {
     let version = sysctl_str(c"kern.osproductversion")?;
     let build = sysctl_str(c"kern.osversion").unwrap_or_default();
     let arch = utils::uname_machine().unwrap_or("unknown").to_string();
-    let codename = macos_codename(&version).unwrap_or("");
-    let mut name = String::from("macOS");
-    let mut display = format!("macOS {version}");
+    // kern.osproductversion is the marketing version on every
+    // Darwin OS; only the name differs. iPadOS shares the iOS
+    // target, so the device identifier decides, like fastfetch.
+    #[cfg(target_os = "macos")]
+    let os_name = "macOS";
+    #[cfg(target_os = "tvos")]
+    let os_name = "tvOS";
+    #[cfg(target_os = "ios")]
+    let os_name = if hw_model().is_some_and(|m| m.starts_with("iPad")) {
+        "iPadOS"
+    } else {
+        "iOS"
+    };
+    let codename = if os_name == "macOS" {
+        macos_codename(&version).unwrap_or("")
+    } else {
+        ""
+    };
+    let mut name = String::from(os_name);
+    let mut display = format!("{os_name} {version}");
     if !codename.is_empty() {
         display.push(' ');
         display.push('(');
         display.push_str(codename);
         display.push(')');
-        name = format!("macOS {codename}");
+        name = format!("{os_name} {codename}");
     }
     if arch != "unknown" && !display.contains(&arch) {
         display.push_str(" [");
@@ -27,12 +44,12 @@ pub(super) fn os() -> Collected {
         display,
         &[
             ("n", name.clone()),
-            ("name", "macOS".into()),
+            ("name", os_name.into()),
             ("v", version.clone()),
             ("version", version.clone()),
             ("a", arch.clone()),
             ("arch", arch),
-            ("id", "macos".into()),
+            ("id", os_name.to_ascii_lowercase()),
             ("version_id", version),
             ("codename", codename.into()),
             ("build_id", build),
@@ -159,6 +176,27 @@ pub(super) fn processes() -> Collected {
     with_vars(s.clone(), &[("count", s.clone()), ("threads", s)])
 }
 
+// Jailbreak bootstraps are dpkg-based (rootless under /var/jb,
+// rootful at /). Count installed stanzas in the status file, the
+// source fastfetch's iOS packages detector reads (MIT).
+#[cfg(any(target_os = "ios", target_os = "tvos"))]
+pub(crate) fn packages() -> Collected {
+    for path in ["/var/jb/var/lib/dpkg/status", "/var/lib/dpkg/status"] {
+        if let Some(content) = utils::read_to_string(path) {
+            let n = content
+                .lines()
+                .filter(|l| l.starts_with("Package:"))
+                .count();
+            if n > 0 {
+                let display = format!("{n} (dpkg)");
+                return with_vars(display.clone(), &[("count", display)]);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
 pub(crate) fn packages() -> Collected {
     let mut display = String::new();
     let brew = {
@@ -198,7 +236,7 @@ pub(crate) fn packages() -> Collected {
 }
 
 pub(super) fn bootmgr() -> Collected {
-    let name = if is_apple_silicon() {
+    let name = if is_apple_silicon() || cfg!(any(target_os = "ios", target_os = "tvos")) {
         "iBoot"
     } else {
         "boot.efi"
@@ -210,6 +248,14 @@ pub(super) fn initsystem() -> Collected {
     display_only("launchd".into())
 }
 
+// No SIP/CSR on iOS/tvOS; AMFI state has no honest one-word
+// readout here, so the module stays unavailable.
+#[cfg(any(target_os = "ios", target_os = "tvos"))]
+pub(super) fn security() -> Collected {
+    None
+}
+
+#[cfg(target_os = "macos")]
 pub(super) fn security() -> Collected {
     // The kernel's active CSR config is the only honest source:
     // config 0 is SIP fully enabled, CSR_DISABLE_FLAGS is disabled,
@@ -247,29 +293,53 @@ pub(super) fn appearance() -> &'static str {
 }
 
 pub(super) fn de() -> Collected {
-    display_only("Aqua".into())
+    #[cfg(target_os = "macos")]
+    return display_only("Aqua".into());
+    #[cfg(any(target_os = "ios", target_os = "tvos"))]
+    display_only("SpringBoard".into())
 }
 
 pub(super) fn wm() -> Collected {
-    display_only("WindowServer".into())
+    #[cfg(target_os = "macos")]
+    return display_only("WindowServer".into());
+    #[cfg(any(target_os = "ios", target_os = "tvos"))]
+    display_only("SpringBoard".into())
 }
 
 pub(super) fn theme() -> Collected {
+    #[cfg(any(target_os = "ios", target_os = "tvos"))]
+    return None;
+    #[cfg(target_os = "macos")]
     display_only(appearance().into())
 }
 
 pub(super) fn icons() -> Collected {
+    #[cfg(any(target_os = "ios", target_os = "tvos"))]
+    return None;
+    #[cfg(target_os = "macos")]
     display_only("SF Symbols".into())
 }
 
 pub(super) fn font() -> Collected {
+    #[cfg(any(target_os = "ios", target_os = "tvos"))]
+    return None;
+    #[cfg(target_os = "macos")]
     display_only(".AppleSystemUIFont".into())
 }
 
 pub(super) fn cursor() -> Collected {
+    #[cfg(any(target_os = "ios", target_os = "tvos"))]
+    return None;
+    #[cfg(target_os = "macos")]
     display_only("Fill".into())
 }
 
+#[cfg(any(target_os = "ios", target_os = "tvos"))]
+pub(super) fn terminalfont() -> Collected {
+    None
+}
+
+#[cfg(target_os = "macos")]
 pub(super) fn terminalfont() -> Collected {
     match utils::env_trimmed_str(c"TERM_PROGRAM") {
         Some("Apple_Terminal") => display_only("SF Mono".into()),
@@ -280,9 +350,18 @@ pub(super) fn terminalfont() -> Collected {
 }
 
 pub(super) fn terminaltheme() -> Collected {
+    #[cfg(any(target_os = "ios", target_os = "tvos"))]
+    return None;
+    #[cfg(target_os = "macos")]
     display_only(appearance().into())
 }
 
+#[cfg(any(target_os = "ios", target_os = "tvos"))]
+pub(super) fn wallpaper() -> Collected {
+    None
+}
+
+#[cfg(target_os = "macos")]
 pub(super) fn wallpaper() -> Collected {
     let home = utils::env_bytes(c"HOME")?;
     let mut path = home.to_vec();

@@ -543,7 +543,15 @@ pub(super) fn sip_label(config: u32) -> &'static str {
 
 pub(super) fn hw_model() -> Option<&'static str> {
     static CACHE: OnceLock<Option<String>> = OnceLock::new();
-    CACHE.get_or_init(|| sysctl_str(c"hw.model")).as_deref()
+    // macOS hw.model is the product identifier (Mac14,2); on
+    // iOS/tvOS hw.model is the board id (D83AP) and the product
+    // identifier (iPhone16,2, AppleTV14,1) lives in hw.machine,
+    // the split fastfetch's Apple host detection uses (MIT).
+    #[cfg(target_os = "macos")]
+    let key = c"hw.model";
+    #[cfg(any(target_os = "ios", target_os = "tvos"))]
+    let key = c"hw.machine";
+    CACHE.get_or_init(|| sysctl_str(key)).as_deref()
 }
 
 pub(super) fn cpu_brand() -> Option<&'static str> {
@@ -855,6 +863,10 @@ pub fn marketing_name(model: &str) -> Option<&'static str> {
         m if m.starts_with("Macmini") => "Mac mini",
         m if m.starts_with("MacPro") => "Mac Pro",
         m if m.starts_with("iMac") => "iMac",
+        m if m.starts_with("iPhone") => "iPhone",
+        m if m.starts_with("iPad") => "iPad",
+        m if m.starts_with("iPod") => "iPod touch",
+        m if m.starts_with("AppleTV") => "Apple TV",
         _ => return None,
     })
 }
@@ -867,6 +879,9 @@ pub fn chassis_from_model(model: &str) -> Option<&'static str> {
         "MacBook Air" | "MacBook Neo" | "MacBook Pro" | "MacBook" => Some("Laptop"),
         "iMac" => Some("All in One"),
         "Mac mini" | "Mac Studio" | "Mac Pro" => Some("Desktop"),
+        "iPhone" | "iPod touch" => Some("Handset"),
+        "iPad" => Some("Tablet"),
+        "Apple TV" => Some("TV"),
         _ => None,
     }
 }

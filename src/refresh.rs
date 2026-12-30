@@ -23,6 +23,20 @@ use std::ffi::CString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+// tvOS: the libc crate omits fork/execve (stock tvOS forbids them);
+// a jailbroken device has both in libSystem, declared here directly.
+#[cfg(target_os = "tvos")]
+unsafe extern "C" {
+    fn fork() -> libc::pid_t;
+    fn execve(
+        path: *const libc::c_char,
+        argv: *const *const libc::c_char,
+        envp: *const *const libc::c_char,
+    ) -> libc::c_int;
+}
+#[cfg(all(unix, not(target_os = "tvos")))]
+use libc::{execve, fork};
+
 use crate::cache::CacheManager;
 use crate::config::Config;
 
@@ -160,7 +174,7 @@ pub fn spawn_detached(
             CString::new(path.as_os_str().as_bytes()).ok()
         });
 
-        let pid = unsafe { libc::fork() };
+        let pid = unsafe { fork() };
         if pid != 0 {
             // Parent (or fork failed): the refresh, if any, is detached;
             // never wait for it. A zombie lives only until we exit.
@@ -179,13 +193,13 @@ pub fn spawn_detached(
                 }
             }
             #[cfg(linux_like)]
-            libc::execve(
+            execve(
                 c"/proc/self/exe".as_ptr(),
                 argv.as_ptr(),
                 environ as *const *const libc::c_char,
             );
             if let Some(path) = &fallback {
-                libc::execve(
+                execve(
                     path.as_ptr(),
                     argv.as_ptr(),
                     environ as *const *const libc::c_char,

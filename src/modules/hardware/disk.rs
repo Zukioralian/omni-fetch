@@ -38,7 +38,7 @@ impl Default for DiskOptions<'_> {
 /// (`/System/Volumes/*`, MobileAsset, simulator images). Automatic
 /// mode keeps `/` and user/external mounts; explicit `disk_folders`
 /// still bypasses this.
-#[cfg(target_os = "macos")]
+#[cfg(darwin_like)]
 fn skip_macos_auto_mount(mount: &str) -> bool {
     mount != "/"
         && (mount.starts_with("/System/")
@@ -212,7 +212,7 @@ fn root_birth_time() -> Option<i64> {
         }
         Some(stx.stx_btime.tv_sec)
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(darwin_like)]
     {
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
         let rc = unsafe { libc::stat(c"/".as_ptr(), &mut st) };
@@ -402,7 +402,7 @@ fn select_mount_groups(
             if is_system_mount(&entry.mount) {
                 continue;
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(darwin_like)]
             if skip_macos_auto_mount(&entry.mount) {
                 continue;
             }
@@ -784,7 +784,7 @@ mod tests {
         assert_eq!(unescape_mount("/plain"), "/plain");
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(darwin_like)]
     #[test]
     fn hides_darwin_synthetic_volumes() {
         assert!(!skip_macos_auto_mount("/"));
