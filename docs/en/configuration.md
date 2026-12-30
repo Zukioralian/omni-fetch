@@ -82,7 +82,7 @@ space_before_unit = true
 | --- | --- | --- |
 | `logo` | `auto` | `auto`, `none`, `mini`, `top`, or a distro ID. `top` places the logo above the table. An oversized normal logo (over 32 lines or 65 cells wide, e.g. Void) is shown as the same distro's mini variant when one exists; on a narrow terminal the mini variant is used too, and dropped when even that leaves no room for the text. |
 | `fast` | `false` | Select the built-in `minimal` module set when no higher-priority selection applies. |
-| `cache` | `true` | Use the module data cache (`/dev/shm/omni-fetch` on Linux, `/tmp/omni-fetch` on macOS, `%TEMP%\omni-fetch` on Windows). `false` disables cache reads and writes. |
+| `cache` | `true` | Use the module data cache (`/dev/shm/omni-fetch` on Linux, `/tmp/omni-fetch` on macOS, `%TEMP%\omni-fetch` on Windows, `$PREFIX/tmp/omni-fetch` in Termux on Android). `false` disables cache reads and writes. |
 | `color` | `true` | Emit colors. `--no-color` and a present `NO_COLOR` environment variable also disable them. |
 | `preset` | unset | Select a built-in or user preset. See [Presets](presets.md). |
 | `description` | unset | Description shown for a user preset by `--list-presets`. Ignored in the main config. |
@@ -216,7 +216,7 @@ These settings affect formatted sizes from modules and from template size filter
 
 ## Cache and privacy
 
-Module data is cached in `/dev/shm/omni-fetch` on Linux, `/tmp/omni-fetch` on macOS, and `%TEMP%\omni-fetch` on Windows. The Linux path is tmpfs, so it doesn't survive a reboot. Some live modules are always collected fresh. `cache = false` or `--no-cache` disables cache reads and writes; `--no-cache` also skips freshness checks and lets `--network --no-cache` wait for the long network deadline. The cache is tied to the config file and package database state, so editing the config or installing packages invalidates affected records. Cache writes happen before output masking, so a privacy run doesn't store masked values in the cache.
+Module data is cached in `/dev/shm/omni-fetch` on Linux, `/tmp/omni-fetch` on macOS, `%TEMP%\omni-fetch` on Windows, and `$PREFIX/tmp/omni-fetch` in Termux on Android (outside Termux it falls back to `$HOME/.cache/omni-fetch`). The Linux path is tmpfs, so it doesn't survive a reboot. Some live modules are always collected fresh. `cache = false` or `--no-cache` disables cache reads and writes; `--no-cache` also skips freshness checks and lets `--network --no-cache` wait for the long network deadline. The cache is tied to the config file and package database state, so editing the config or installing packages invalidates affected records. Cache writes happen before output masking, so a privacy run doesn't store masked values in the cache.
 
 `--privacy` masks the user and host name in `title`, the `users` module, IPv4, IPv6 and MAC addresses, serial numbers and other secret fields such as SSIDs and UUIDs, and home path segments in collected output and template variables. `$HOME` becomes `~`, other `/home/<name>`, `/media/<name>`, and `/run/media/<name>` segments become `***`, `env(USER)`, `env(LOGNAME)`, and `env(HOSTNAME)` become `***`, and `env(HOME)` becomes `~`. Values set directly in `[values]` and arbitrary text in the config aren't masked; `[format] command` output isn't masked either. In a `custom` template, only helper results such as `env()` pass through scrubbing, while literal template text stays as written. Masking applies to table, JSON, and export output. It doesn't hide network requests from the configured endpoints.
 

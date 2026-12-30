@@ -7,7 +7,7 @@
 //! Compiled on every OS so the property parser stays unit-testable on
 //! Linux; the collectors are only dispatched to on Android.
 
-use std::collections::HashMap;
+use crate::utils::{FastMap, FastMapExt as _};
 
 /// The `ro.*` properties omni-fetch reads. Empty string = absent.
 #[derive(Default, Debug, PartialEq, Eq)]
@@ -148,7 +148,7 @@ pub fn props() -> &'static AndroidProps {
 /// `os` on Android: `Android 15 [aarch64]`, never the kernel release
 /// (that is the `kernel` module's job). The `id` var is `android`,
 /// which is also what selects the Android logo.
-pub fn os() -> Option<(String, HashMap<String, String>)> {
+pub fn os() -> Option<(String, FastMap<String, String>)> {
     let props = props();
     let arch = crate::utils::uname_machine()
         .unwrap_or("unknown")
@@ -163,7 +163,7 @@ pub fn os() -> Option<(String, HashMap<String, String>)> {
     } else {
         base
     };
-    let mut vars = HashMap::with_capacity(10);
+    let mut vars = FastMap::with_capacity(10);
     vars.insert("n".into(), "Android".into());
     vars.insert("name".into(), "Android".into());
     vars.insert("v".into(), props.release.clone());
@@ -186,7 +186,7 @@ pub fn os() -> Option<(String, HashMap<String, String>)> {
 /// `host` on Android: manufacturer + model (`Xiaomi 24117RN76G`-style
 /// model codes stay as reported; the marketing name is not in props).
 /// Falls back to brand, then device codename.
-pub fn host() -> Option<(String, HashMap<String, String>)> {
+pub fn host() -> Option<(String, FastMap<String, String>)> {
     let props = props();
     let model = if !props.model.is_empty() {
         props.model.clone()
@@ -206,9 +206,9 @@ pub fn host() -> Option<(String, HashMap<String, String>)> {
         format!("{vendor} {model}")
     };
     if !crate::modules::collect_needs_vars() {
-        return Some((display, HashMap::new()));
+        return Some((display, FastMap::new()));
     }
-    let mut vars = HashMap::with_capacity(5);
+    let mut vars = FastMap::with_capacity(5);
     vars.insert("name".into(), model);
     if !vendor.is_empty() {
         vars.insert("vendor".into(), vendor.clone());
@@ -223,12 +223,12 @@ pub fn host() -> Option<(String, HashMap<String, String>)> {
 }
 
 /// `board` on Android: the SoC/board codename from props.
-pub fn board() -> Option<(String, HashMap<String, String>)> {
+pub fn board() -> Option<(String, FastMap<String, String>)> {
     let props = props();
     if props.board.is_empty() {
         return None;
     }
-    let mut vars = HashMap::with_capacity(1);
+    let mut vars = FastMap::with_capacity(1);
     vars.insert("name".into(), props.board.clone());
     Some((props.board.clone(), vars))
 }
@@ -255,7 +255,7 @@ pub fn count_dpkg_status(content: &str) -> usize {
 /// Outside Termux there is no user package database to count
 /// honestly, so the module is empty rather than inventing a number
 /// from `/data/app` (not readable without root anyway).
-pub fn packages() -> Option<(String, HashMap<String, String>)> {
+pub fn packages() -> Option<(String, FastMap<String, String>)> {
     let path = termux_dpkg_status()?;
     let content = crate::utils::read_to_string(&path)?;
     let count = count_dpkg_status(&content);
@@ -263,7 +263,7 @@ pub fn packages() -> Option<(String, HashMap<String, String>)> {
         return None;
     }
     let display = format!("{count} (termux)");
-    let mut vars = HashMap::with_capacity(2);
+    let mut vars = FastMap::with_capacity(2);
     vars.insert("count".into(), display.clone());
     vars.insert("termux".into(), count.to_string());
     Some((display, vars))
@@ -271,8 +271,8 @@ pub fn packages() -> Option<(String, HashMap<String, String>)> {
 
 /// `initsystem` on Android is always Android init (PID 1); the Linux
 /// collector's fallback would claim systemd, which is never true here.
-pub fn initsystem() -> Option<(String, HashMap<String, String>)> {
-    Some(("init".to_string(), HashMap::new()))
+pub fn initsystem() -> Option<(String, FastMap<String, String>)> {
+    Some(("init".to_string(), FastMap::new()))
 }
 
 #[cfg(test)]

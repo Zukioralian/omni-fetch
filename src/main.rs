@@ -567,17 +567,17 @@ fn prefetch(
                 }
             }
             "users" => {
-                #[cfg(target_os = "linux")]
+                #[cfg(linux_like)]
                 {
                     Prefetched::spawn(timing, modules::system::users::collect)
                 }
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(not(linux_like))]
                 {
                     None
                 }
             }
             "disk" => {
-                #[cfg(target_os = "linux")]
+                #[cfg(linux_like)]
                 {
                     let folders = cfg.disk_folders.clone();
                     let show_removable = cfg.disk_show_removable;
@@ -597,53 +597,53 @@ fn prefetch(
                         )
                     })
                 }
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(not(linux_like))]
                 {
                     None
                 }
             }
             "localip" => {
-                #[cfg(target_os = "linux")]
+                #[cfg(linux_like)]
                 {
                     Prefetched::spawn(timing, modules::network::localip::collect)
                 }
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(not(linux_like))]
                 {
                     None
                 }
             }
             "devenv" => {
-                #[cfg(target_os = "linux")]
+                #[cfg(linux_like)]
                 {
                     Prefetched::spawn(timing, modules::content::devenv::collect)
                 }
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(not(linux_like))]
                 {
                     None
                 }
             }
             "cpucache" => {
-                #[cfg(target_os = "linux")]
+                #[cfg(linux_like)]
                 {
                     Prefetched::spawn(timing, modules::hardware::cpucache::collect)
                 }
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(not(linux_like))]
                 {
                     None
                 }
             }
             "physicaldisk" => {
-                #[cfg(target_os = "linux")]
+                #[cfg(linux_like)]
                 {
                     Prefetched::spawn(timing, modules::hardware::physicaldisk::collect)
                 }
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(not(linux_like))]
                 {
                     None
                 }
             }
             "gpu" => {
-                #[cfg(target_os = "linux")]
+                #[cfg(linux_like)]
                 {
                     let hide_integrated = cfg.gpu_hide_integrated;
                     let hide_discrete = cfg.gpu_hide_discrete;
@@ -651,7 +651,7 @@ fn prefetch(
                         modules::hardware::gpu::collect_with_options(hide_integrated, hide_discrete)
                     })
                 }
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(not(linux_like))]
                 {
                     None
                 }

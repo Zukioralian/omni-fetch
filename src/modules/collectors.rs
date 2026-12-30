@@ -111,7 +111,9 @@ pub fn collect_module_data(
         "packages" => return crate::platform::android::packages(),
         "initsystem" => return crate::platform::android::initsystem(),
         "bios" | "tpm" | "chassis" | "bootmgr" | "wm" | "wmtheme" | "de" | "theme" | "icons"
-        | "cursor" | "wallpaper" | "displayserver" | "containers" => return None,
+        | "cursor" | "wallpaper" | "displayserver" | "containers" | "media" | "player" => {
+            return None;
+        }
         _ => {}
     }
 
