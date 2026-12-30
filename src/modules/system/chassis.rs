@@ -46,17 +46,17 @@ fn chassis_type_to_string(code: u32) -> &'static str {
 pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let code = if let Some(s) = read_smbios_value("chassis_type") {
         s.parse::<u32>().ok()?
-    } else if let Some(bytes) =
-        crate::utils::read_bytes_capped("/sys/firmware/devicetree/base/chassis-type", 4096)
-            .or_else(|| crate::utils::read_bytes_capped("/proc/device-tree/chassis-type", 4096))
-    {
+    } else {
+        let bytes =
+            crate::utils::read_bytes_capped("/sys/firmware/devicetree/base/chassis-type", 4096)
+                .or_else(|| {
+                    crate::utils::read_bytes_capped("/proc/device-tree/chassis-type", 4096)
+                })?;
         if bytes.len() >= 4 {
             u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
         } else {
             return None;
         }
-    } else {
-        return None;
     };
 
     let name = chassis_type_to_string(code);

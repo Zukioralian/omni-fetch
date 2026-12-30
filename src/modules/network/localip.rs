@@ -86,10 +86,12 @@ fn ip_score(ip: IpAddr) -> Option<u8> {
             }
         }
         IpAddr::V6(ip) => {
-            if ip.is_loopback() || ip.is_unspecified() || ip.is_multicast() {
-                None
-            } else if (ip.segments()[0] & 0xffc0) == 0xfe80 {
-                None // link-local fe80::/10, as before
+            if ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || (ip.segments()[0] & 0xffc0) == 0xfe80
+            {
+                None // link-local fe80::/10 rejected too, as before
             } else if (ip.segments()[0] & 0xfe00) == 0xfc00 {
                 Some(1) // ULA
             } else if ip.segments()[0] == 0x2001 && ip.segments()[1] == 0x0db8 {

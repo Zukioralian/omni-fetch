@@ -199,12 +199,11 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
             {
                 vars.insert("cycle_count".into(), cycles.to_string());
             }
-            if let Some(temp_raw) =
-                read(name, b"/temp", &mut line).and_then(|v| v.trim().parse::<i64>().ok())
+            if let Some(temp_raw) = read(name, b"/temp", &mut line)
+                .and_then(|v| v.trim().parse::<i64>().ok())
+                .filter(|temp_raw| (-400..=1000).contains(temp_raw))
             {
-                if (-400..=1000).contains(&temp_raw) {
-                    vars.insert("temp".into(), format!("{:.1}°C", temp_raw as f64 / 10.0));
-                }
+                vars.insert("temp".into(), format!("{:.1}°C", temp_raw as f64 / 10.0));
             }
             if let Some(secs) = remaining {
                 vars.insert("time_remaining".into(), format_remaining(secs));
