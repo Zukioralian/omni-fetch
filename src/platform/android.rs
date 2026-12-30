@@ -432,19 +432,20 @@ fn parse_cpu_list_count(list: &str) -> Option<usize> {
 }
 
 fn online_cpu_count() -> Option<usize> {
-    read_trimmed("/sys/devices/system/cpu/online")
-        .and_then(|list| parse_cpu_list_count(&list))
-        .or_else(|| {
-            #[cfg(unix)]
-            {
-                let count = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
-                usize::try_from(count).ok().filter(|&count| count > 0)
-            }
-            #[cfg(not(unix))]
-            {
-                None
-            }
-        })
+    if let Some(count) =
+        read_trimmed("/sys/devices/system/cpu/online").and_then(|list| parse_cpu_list_count(&list))
+    {
+        return Some(count);
+    }
+    #[cfg(unix)]
+    {
+        let count = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
+        usize::try_from(count).ok().filter(|&count| count > 0)
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
 }
 
 /// ARM `CPU part` values from `/proc/cpuinfo`, in processor order.
