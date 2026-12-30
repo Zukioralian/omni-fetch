@@ -172,7 +172,7 @@ fn is_removable(dev: &str, cache: &mut Vec<(String, bool)>) -> bool {
 /// e.g. some tmpfs/overlay setups) — the caller then leaves the
 /// variables honestly empty instead of inventing a date.
 fn root_birth_time() -> Option<i64> {
-    #[cfg(target_os = "linux")]
+    #[cfg(linux_like)]
     {
         let mut stx: libc::statx = unsafe { std::mem::zeroed() };
         let rc = unsafe {
@@ -341,13 +341,13 @@ pub fn collect_with_options(options: DiskOptions<'_>) -> Option<(String, FastMap
         if unsafe { crate::utils::raw_sys::sys_statfs(c_mount.as_ptr(), &mut st) } != 0 {
             continue;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(linux_like)]
         let frsize = if st.f_frsize > 0 {
             st.f_frsize as u64
         } else {
             st.f_bsize as u64
         };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(linux_like))]
         let frsize = st.f_bsize as u64;
         let total = st.f_blocks as u64 * frsize;
         if total == 0 {

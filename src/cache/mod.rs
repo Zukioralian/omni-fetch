@@ -76,9 +76,29 @@ fn cache_dir() -> &'static str {
         format!("{temp}\\omni-fetch")
     })
 }
-#[cfg(unix)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn cache_dir() -> &'static str {
     CACHE_DIR
+}
+/// Android has no /dev/shm and no XDG dirs by default. In Termux the
+/// cache lives under `$PREFIX/tmp`; otherwise `$HOME/.cache`, with
+/// `/data/local/tmp` as the last resort.
+#[cfg(target_os = "android")]
+fn cache_dir() -> &'static str {
+    static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        if let Ok(prefix) = std::env::var("PREFIX")
+            && !prefix.is_empty()
+        {
+            return format!("{prefix}/tmp/omni-fetch");
+        }
+        if let Ok(home) = std::env::var("HOME")
+            && !home.is_empty()
+        {
+            return format!("{home}/.cache/omni-fetch");
+        }
+        "/data/local/tmp/omni-fetch".to_string()
+    })
 }
 
 fn current_uid() -> u32 {
@@ -106,13 +126,13 @@ const BOOT_EPOCH_EPSILON_NS: i64 = 1_000_000_000;
 
 #[cfg(unix)]
 const AT_FDCWD: i32 = libc::AT_FDCWD;
-#[cfg(target_os = "linux")]
+#[cfg(linux_like)]
 const AT_STATX_DONT_SYNC: i32 = 0x4000;
-#[cfg(target_os = "linux")]
+#[cfg(linux_like)]
 const STATX_MTIME: u32 = 0x40;
-#[cfg(target_os = "linux")]
+#[cfg(linux_like)]
 const STATX_INO: u32 = 0x100;
-#[cfg(target_os = "linux")]
+#[cfg(linux_like)]
 const STATX_SIZE: u32 = 0x200;
 
 /// Package databases tracked for invalidation, in probe order. The
@@ -198,7 +218,7 @@ struct StatxInfo {
 /// so editing a config symlink's target changes its fingerprint (the
 /// old `AT_SYMLINK_NOFOLLOW` check missed that).
 fn statx_no_sync(path: &std::ffi::CStr) -> Option<StatxInfo> {
-    #[cfg(target_os = "linux")]
+    #[cfg(linux_like)]
     {
         let mut stx: libc::statx = unsafe { std::mem::zeroed() };
         let rc = unsafe {
@@ -1398,7 +1418,7 @@ fn read_retained(path: &str) -> Option<Vec<u8>> {
         // planted FIFO must not block the run (regular files ignore it).
         let c_path = std::ffi::CString::new(path).ok()?;
         let flags = libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK;
-        let fd = crate::utils::openat_fd(AT_FDCWD, c_path.as_ptr() as *const u8, flags);
+        let fd = crate::utils::openat_fd(AT_FDCWD, c_path.as_ptr().cast::<u8>(), flags);
         if fd < 0 {
             return None;
         }

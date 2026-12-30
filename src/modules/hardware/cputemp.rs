@@ -100,15 +100,14 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // 3. platform cputemp.* fallback. The cputemp platform driver is
     // PowerPC-only (drivers/hwmon/cputemp.c), so on x86_64 this scan
     // of /sys/devices/platform can never match; skip it there.
-    #[cfg(all(target_os = "linux", not(target_arch = "x86_64")))]
+    #[cfg(all(linux_like, not(target_arch = "x86_64")))]
     crate::utils::scan_dir_while(c"/sys/devices/platform", |name, dirfd| {
-        if name.starts_with(b"cputemp.") {
-            if let Some(raw) = read_valid_temp_at(dirfd, name, b"/temp1_input") {
-                if let Some(res) = format_temp(raw) {
-                    result = Some(res);
-                    return false;
-                }
-            }
+        if name.starts_with(b"cputemp.")
+            && let Some(raw) = read_valid_temp_at(dirfd, name, b"/temp1_input")
+            && let Some(res) = format_temp(raw)
+        {
+            result = Some(res);
+            return false;
         }
         true
     });

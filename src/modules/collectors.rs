@@ -1,16 +1,18 @@
-#[cfg(target_os = "linux")]
+#![allow(clippy::missing_const_for_thread_local)] // nightly clippy flags the const thread_local initializer on Android; stable requires it
+
+#[cfg(linux_like)]
 use super::content;
-#[cfg(target_os = "linux")]
+#[cfg(linux_like)]
 use super::detail;
-#[cfg(target_os = "linux")]
+#[cfg(linux_like)]
 use super::hardware;
-#[cfg(target_os = "linux")]
+#[cfg(linux_like)]
 use super::network;
-#[cfg(target_os = "linux")]
+#[cfg(linux_like)]
 use super::peripherals;
-#[cfg(target_os = "linux")]
+#[cfg(linux_like)]
 use super::system;
-#[cfg(target_os = "linux")]
+#[cfg(linux_like)]
 use super::visual;
 
 use crate::utils::{FastMap, FastMapExt as _};
@@ -20,6 +22,7 @@ thread_local! {
     /// Default `true` so unit tests that call `collect()` still see
     /// template variables. `main` clears it for modules whose output
     /// is printed as-is, skipping FastMap fills on the hot path.
+    #[allow(clippy::missing_const_for_thread_local)] // nightly clippy flags the const block itself on Android
     static COLLECT_NEEDS_VARS: Cell<bool> = const { Cell::new(true) };
 }
 
@@ -96,7 +99,23 @@ pub fn collect_module_data(
         crate::platform::windows::collect(id, ctx)
     }
 
-    #[cfg(target_os = "linux")]
+    // Android overrides: properties instead of os-release/SMBIOS,
+    // Termux packages, and honest empties for desktop-session modules
+    // that have no Android equivalent. Everything else falls through
+    // to the Linux collectors below.
+    #[cfg(target_os = "android")]
+    match id {
+        "os" => return crate::platform::android::os(),
+        "host" => return crate::platform::android::host(),
+        "board" => return crate::platform::android::board(),
+        "packages" => return crate::platform::android::packages(),
+        "initsystem" => return crate::platform::android::initsystem(),
+        "bios" | "tpm" | "chassis" | "bootmgr" | "wm" | "wmtheme" | "de" | "theme" | "icons"
+        | "cursor" | "wallpaper" | "displayserver" | "containers" => return None,
+        _ => {}
+    }
+
+    #[cfg(linux_like)]
     match id {
         // System
         "os" => system::os::collect(),

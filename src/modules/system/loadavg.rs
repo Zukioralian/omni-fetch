@@ -13,7 +13,7 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
             )
         }
         None => {
-            #[cfg(target_os = "linux")]
+            #[cfg(linux_like)]
             {
                 let mut info: libc::sysinfo = unsafe { std::mem::zeroed() };
                 if unsafe { crate::utils::raw_sys::sys_sysinfo(&mut info) } != 0 {
@@ -26,7 +26,7 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
                     format!("{:.2}", info.loads[2] as f64 / scale),
                 )
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(linux_like))]
             {
                 return None;
             }

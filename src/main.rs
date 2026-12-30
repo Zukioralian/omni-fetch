@@ -1,3 +1,5 @@
+#![allow(clippy::missing_const_for_thread_local)] // nightly clippy flags const thread_local initializers on Android; stable requires them
+
 mod allocator;
 mod cache;
 mod completion;
@@ -265,7 +267,9 @@ fn empty_module_reason(
             () => "not available on macOS (Linux only)",
             #[cfg(target_os = "windows")]
             () => "not available on Windows (Linux only)",
-            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            #[cfg(target_os = "android")]
+            () => "not available on Android (Linux only)",
+            #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "android")))]
             () => "not available on this OS (Linux only)",
         },
         id if unix_only(id) && !cfg!(unix) => match () {
@@ -527,7 +531,7 @@ fn prefetch(
                 {
                     platform::windows::packages
                 }
-                #[cfg(target_os = "linux")]
+                #[cfg(linux_like)]
                 {
                     modules::system::packages::collect
                 }
@@ -542,7 +546,7 @@ fn prefetch(
                     let _ = top_internal_workers;
                     platform::windows::top()
                 }
-                #[cfg(target_os = "linux")]
+                #[cfg(linux_like)]
                 {
                     modules::detail::top::collect_with_budget(top_internal_workers)
                 }

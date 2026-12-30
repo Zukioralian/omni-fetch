@@ -1,9 +1,9 @@
 use crate::utils::FastMap;
-#[cfg(target_os = "linux")]
+#[cfg(linux_like)]
 use crate::utils::FastMapExt as _;
 
 pub fn collect() -> Option<(String, FastMap<String, String>)> {
-    #[cfg(target_os = "linux")]
+    #[cfg(linux_like)]
     {
         // Ultra fast: read procs from libc sysinfo in 1 syscall (~0.5 us) without scanning /proc
         unsafe {
@@ -21,7 +21,7 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
             }
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(linux_like))]
     {
         None
     }

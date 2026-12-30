@@ -26,7 +26,7 @@ fn remaining_ms(deadline: Instant) -> libc::c_int {
 }
 
 fn socket_nonblock(domain: libc::c_int, socktype: libc::c_int) -> libc::c_int {
-    #[cfg(target_os = "linux")]
+    #[cfg(linux_like)]
     {
         unsafe {
             libc::socket(
@@ -36,7 +36,7 @@ fn socket_nonblock(domain: libc::c_int, socktype: libc::c_int) -> libc::c_int {
             )
         }
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(linux_like))]
     {
         let fd = unsafe { libc::socket(domain, socktype, 0) };
         if fd < 0 {

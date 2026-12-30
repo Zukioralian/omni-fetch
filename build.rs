@@ -14,6 +14,15 @@ fn sorted_files(dir: &Path) -> Vec<fs::DirEntry> {
 }
 
 fn main() {
+    // Android runs the Linux kernel with procfs/sysfs, so most Linux
+    // collectors work there unchanged. `linux_like` = Linux or Android;
+    // plain `target_os = "linux"` stays for things Android really lacks
+    // (btrfs, hwmon lm, desktop session plumbing).
+    println!("cargo:rustc-check-cfg=cfg(linux_like)");
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if target_os == "linux" || target_os == "android" {
+        println!("cargo:rustc-cfg=linux_like");
+    }
     println!("cargo:rerun-if-changed=assets");
     println!("cargo:rerun-if-changed=build.rs");
 
