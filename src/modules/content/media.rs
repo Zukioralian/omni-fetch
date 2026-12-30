@@ -531,6 +531,9 @@ enum Value {
     U64(u64),
     F64(f64),
     Str(String),
+    /// `ay` byte array, materialized as bytes (never one `Value`
+    /// per byte) and capped: see `MAX_DBUS_BYTE_ARRAY`.
+    Bytes(Vec<u8>),
     Array(Vec<Value>),
     Struct(Vec<Value>),
     Variant(Box<Value>),
@@ -549,7 +552,20 @@ struct Reader<'a> {
     pos: usize,
     end: usize,
     endian: Endian,
+    /// Remaining value budget for this message. A body is at most
+    /// 16 MiB on the wire, but expanding it into `Value`s multiplies
+    /// that; past the budget the message is rejected and the caller
+    /// falls back to playerctl.
+    budget: usize,
 }
+
+/// Most `ay` payload materialized. MPRIS metadata can carry cover
+/// art bytes (`mpris:artUrl` is a string, but some players embed
+/// `ay` data); we never read the contents, so anything larger is
+/// skipped over without copying.
+const MAX_DBUS_BYTE_ARRAY: usize = 64 * 1024;
+/// Most values parsed from one D-Bus message (header + body).
+const MAX_DBUS_VALUES: usize = 100_000;
 
 #[cfg(any(target_os = "linux", test))]
 impl<'a> Reader<'a> {
@@ -595,9 +611,10 @@ impl<'a> Reader<'a> {
     }
 
     fn parse_value(&mut self, ty: &Type, depth: usize) -> Option<Value> {
-        if depth > 64 {
+        if depth > 64 || self.budget == 0 {
             return None;
         }
+        self.budget -= 1;
         Some(match ty {
             Type::Byte => Value::Byte(self.u8()?),
             Type::Bool => {
@@ -659,6 +676,14 @@ impl<'a> Reader<'a> {
             Type::Array(elem) => {
                 self.align(4)?;
                 let len = self.uint(4)? as usize;
+                if **elem == Type::Byte {
+                    // `ay`: copy at most the cap, skip the rest.
+                    // Expanding to one Value per byte turned a
+                    // 16 MiB body into hundreds of MiB.
+                    let bytes = self.bytes(len)?;
+                    let keep = len.min(MAX_DBUS_BYTE_ARRAY);
+                    return Some(Value::Bytes(bytes[..keep].to_vec()));
+                }
                 // Padding between the length and the first element is not
                 // part of the array length.
                 self.align(elem.alignment())?;
@@ -770,6 +795,7 @@ fn parse_message(buf: &[u8]) -> Option<Message> {
         pos: 16,
         end: 16 + header_len,
         endian,
+        budget: MAX_DBUS_VALUES,
     };
     while reader.pos < reader.end {
         reader.align(8)?;
@@ -795,6 +821,7 @@ fn parse_message(buf: &[u8]) -> Option<Message> {
         pos: body_start,
         end: body_start + body_len,
         endian,
+        budget: MAX_DBUS_VALUES,
     };
     let mut body = Vec::with_capacity(types.len());
     for ty in &types {
@@ -1336,32 +1363,82 @@ mod imp {
     }
 
     fn collect_via_playerctl(deadline: Instant) -> Vec<MediaInfo> {
+        collect_via_playerctl_with(std::path::Path::new("playerctl"), deadline)
+    }
+
+    /// Run playerctl, draining stdout and stderr on reader threads
+    /// while waiting. Reading only after exit deadlocks once output
+    /// exceeds the pipe buffer: the child blocks writing, the parent
+    /// blocks waiting, and the deadline kill discards everything.
+    /// Stdout is kept up to a cap and discarded past it; stderr is
+    /// drained and discarded, so neither pipe can stall the child.
+    fn collect_via_playerctl_with(program: &std::path::Path, deadline: Instant) -> Vec<MediaInfo> {
         if remaining(deadline).is_none() {
             return Vec::new();
         }
-        let mut child = match Command::new("playerctl")
+        let mut child = match Command::new(program)
             .args(["--all-players", "metadata", "--format", PLAYERCTL_FORMAT])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
         {
             Ok(child) => child,
             Err(_) => return Vec::new(), // not installed
         };
+        const MAX_OUTPUT: usize = 64 * 1024;
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        if let Some(mut stdout) = child.stdout.take() {
+            std::thread::spawn(move || {
+                let mut sent = 0usize;
+                let mut chunk = [0u8; 8192];
+                loop {
+                    match stdout.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            if sent < MAX_OUTPUT {
+                                let take = n.min(MAX_OUTPUT - sent);
+                                if tx.send(chunk[..take].to_vec()).is_err() {
+                                    break;
+                                }
+                                sent += take;
+                            }
+                            // Past the cap: keep draining, discard.
+                        }
+                    }
+                }
+            });
+        }
+        if let Some(mut stderr) = child.stderr.take() {
+            std::thread::spawn(move || {
+                let mut chunk = [0u8; 8192];
+                while matches!(stderr.read(&mut chunk), Ok(n) if n > 0) {}
+            });
+        }
+        let mut output: Vec<u8> = Vec::new();
+        let mut stdout_eof = false;
         loop {
+            if !stdout_eof {
+                match rx.recv_timeout(Duration::from_millis(2)) {
+                    Ok(chunk) => output.extend_from_slice(&chunk),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => stdout_eof = true,
+                }
+                while let Ok(chunk) = rx.try_recv() {
+                    output.extend_from_slice(&chunk);
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(2));
+            }
             match child.try_wait() {
                 Ok(Some(_)) => break,
-                Ok(None) => match remaining(deadline) {
-                    Some(left) => {
-                        std::thread::sleep(left.min(Duration::from_millis(2)));
-                    }
-                    None => {
+                Ok(None) => {
+                    if remaining(deadline).is_none() {
                         let _ = child.kill();
                         let _ = child.wait();
                         return Vec::new();
                     }
-                },
+                }
                 Err(_) => {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -1369,12 +1446,54 @@ mod imp {
                 }
             }
         }
-        // Output is a few short lines; read after exit, capped.
-        let mut output = String::new();
-        if let Some(mut stdout) = child.stdout.take() {
-            let _ = stdout.by_ref().take(64 * 1024).read_to_string(&mut output);
+        // Child exited; collect whatever is still in flight, briefly
+        // (a grandchild holding the pipe must not hang us).
+        if !stdout_eof {
+            let grace = Instant::now() + Duration::from_millis(100);
+            loop {
+                let left = grace.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                match rx.recv_timeout(left) {
+                    Ok(chunk) => output.extend_from_slice(&chunk),
+                    Err(_) => break,
+                }
+            }
         }
-        parse_playerctl_output(&output)
+        parse_playerctl_output(&String::from_utf8_lossy(&output))
+    }
+
+    #[cfg(test)]
+    mod playerctl_tests {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt as _;
+
+        #[test]
+        fn flooding_playerctl_does_not_deadlock() {
+            // Fake playerctl: one valid line, then far more than a
+            // pipe buffer on both stdout and stderr. Reading after
+            // exit would deadlock until the deadline.
+            let dir =
+                std::env::temp_dir().join(format!("omni-fetch-playerctl-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let script = dir.join("playerctl");
+            std::fs::write(
+                &script,
+                "#!/bin/sh\n\
+                 printf 'spotify\\037Playing\\037Artist\\037Album\\037\\0371000\\037Title\\n'\n\
+                 head -c 300000 /dev/zero | tr '\\0' x\n\
+                 head -c 300000 /dev/zero | tr '\\0' y >&2\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let infos =
+                collect_via_playerctl_with(&script, Instant::now() + Duration::from_secs(10));
+            assert_eq!(infos.len(), 1, "{infos:?}");
+            assert_eq!(infos[0].player, "spotify");
+            assert_eq!(infos[0].title, "Title");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }
 
@@ -1710,6 +1829,7 @@ mod tests {
             pos: 0,
             end: buf.len(),
             endian: Endian::Big,
+            budget: MAX_DBUS_VALUES,
         };
         assert_eq!(
             reader.parse_value(&Type::Str, 0),
@@ -1758,5 +1878,45 @@ mod tests {
 
         assert!(parse_playerctl_output("").is_empty());
         assert!(parse_playerctl_output("No players found\n").is_empty());
+    }
+
+    #[test]
+    fn byte_arrays_are_capped_not_expanded() {
+        // ay with 1 MiB of payload, then a string: the array is
+        // materialized as capped bytes and parsing continues.
+        let payload = 1024 * 1024usize;
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&(payload as u32).to_le_bytes());
+        buf.resize(buf.len() + payload, 0xAB);
+        // String after the array (4-aligned already).
+        buf.extend_from_slice(&2u32.to_le_bytes());
+        buf.extend_from_slice(b"hi\0");
+        let mut reader = Reader {
+            buf: &buf,
+            pos: 0,
+            end: buf.len(),
+            endian: Endian::Little,
+            budget: MAX_DBUS_VALUES,
+        };
+        let value = reader
+            .parse_value(&Type::Array(Box::new(Type::Byte)), 0)
+            .expect("ay parses");
+        match value {
+            Value::Bytes(bytes) => assert_eq!(bytes.len(), MAX_DBUS_BYTE_ARRAY),
+            other => panic!("expected Bytes, got {other:?}"),
+        }
+        assert_eq!(
+            reader.parse_value(&Type::Str, 0),
+            Some(Value::Str("hi".to_string()))
+        );
+        // The value budget rejects absurd element counts.
+        let mut reader = Reader {
+            buf: &buf,
+            pos: 0,
+            end: buf.len(),
+            endian: Endian::Little,
+            budget: 0,
+        };
+        assert!(reader.parse_value(&Type::Byte, 0).is_none());
     }
 }

@@ -930,6 +930,69 @@ pub fn read_to_string<P: AsRef<Path>>(path: P) -> Option<String> {
     Some(s)
 }
 
+/// Why [`read_regular_file_capped`] refused a file.
+#[derive(Debug)]
+pub enum CappedReadError {
+    Io(std::io::Error),
+    /// Larger than the caller's cap (by metadata or while reading).
+    TooLarge,
+    /// Not a regular file: FIFO, device, socket, directory. Opening
+    /// a FIFO for reading would block until a writer appears, so
+    /// these are rejected by metadata before any open.
+    NotRegular,
+}
+
+impl std::fmt::Display for CappedReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Io(err) => write!(f, "{err}"),
+            Self::TooLarge => write!(f, "file is too large"),
+            Self::NotRegular => write!(f, "not a regular file"),
+        }
+    }
+}
+
+/// Read a whole regular file with a hard size cap, for user-named
+/// logo/image files. A FIFO or device is rejected without opening
+/// it (a FIFO open would hang), and the cap is enforced while
+/// reading (`take(max + 1)`), so a file that grows after the
+/// metadata check — or a writer feeding a swapped-in FIFO — cannot
+/// make the read unbounded. On Unix the open itself is
+/// `O_NONBLOCK` and the opened file is re-checked, closing the
+/// metadata/open race.
+pub fn read_regular_file_capped(path: &Path, max: u64) -> Result<Vec<u8>, CappedReadError> {
+    let metadata = std::fs::metadata(path).map_err(CappedReadError::Io)?;
+    if !metadata.is_file() {
+        return Err(CappedReadError::NotRegular);
+    }
+    if metadata.len() > max {
+        return Err(CappedReadError::TooLarge);
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path).map_err(CappedReadError::Io)?;
+    let metadata = file.metadata().map_err(CappedReadError::Io)?;
+    if !metadata.is_file() {
+        return Err(CappedReadError::NotRegular);
+    }
+    if metadata.len() > max {
+        return Err(CappedReadError::TooLarge);
+    }
+    let mut data = Vec::with_capacity(metadata.len().min(max) as usize);
+    file.take(max.saturating_add(1))
+        .read_to_end(&mut data)
+        .map_err(CappedReadError::Io)?;
+    if data.len() as u64 > max {
+        return Err(CappedReadError::TooLarge);
+    }
+    Ok(data)
+}
+
 /// Reads the first line of a file using direct syscalls and an SSE2 newline scan,
 /// without reading the whole file into a heap string.
 #[inline]
@@ -3493,4 +3556,39 @@ pub fn affinity_cores() -> usize {
 /// charged against this budget by callers.
 pub fn local_worker_budget() -> usize {
     affinity_cores().saturating_sub(1)
+}
+
+#[cfg(test)]
+mod capped_read_tests {
+
+    #[test]
+    fn capped_regular_file_read() {
+        let dir = std::env::temp_dir().join(format!("omni-fetch-capped-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("data.bin");
+        std::fs::write(&file, b"12345").unwrap();
+        assert_eq!(super::read_regular_file_capped(&file, 5).unwrap(), b"12345");
+        assert!(matches!(
+            super::read_regular_file_capped(&file, 4),
+            Err(super::CappedReadError::TooLarge)
+        ));
+        // A directory is not a regular file.
+        assert!(matches!(
+            super::read_regular_file_capped(&dir, 5),
+            Err(super::CappedReadError::NotRegular)
+        ));
+        #[cfg(unix)]
+        {
+            // A FIFO must be rejected, not opened (that would hang
+            // until a writer appears).
+            let fifo = dir.join("pipe");
+            let c_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+            assert!(matches!(
+                super::read_regular_file_capped(&fifo, 5),
+                Err(super::CappedReadError::NotRegular)
+            ));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
