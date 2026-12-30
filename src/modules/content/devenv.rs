@@ -1,3 +1,7 @@
+// mode_t/time_t are narrower on 32-bit Android; the casts below
+// are no-ops on 64-bit targets.
+#![allow(clippy::unnecessary_cast)]
+
 use crate::utils::{FastMap, FastMapExt as _};
 
 struct Toolchain {

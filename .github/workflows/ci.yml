@@ -164,7 +164,7 @@ jobs:
           - arch: x86
             target: i686-pc-windows-msvc
             native: false
-            config: 'target.i686-pc-windows-msvc.rustflags=["-C","target-cpu=generic"]'
+            config: 'target.i686-pc-windows-msvc.rustflags=["-C","target-cpu=pentium4"]'
     steps:
       - uses: actions/checkout@v4
 

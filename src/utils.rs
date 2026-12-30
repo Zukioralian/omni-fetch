@@ -1,6 +1,9 @@
 //! Fast sysfs, procfs, file and system helpers using direct libc and stack buffers without heap allocations.
 
 #![cfg_attr(windows, allow(dead_code))]
+// mode_t is u16 on 32-bit Android; the st_mode casts are no-ops
+// on 64-bit targets.
+#![allow(clippy::unnecessary_cast)]
 
 use std::ffi::CStr;
 #[cfg(unix)]
