@@ -3,7 +3,6 @@
 //! supported syntax.
 
 use std::borrow::Cow;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::ui::themes::{find_theme, valid_color_spec};
@@ -332,7 +331,11 @@ impl Config {
             }
         }
 
-        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        // XDG spec: relative base directories are ignored, or the
+        // current directory could supply the config.
+        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
+            && Path::new(&xdg).is_absolute()
+        {
             let p = PathBuf::from(xdg).join("omni-fetch/config.toml");
             if p.exists() {
                 return Some(p);
@@ -364,10 +367,12 @@ impl Config {
     /// yields defaults plus a diagnostic.
     pub fn load(custom: Option<&Path>) -> Result<(Self, Option<PathBuf>), String> {
         if let Some(path) = custom {
-            return match fs::read_to_string(path) {
-                Ok(content) => Ok((Self::parse_named(&content, path), Some(path.to_path_buf()))),
-                Err(err) => Err(format!(
-                    "omni-fetch: could not read config {}: {err}",
+            // Non-blocking capped read: a FIFO config cannot hang
+            // the run, and an oversized one is an error, not OOM.
+            return match crate::utils::read_to_string(path) {
+                Some(content) => Ok((Self::parse_named(&content, path), Some(path.to_path_buf()))),
+                None => Err(format!(
+                    "omni-fetch: could not read config {}",
                     path.display()
                 )),
             };
@@ -379,7 +384,7 @@ impl Config {
         {
             candidates.push(PathBuf::from(env_path));
         }
-        if let Some(xdg) = crate::utils::env_bytes(c"XDG_CONFIG_HOME")
+        if let Some(xdg) = crate::utils::xdg_dir_bytes(c"XDG_CONFIG_HOME")
             && let Ok(xdg) = std::str::from_utf8(xdg)
         {
             candidates.push(PathBuf::from(xdg).join("omni-fetch/config.toml"));
@@ -404,13 +409,13 @@ impl Config {
             }
         }
         for path in unique {
-            match fs::read_to_string(&path) {
-                Ok(content) => return Ok((Self::parse_named(&content, &path), Some(path))),
-                Err(err) => {
-                    if err.kind() != std::io::ErrorKind::NotFound && path.exists() {
+            match crate::utils::read_to_string(&path) {
+                Some(content) => return Ok((Self::parse_named(&content, &path), Some(path))),
+                None => {
+                    if path.exists() {
                         let mut cfg = Self::default();
                         cfg.diagnostics
-                            .push(format!("could not read config {}: {err}", path.display()));
+                            .push(format!("could not read config {}", path.display()));
                         return Ok((cfg, None));
                     }
                 }

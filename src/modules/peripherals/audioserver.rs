@@ -3,8 +3,8 @@ use crate::utils::{FastMap, FastMapExt as _};
 pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let uid = unsafe { libc::getuid() };
     // getenv bytes; invalid UTF-8 is treated as unset, as env::var did.
-    let xdg_runtime = crate::utils::env_bytes(c"XDG_RUNTIME_DIR")
-        .filter(|s| !s.is_empty() && std::str::from_utf8(s).is_ok());
+    let xdg_runtime = crate::utils::xdg_dir_bytes(c"XDG_RUNTIME_DIR")
+        .filter(|s| std::str::from_utf8(s).is_ok());
 
     // Candidate socket paths, deduplicated before stat: when
     // XDG_RUNTIME_DIR is /run/user/<uid> (the usual case) the first

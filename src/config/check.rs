@@ -72,7 +72,7 @@ pub fn check_config(custom: Option<&Path>) -> CheckOutcome {
         } else if let Some(preset_path) = crate::presets::user_preset_file(&name) {
             // The referenced user preset file gets the same scrutiny
             // as the config itself.
-            if let Ok(preset_content) = fs::read_to_string(&preset_path) {
+            if let Some(preset_content) = crate::utils::read_to_string(&preset_path) {
                 let preset_cfg = Config::parse_named(&preset_content, &preset_path);
                 checker.errors.extend(preset_cfg.diagnostics);
             }

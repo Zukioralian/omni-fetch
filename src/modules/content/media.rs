@@ -1096,7 +1096,7 @@ mod imp {
             push_unique(&mut out, parsed);
         }
         if let Ok(dir) = std::env::var("XDG_RUNTIME_DIR")
-            && !dir.is_empty()
+            && dir.starts_with('/')
         {
             let path = format!("{}/bus", dir.trim_end_matches('/'));
             push_unique(&mut out, BusAddr::Path(path.into_bytes()));
