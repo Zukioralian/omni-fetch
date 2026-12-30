@@ -156,9 +156,7 @@ fn rss_leader_with_budget(proc_dir: &Path, budget: usize) -> Option<(Leader, usi
             }
             // comm is attacker-controlled text (any process can set
             // it via prctl): strip terminal sequences before display.
-            let name = crate::utils::sanitize_external_text(
-                &String::from_utf8_lossy(&buf[..cn]),
-            );
+            let name = crate::utils::sanitize_external_text(&String::from_utf8_lossy(&buf[..cn]));
             if !name.is_empty() {
                 leader = Some(Leader { name, pid, pages });
             }

@@ -15,9 +15,8 @@ fn parse_head(head: &str) -> Option<(String, Option<String>)> {
         return Some((branch.clone(), Some(branch)));
     }
     if let Some(reference) = head.strip_prefix("ref: ") {
-        let name = crate::utils::sanitize_external_text(
-            reference.rsplit('/').next().unwrap_or(reference),
-        );
+        let name =
+            crate::utils::sanitize_external_text(reference.rsplit('/').next().unwrap_or(reference));
         if name.is_empty() {
             return None;
         }

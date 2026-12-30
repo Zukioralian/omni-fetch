@@ -49,7 +49,10 @@ mod tests {
 
     #[test]
     fn loadavg_thread_total_parsing() {
-        assert_eq!(threads_from_loadavg(b"0.10 0.20 0.30 2/345 6789\n"), Some(345));
+        assert_eq!(
+            threads_from_loadavg(b"0.10 0.20 0.30 2/345 6789\n"),
+            Some(345)
+        );
         assert_eq!(threads_from_loadavg(b"0.10 0.20 0.30\n"), None);
         assert_eq!(threads_from_loadavg(b"0.10 0.20 0.30 2/x 6789"), None);
         assert_eq!(threads_from_loadavg(b""), None);

@@ -36,8 +36,7 @@ pub fn collect_with_file(path: Option<&str>) -> Option<(String, FastMap<String, 
     #[cfg(unix)]
     let content = {
         let mut buf = [0u8; 8192];
-        let bytes =
-            crate::utils::read_file_at_cow(libc::AT_FDCWD, path.as_bytes(), b"", &mut buf)?;
+        let bytes = crate::utils::read_file_at_cow(libc::AT_FDCWD, path.as_bytes(), b"", &mut buf)?;
         content_owned = String::from_utf8(bytes.to_vec()).ok()?;
         &content_owned
     };

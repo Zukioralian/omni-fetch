@@ -50,7 +50,9 @@ pub fn collect_with_deadline(
             })
     } else {
         resolve_ipv4_deadline(primary_host, deadline)
-            .and_then(|host_ip| http_get_ipv4(host_ip, 80, primary_host, "/", deadline).and_then(validated))
+            .and_then(|host_ip| {
+                http_get_ipv4(host_ip, 80, primary_host, "/", deadline).and_then(validated)
+            })
             .or_else(|| {
                 let host_ip = resolve_ipv4_deadline(fallback_host, deadline)?;
                 http_get_ipv4(host_ip, 80, fallback_host, "/", deadline).and_then(validated)
@@ -90,7 +92,10 @@ mod tests {
         ] {
             assert!(!is_public_ipv4(ip), "{ip}");
         }
-        assert_eq!(validated("93.184.216.34\n".into()).as_deref(), Some("93.184.216.34"));
+        assert_eq!(
+            validated("93.184.216.34\n".into()).as_deref(),
+            Some("93.184.216.34")
+        );
         assert_eq!(validated("93.184.216.34 extra".into()), None);
         assert_eq!(validated("<html>error</html>".into()), None);
     }

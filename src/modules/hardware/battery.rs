@@ -194,8 +194,8 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
             vars.insert("charging".into(), (charging || full).to_string());
             vars.insert("discharging".into(), discharging.to_string());
 
-            if let Some(cycles) = read(name, b"/cycle_count", &mut line)
-                .and_then(|c| c.trim().parse::<u64>().ok())
+            if let Some(cycles) =
+                read(name, b"/cycle_count", &mut line).and_then(|c| c.trim().parse::<u64>().ok())
             {
                 vars.insert("cycle_count".into(), cycles.to_string());
             }

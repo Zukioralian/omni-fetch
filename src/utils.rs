@@ -3481,8 +3481,7 @@ pub fn loadavg_bytes() -> Option<&'static [u8]> {
                 let mut buf = [0u8; 128];
                 match read_small_file(c"/proc/loadavg", &mut buf) {
                     Some(b) if b.len() < 128 => Some(Box::from(b)),
-                    _ => read_to_string("/proc/loadavg")
-                        .map(|s| s.into_bytes().into_boxed_slice()),
+                    _ => read_to_string("/proc/loadavg").map(|s| s.into_bytes().into_boxed_slice()),
                 }
             }
             #[cfg(windows)]

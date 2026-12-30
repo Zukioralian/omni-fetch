@@ -95,9 +95,12 @@ fn unescape_mount(s: &str) -> Cow<'_, str> {
     while i < bytes.len() {
         if bytes[i] == b'\\'
             && i + 3 < bytes.len()
-            && bytes[i + 1..i + 4].iter().all(|b| (b'0'..=b'7').contains(b))
+            && bytes[i + 1..i + 4]
+                .iter()
+                .all(|b| (b'0'..=b'7').contains(b))
         {
-            let value = (bytes[i + 1] - b'0') * 64 + (bytes[i + 2] - b'0') * 8 + (bytes[i + 3] - b'0');
+            let value =
+                (bytes[i + 1] - b'0') * 64 + (bytes[i + 2] - b'0') * 8 + (bytes[i + 3] - b'0');
             out.push(value);
             i += 4;
         } else {
@@ -249,7 +252,6 @@ fn format_iso_utc(secs: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-
 /// One parsed /proc/mounts line.
 #[derive(Clone, Debug, PartialEq)]
 struct MountEntry {
@@ -268,8 +270,7 @@ fn parse_mounts(content: &str) -> Vec<MountEntry> {
         // escapes spaces inside paths as \040, so a plain byte
         // split is exact.
         let mut parts = line.split(' ');
-        let (Some(dev), Some(mount_raw), Some(fstype)) =
-            (parts.next(), parts.next(), parts.next())
+        let (Some(dev), Some(mount_raw), Some(fstype)) = (parts.next(), parts.next(), parts.next())
         else {
             continue;
         };
@@ -717,9 +718,7 @@ mod tests {
         );
         // And a real filesystem overmounting a placeholder wins.
         assert_eq!(
-            selected_mounts(
-                "tmpfs /data tmpfs rw 0 0\n/dev/sdb1 /data ext4 rw 0 0\n"
-            ),
+            selected_mounts("tmpfs /data tmpfs rw 0 0\n/dev/sdb1 /data ext4 rw 0 0\n"),
             ["/data"]
         );
     }

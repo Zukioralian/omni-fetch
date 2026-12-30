@@ -263,7 +263,8 @@ fn collect_cpuid_amd() -> Option<(String, FastMap<String, String>)> {
         let partitions = u64::from((ebx >> 12) & 0x3ff) + 1;
         let ways = u64::from(ebx >> 22) + 1;
         let sets = u64::from(ecx) + 1;
-        per_domain[level] = per_domain[level].saturating_add(ways * partitions * line_size * sets / 1024);
+        per_domain[level] =
+            per_domain[level].saturating_add(ways * partitions * line_size * sets / 1024);
     }
     if per_domain[1..].iter().all(|&kib| kib == 0) {
         return None;

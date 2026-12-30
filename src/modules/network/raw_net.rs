@@ -234,9 +234,7 @@ pub fn dns_query_a_servers(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
         .unwrap_or(0);
-    let tx_id = ((nanos >> 8) as u16)
-        ^ (unsafe { libc::getpid() } as u16).rotate_left(5)
-        ^ 0xA55A;
+    let tx_id = ((nanos >> 8) as u16) ^ (unsafe { libc::getpid() } as u16).rotate_left(5) ^ 0xA55A;
     let mut qbuf = [0u8; 512];
     let qlen = build_dns_a_query(host, tx_id, &mut qbuf)?;
 
@@ -378,7 +376,6 @@ pub fn resolve_ipv4_deadline(host: &str, deadline: Instant) -> Option<Ipv4Addr> 
     dns_query_a_servers(host, &servers, deadline)
 }
 
-
 /// Decode a chunked transfer body. `None` on any framing error or
 /// truncation — a partial chunk is not a usable answer.
 fn decode_chunked(body: &[u8]) -> Option<Vec<u8>> {
@@ -469,12 +466,7 @@ pub fn http_get_ipv4(
     }
     // Config-supplied host/path go into the request line verbatim:
     // reject anything that could break out of it (CRLF injection).
-    let clean = |text: &str| {
-        !text.is_empty()
-            && text
-                .bytes()
-                .all(|b| b > b' ' && b != 0x7f)
-    };
+    let clean = |text: &str| !text.is_empty() && text.bytes().all(|b| b > b' ' && b != 0x7f);
     if !clean(host_header) || !clean(path) || !path.starts_with('/') {
         return None;
     }
@@ -729,8 +721,12 @@ mod tests {
         assert_eq!(parse_http_response(bad, false), None);
         assert_eq!(parse_http_response(bad, true).as_deref(), Some("partial"));
         // Chunked framing is decoded, not shown raw.
-        let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
-        assert_eq!(parse_http_response(chunked, false).as_deref(), Some("hello"));
+        let chunked =
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n";
+        assert_eq!(
+            parse_http_response(chunked, false).as_deref(),
+            Some("hello")
+        );
         // Terminal sequences in the body are stripped.
         let evil = b"HTTP/1.0 200 OK\r\n\r\n\x1b[31mSunny\x1b[0m\n";
         assert_eq!(parse_http_response(evil, true).as_deref(), Some("Sunny"));
@@ -741,7 +737,10 @@ mod tests {
         let servers = parse_nameservers(
             "# c\nnameserver 1.1.1.1\nnameserverfoo 9.9.9.9\nnameserver 8.8.8.8 # x\n",
         );
-        assert_eq!(servers, [Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(8, 8, 8, 8)]);
+        assert_eq!(
+            servers,
+            [Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(8, 8, 8, 8)]
+        );
         assert_eq!(
             parse_hosts("127.0.0.1 localhost\n192.168.1.2 nas.lan nas\n", "NAS"),
             Some(Ipv4Addr::new(192, 168, 1, 2))

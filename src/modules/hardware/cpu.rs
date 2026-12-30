@@ -27,7 +27,6 @@ fn get_cpu_model_cpuid() -> Option<String> {
     None
 }
 
-
 /// Human name for an ARM `CPU implementer`/`CPU part` pair from
 /// /proc/cpuinfo. Most arm64 kernels print no `model name` at all,
 /// so without this the module was simply unavailable on ARM64.
@@ -496,14 +495,11 @@ mod tests {
         assert_eq!(info.model.as_deref(), Some("ARM (part 0xfff)"));
         let info = parse_cpuinfo("Hardware : BCM2835\n");
         assert_eq!(info.model.as_deref(), Some("BCM2835"));
-        let info = parse_cpuinfo(
-            "model name : Example\nCPU implementer : 0x41\nCPU part : 0xd03\n",
-        );
+        let info =
+            parse_cpuinfo("model name : Example\nCPU implementer : 0x41\nCPU part : 0xd03\n");
         assert_eq!(info.model.as_deref(), Some("Example"));
         // Empty/escape-laden model names do not win.
-        let info = parse_cpuinfo(
-            "model name : \x1b[31m\nmodel name : Real CPU\n",
-        );
+        let info = parse_cpuinfo("model name : \x1b[31m\nmodel name : Real CPU\n");
         assert_eq!(info.model.as_deref(), Some("Real CPU"));
     }
 

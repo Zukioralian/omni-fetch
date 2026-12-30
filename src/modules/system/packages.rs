@@ -1521,12 +1521,11 @@ impl<'a> SqliteDb<'a> {
         let spill = min_local + (payload_len - min_local) % (usable - 4);
         let local = if spill <= threshold { spill } else { min_local };
         let mut payload = page.get(pos..pos.checked_add(local)?)?.to_vec();
-        let mut overflow =
-            u32::from_be_bytes(
-                page.get(pos + local..pos.checked_add(local + 4)?)?
-                    .try_into()
-                    .ok()?,
-            );
+        let mut overflow = u32::from_be_bytes(
+            page.get(pos + local..pos.checked_add(local + 4)?)?
+                .try_into()
+                .ok()?,
+        );
         // Each overflow page contributes usable-4 bytes; cap the chain so a
         // corrupt cycle cannot loop forever.
         let max_pages = payload_len / (usable - 4) + 2;
@@ -2579,7 +2578,12 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
 
         let install_release_cnt = count_install_release(home);
         if install_release_cnt > 0 {
-            append_count(&mut display, &mut total, install_release_cnt, "install-release");
+            append_count(
+                &mut display,
+                &mut total,
+                install_release_cnt,
+                "install-release",
+            );
         }
     }
 
@@ -2757,7 +2761,11 @@ mod tests {
         );
         // opkg / sorcery markers.
         assert_eq!(
-            count_records(&b"Package: a\nDescription: Package: x\nPackage: b\n"[..], b"\nPackage:", [1, 2]),
+            count_records(
+                &b"Package: a\nDescription: Package: x\nPackage: b\n"[..],
+                b"\nPackage:",
+                [1, 2]
+            ),
             2
         );
         assert_eq!(

@@ -33,10 +33,8 @@ fn decode_efi_load_option_desc(data: &[u8]) -> Option<String> {
 /// So the detailed payloads are opt-in and the default path only reports the
 /// UEFI mode from a cheap `stat`.
 fn read_efi_boot_info(efivars: &Path, vars: &mut FastMap<String, String>) -> Option<String> {
-    if let Some(sb) = crate::utils::read_bytes_capped(
-        efivars.join(format!("SecureBoot-{EFI_GLOBAL_GUID}")),
-        4096,
-    )
+    if let Some(sb) =
+        crate::utils::read_bytes_capped(efivars.join(format!("SecureBoot-{EFI_GLOBAL_GUID}")), 4096)
         && sb.len() >= 5
     {
         let enabled = if sb[4] == 1 { "enabled" } else { "disabled" };
@@ -45,8 +43,7 @@ fn read_efi_boot_info(efivars: &Path, vars: &mut FastMap<String, String>) -> Opt
     if let Some(bc) = crate::utils::read_bytes_capped(
         efivars.join(format!("BootCurrent-{EFI_GLOBAL_GUID}")),
         4096,
-    )
-        && bc.len() >= 6
+    ) && bc.len() >= 6
     {
         let num = u16::from_le_bytes([bc[4], bc[5]]);
         let boot_var = format!("Boot{:04X}-{}", num, EFI_GLOBAL_GUID);

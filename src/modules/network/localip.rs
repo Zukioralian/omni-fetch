@@ -26,7 +26,10 @@ fn default_route_iface_v4(content: &str) -> Option<String> {
             .nth(2) // RefCnt, Use, Metric
             .and_then(|m| m.parse::<u64>().ok())
             .unwrap_or(u64::MAX);
-        if best.as_ref().is_none_or(|(best_metric, _)| metric < *best_metric) {
+        if best
+            .as_ref()
+            .is_none_or(|(best_metric, _)| metric < *best_metric)
+        {
             best = Some((metric, iface.to_string()));
         }
     }
@@ -52,7 +55,10 @@ fn default_route_iface_v6(content: &str) -> Option<String> {
             continue; // RTF_UP
         }
         let metric = u64::from_str_radix(metric, 16).unwrap_or(u64::MAX);
-        if best.as_ref().is_none_or(|(best_metric, _)| metric < *best_metric) {
+        if best
+            .as_ref()
+            .is_none_or(|(best_metric, _)| metric < *best_metric)
+        {
             best = Some((metric, iface.to_string()));
         }
     }
@@ -195,9 +201,7 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // IPv4 wins ties, as before.
     let primary = match (&best_v4, &best_v6) {
         (Some(a), Some(b)) => {
-            if candidate_rank(b, default_v6.as_deref())
-                < candidate_rank(a, default_v4.as_deref())
-            {
+            if candidate_rank(b, default_v6.as_deref()) < candidate_rank(a, default_v4.as_deref()) {
                 Some(b.clone())
             } else {
                 Some(a.clone())
@@ -238,7 +242,10 @@ mod tests {
         // docker0 metric 0 is the real default here and must win;
         // with it down (no RTF_UP), eth0 beats wlan0 on metric.
         assert_eq!(default_route_iface_v4(content).as_deref(), Some("docker0"));
-        let content = content.replace("docker0 00000000 010011AC 0003", "docker0 00000000 010011AC 0002");
+        let content = content.replace(
+            "docker0 00000000 010011AC 0003",
+            "docker0 00000000 010011AC 0002",
+        );
         assert_eq!(default_route_iface_v4(&content).as_deref(), Some("eth0"));
         assert_eq!(default_route_iface_v4(""), None);
     }
