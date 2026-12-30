@@ -7,8 +7,7 @@ use std::ffi::CStr;
 use std::ffi::CString;
 #[cfg(windows)]
 use std::fs::File;
-#[cfg(windows)]
-use std::io::Read;
+use std::io::Read as _;
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -1187,7 +1186,7 @@ pub fn read_regular_file_capped(path: &Path, max: u64) -> Result<Vec<u8>, Capped
         use std::os::unix::fs::OpenOptionsExt as _;
         options.custom_flags(libc::O_NONBLOCK);
     }
-    let file = options.open(path).map_err(CappedReadError::Io)?;
+    let mut file = options.open(path).map_err(CappedReadError::Io)?;
     let metadata = file.metadata().map_err(CappedReadError::Io)?;
     if !metadata.is_file() {
         return Err(CappedReadError::NotRegular);
@@ -1196,13 +1195,41 @@ pub fn read_regular_file_capped(path: &Path, max: u64) -> Result<Vec<u8>, Capped
         return Err(CappedReadError::TooLarge);
     }
     let mut data = Vec::with_capacity(metadata.len().min(max) as usize);
-    file.take(max.saturating_add(1))
+    file.by_ref()
+        .take(max.saturating_add(1))
         .read_to_end(&mut data)
         .map_err(CappedReadError::Io)?;
     if data.len() as u64 > max {
         return Err(CappedReadError::TooLarge);
     }
     Ok(data)
+}
+
+/// Read a file as bytes with a hard cap, non-blocking and FIFO-safe.
+/// Returns `None` on any error or when the file exceeds `max`.
+#[cfg(unix)]
+pub fn read_bytes_capped<P: AsRef<Path>>(path: P, max: usize) -> Option<Vec<u8>> {
+    let raw = path.as_ref().as_os_str().as_bytes();
+    if raw.contains(&0) {
+        return None;
+    }
+    let c_path = CString::new(raw).ok()?;
+    let fd = openat_fd(AT_FDCWD, c_path.as_ptr().cast::<u8>(), O_RDONLY_CLOEXEC);
+    if fd < 0 || fd_is_fifo(fd) {
+        if fd >= 0 {
+            close_fd(fd);
+        }
+        return None;
+    }
+    let hint = fstat_size(fd).unwrap_or(4096);
+    let bytes = read_fd_to_vec(fd, hint, max);
+    close_fd(fd);
+    bytes
+}
+
+#[cfg(windows)]
+pub fn read_bytes_capped<P: AsRef<Path>>(path: P, max: usize) -> Option<Vec<u8>> {
+    read_regular_file_capped(path.as_ref(), max as u64).ok()
 }
 
 /// Reads the first line of a file using direct syscalls and an SSE2 newline scan,
