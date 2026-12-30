@@ -226,8 +226,10 @@ jobs:
           NDK: ${{ steps.ndk.outputs.ndk-path }}
         run: |
           linker="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang"
+          ls -l "$linker"
+          CC_aarch64_linux_android="$linker" \
           CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$linker" \
-            cargo +stable build --locked --release --target aarch64-linux-android
+            cargo +stable build --locked --release --target aarch64-linux-android -v
           bin="target/aarch64-linux-android/release/omni-fetch"
           file "$bin"
           file "$bin" | grep -q "ARM aarch64"
