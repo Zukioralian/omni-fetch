@@ -363,7 +363,38 @@ fn gecos_full_name(gecos: Option<&str>, fallback: &str) -> String {
         .to_string()
 }
 
+#[cfg(target_os = "linux")]
+type SharedProcSnapshot =
+    std::sync::Arc<std::sync::OnceLock<Option<modules::detail::top::ProcSnapshot>>>;
+
+#[cfg(target_os = "linux")]
+fn proc_snapshot_data(
+    snapshot: &SharedProcSnapshot,
+) -> Option<&modules::detail::top::ProcSnapshot> {
+    snapshot
+        .get_or_init(|| modules::detail::top::enumerate(std::path::Path::new("/proc")))
+        .as_ref()
+}
+
+#[cfg(target_os = "linux")]
+fn shared_proc_snapshot(ids: &[String], cfg: &Config) -> Option<SharedProcSnapshot> {
+    // Duplicates and commands may intentionally observe different process sets.
+    let mut processes = false;
+    let mut top = false;
+    for id in ids {
+        match id.as_str() {
+            "processes" if !processes => processes = true,
+            "top" if !top => top = true,
+            "processes" | "top" | "command" => return None,
+            _ => {}
+        }
+    }
+    (processes && top && !cfg.values.contains_key("processes") && !cfg.values.contains_key("top"))
+        .then(Default::default)
+}
+
 fn prefetch(
+    #[cfg(target_os = "linux")] proc_snapshot: Option<&SharedProcSnapshot>,
     ids: &[String],
     cfg: &Config,
     cache: &CacheManager,
@@ -540,14 +571,32 @@ fn prefetch(
         if !want_spawn[i] || (i < LOCAL_PREFETCH && spawned_local >= budget) {
             continue;
         }
+        // Only volatile collectors can skip metadata unconditionally on a
+        // cache miss. Keep full records for all cacheable workers.
+        #[cfg(target_os = "linux")]
+        let with_vars = !is_volatile(id) || cfg.privacy || cfg.format.contains_key(id);
         let spawned = match id {
             "packages" => Prefetched::spawn(timing, platform::packages),
-            "top" => Prefetched::spawn(timing, move || platform::top(top_internal_workers)),
+            "top" => {
+                #[cfg(target_os = "linux")]
+                let snapshot = proc_snapshot.cloned();
+                Prefetched::spawn(timing, move || {
+                    #[cfg(target_os = "linux")]
+                    {
+                        modules::set_collect_needs_vars(with_vars);
+                        if let Some(snapshot) = snapshot.as_ref().and_then(proc_snapshot_data) {
+                            return modules::detail::top::collect_shared(
+                                snapshot,
+                                top_internal_workers,
+                            );
+                        }
+                    }
+                    platform::top(top_internal_workers)
+                })
+            }
             // The heavier local collectors: elsewhere PREFETCH_* is
             // false, the spawn is None and the module collects
-            // inline exactly as before. Workers collect template
-            // vars unconditionally (thread-local default), matching
-            // packages/top/lm.
+            // inline exactly as before.
             "wm" => platform::PREFETCH_WM
                 .then(|| Prefetched::spawn(timing, platform::wm))
                 .flatten(),
@@ -564,6 +613,8 @@ fn prefetch(
                         .get("disk")
                         .is_some_and(|fmt| fmt.contains("create_time") || fmt.contains("age_days"));
                     Prefetched::spawn(timing, move || {
+                        #[cfg(target_os = "linux")]
+                        modules::set_collect_needs_vars(with_vars);
                         platform::disk(&folders, show_removable, show_btrfs_subvolumes, age_vars)
                     })
                 })
@@ -2070,6 +2121,9 @@ fn main() {
     );
     let collection_started = clock();
 
+    #[cfg(target_os = "linux")]
+    let proc_snapshot = shared_proc_snapshot(&modules_to_run, &cfg);
+
     let Prefetch {
         mut pending,
         inline_top_workers,
@@ -2077,6 +2131,8 @@ fn main() {
         net_on_failure,
         skip_reason: prefetch_skip_reason,
     } = prefetch(
+        #[cfg(target_os = "linux")]
+        proc_snapshot.as_ref(),
         &modules_to_run,
         &cfg,
         &cache,
@@ -2386,12 +2442,30 @@ fn main() {
             }
             None if volatile => {
                 modules::set_collect_needs_vars(collect_vars);
-                let result = modules::collect_module_data_with_input_devices(
-                    mod_id,
-                    &ctx,
-                    &mut input_devices,
-                )
-                .map(|(val, raw)| Fetched::Full(val, raw));
+                let mut collect = || {
+                    modules::collect_module_data_with_input_devices(
+                        mod_id,
+                        &ctx,
+                        &mut input_devices,
+                    )
+                };
+                #[cfg(target_os = "linux")]
+                let shared = matches!(mod_id, "processes" | "top")
+                    .then(|| proc_snapshot.as_ref().and_then(proc_snapshot_data))
+                    .flatten();
+                #[cfg(target_os = "linux")]
+                let collected = match shared {
+                    Some(snapshot) if mod_id == "processes" => {
+                        modules::system::processes::from_count(snapshot.numeric_entries)
+                    }
+                    Some(snapshot) => {
+                        modules::detail::top::collect_shared(snapshot, ctx.top_workers)
+                    }
+                    None => collect(),
+                };
+                #[cfg(not(target_os = "linux"))]
+                let collected = collect();
+                let result = collected.map(|(val, raw)| Fetched::Full(val, raw));
                 modules::set_collect_needs_vars(true);
                 (result, None, false, None, None)
             }
@@ -2480,9 +2554,17 @@ fn main() {
                 // Only clone the metadata map when a template (or the `os`
                 // module's distro id) actually needs it.
                 let cached = if needs_vars {
-                    cache
-                        .get_at(Some(index), mod_id, cache_ttl(mod_id))
-                        .map(|(val, raw)| Fetched::Full(val, raw))
+                    let ttl = cache_ttl(mod_id);
+                    #[cfg(target_os = "linux")]
+                    let full = if mod_id == "os" && !cfg.privacy && !cfg.format.contains_key(mod_id)
+                    {
+                        cache.get_os_for_logo(Some(index), ttl)
+                    } else {
+                        cache.get_at(Some(index), mod_id, ttl)
+                    };
+                    #[cfg(not(target_os = "linux"))]
+                    let full = cache.get_at(Some(index), mod_id, ttl);
+                    full.map(|(val, raw)| Fetched::Full(val, raw))
                 } else {
                     cache
                         .get_value_at(Some(index), mod_id, cache_ttl(mod_id))
@@ -2606,7 +2688,13 @@ fn main() {
     // run. `logo = none` from the config still hides it (a CLI
     // `--logo-file` already reset that above); an image logo, when
     // prepared below, takes the same slot and wins on a colour tty.
-    if (export_target.is_none() && !json_mode || cfg.show_errors)
+    let reads_custom_logo = cfg.show_errors
+        || if cfg!(target_os = "linux") {
+            !json_mode || export_target.is_some()
+        } else {
+            !json_mode && export_target.is_none()
+        };
+    if reads_custom_logo
         && cfg.logo != "none"
         && let Some(path) = cfg.logo_file.as_deref()
     {
@@ -2813,6 +2901,20 @@ mod tests {
 
     fn config(text: &str) -> Config {
         Config::parse(text)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn proc_pair_excludes_overrides_commands_and_repeat_observations() {
+        let pair = ["processes", "top"].map(String::from);
+        let cfg = config("");
+        assert!(shared_proc_snapshot(&pair, &cfg).is_some());
+        for extra in ["processes", "top", "command"] {
+            let mut ids = pair.to_vec();
+            ids.insert(1, extra.into());
+            assert!(shared_proc_snapshot(&ids, &cfg).is_none());
+        }
+        assert!(shared_proc_snapshot(&pair, &config("[values]\ntop = \"fixed\"\n")).is_none());
     }
 
     #[test]

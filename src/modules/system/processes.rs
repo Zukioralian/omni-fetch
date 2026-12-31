@@ -25,22 +25,33 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
                 count += 1;
             }
         });
-        if !opened || count == 0 {
+        if !opened {
             return None;
         }
-        let mut buf = [0u8; 24];
-        let s = crate::utils::u64_to_ascii(count, &mut buf).to_string();
-        let mut vars = FastMap::with_capacity(2);
-        vars.insert("count".into(), s.clone());
-        if let Some(threads) = crate::utils::loadavg_bytes().and_then(threads_from_loadavg) {
-            vars.insert("threads".into(), threads.to_string());
-        }
-        Some((s, vars))
+        from_count(count)
     }
     #[cfg(not(linux_like))]
     {
         None
     }
+}
+
+#[cfg(linux_like)]
+pub(crate) fn from_count(count: u64) -> Option<(String, FastMap<String, String>)> {
+    if count == 0 {
+        return None;
+    }
+    let mut buf = [0u8; 24];
+    let s = crate::utils::u64_to_ascii(count, &mut buf).to_string();
+    if cfg!(target_os = "linux") && !crate::modules::collect_needs_vars() {
+        return Some((s, FastMap::new()));
+    }
+    let mut vars = FastMap::with_capacity(2);
+    vars.insert("count".into(), s.clone());
+    if let Some(threads) = crate::utils::loadavg_bytes().and_then(threads_from_loadavg) {
+        vars.insert("threads".into(), threads.to_string());
+    }
+    Some((s, vars))
 }
 
 #[cfg(test)]

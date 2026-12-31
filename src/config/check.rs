@@ -61,7 +61,21 @@ pub fn check_config(custom: Option<&Path>) -> CheckOutcome {
     // parse: the name may resolve to a user preset file, and probing
     // the presets directory on every run would tax the default path.
     if let Some((line, name)) = checker.preset_ref.take() {
-        if !crate::presets::preset_exists(&name) {
+        #[cfg(target_os = "linux")]
+        let (exists, preset_path) = {
+            let path = crate::presets::user_preset_file(&name);
+            let exists = path.is_some() || crate::presets::builtin_preset_exists(&name);
+            (exists, path)
+        };
+        #[cfg(not(target_os = "linux"))]
+        let (exists, preset_path) = {
+            let exists = crate::presets::preset_exists(&name);
+            let path = exists
+                .then(|| crate::presets::user_preset_file(&name))
+                .flatten();
+            (exists, path)
+        };
+        if !exists {
             checker.error(
                 line,
                 format_args!(
@@ -69,7 +83,7 @@ pub fn check_config(custom: Option<&Path>) -> CheckOutcome {
                      see --list-presets)"
                 ),
             );
-        } else if let Some(preset_path) = crate::presets::user_preset_file(&name) {
+        } else if let Some(preset_path) = preset_path {
             // The referenced user preset file gets the same scrutiny
             // as the config itself.
             if let Some(preset_content) = crate::utils::read_to_string(&preset_path) {

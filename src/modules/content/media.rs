@@ -1218,8 +1218,10 @@ mod imp {
                         return None;
                     }
                     Some(Some(total)) => {
-                        let raw: Vec<u8> = self.buf.drain(..total).collect();
-                        match parse_message(&raw) {
+                        // Parsed fields are owned; only the unread tail must survive.
+                        let message = parse_message(&self.buf[..total]);
+                        self.buf.drain(..total);
+                        match message {
                             Some(message) => return Some(message),
                             None => {
                                 self.broken = true;

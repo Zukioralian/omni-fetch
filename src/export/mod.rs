@@ -41,31 +41,34 @@ pub(crate) fn char_width(ch: char) -> usize {
     }
 }
 
-/// Visible width of a text segment starting at column `start_col`:
-/// wide characters count 2, combining marks and control characters
-/// 0, tabs advance to the next multiple of 8.
-fn display_width(segment: &str, start_col: usize) -> usize {
-    // Fast path: printable ASCII is one cell per byte.
+/// Tabs need expansion; other controls and U+FFFE/U+FFFF are dropped.
+fn needs_xml_filter(ch: char) -> bool {
+    ch.is_control() || matches!(ch, '\u{FFFE}' | '\u{FFFF}')
+}
+
+/// Visible cells from `start_col` and whether SVG needs per-character output.
+fn svg_metrics(segment: &str, start_col: usize) -> (usize, bool) {
+    // Linux uses the original str slice and folds the XML check into the
+    // width scan. Keep the separate validation and scan on other targets.
+    #[cfg(not(target_os = "linux"))]
+    let segment = std::str::from_utf8(segment.as_bytes()).unwrap_or("");
+    let mut filter = !cfg!(target_os = "linux") && segment.chars().any(needs_xml_filter);
+    // Printable ASCII is one cell per byte and needs no filtering.
     if segment.bytes().all(|b| (0x20..0x7F).contains(&b)) {
-        return segment.len();
+        return (segment.len(), false);
     }
     let mut col = start_col;
     for ch in segment.chars() {
+        if cfg!(target_os = "linux") {
+            filter |= needs_xml_filter(ch);
+        }
         if ch == '\t' {
             col += 8 - col % 8;
         } else {
             col += char_width(ch);
         }
     }
-    col - start_col
-}
-
-/// Whether `ch` may appear in XML 1.0 text. Control characters
-/// other than tab (and the non-characters U+FFFE/U+FFFF) make an
-/// SVG file unparseable, so they are dropped on export; a stray
-/// BEL or NUL in a module value must not corrupt the whole file.
-fn xml_text_char(ch: char) -> bool {
-    ch == '\t' || (!ch.is_control() && !matches!(ch, '\u{FFFE}' | '\u{FFFF}'))
+    (col - start_col, filter)
 }
 
 /// Appends `line` to `out` with ANSI escape sequences removed and
@@ -385,9 +388,18 @@ impl Styler {
         }
     }
 
-    /// Emits one already-escaped text piece of `chars` visible characters,
+    /// HTML does not use terminal columns or SVG's XML filtering.
+    fn segment(&mut self, out: &mut String, piece: &str) {
+        let (chars, filter) = match self.fmt {
+            Fmt::Html => (0, false),
+            Fmt::Svg => svg_metrics(piece, self.col),
+        };
+        self.text(out, piece, chars, filter);
+    }
+
+    /// Emits one already-escaped text piece of `chars` visible cells,
     /// opening/closing tags as the current style requires.
-    fn text(&mut self, out: &mut String, piece: &str, chars: usize) {
+    fn text(&mut self, out: &mut String, piece: &str, chars: usize, filter: bool) {
         if piece.is_empty() {
             return;
         }
@@ -417,7 +429,7 @@ impl Styler {
                 chars as f64 * 8.4,
             );
         }
-        if self.fmt == Fmt::Svg && piece.chars().any(|ch| ch == '\t' || !xml_text_char(ch)) {
+        if filter {
             // Drop XML-invalid control characters; expand tabs to
             // spaces so the rendered text matches the column math
             // (SVG text has no tab stops of its own here).
@@ -429,7 +441,7 @@ impl Styler {
                         out.push(' ');
                     }
                     col += spaces;
-                } else if xml_text_char(ch) {
+                } else if !needs_xml_filter(ch) {
                     out.push(ch);
                     col += char_width(ch);
                 }
@@ -454,17 +466,6 @@ impl Styler {
         let mut i = 0usize;
         let mut start = 0usize; // start of the pending verbatim segment
 
-        // HTML never reads the column, so counting chars there is
-        // pure waste; SVG needs it for rects and the canvas width.
-        let count = |styler: &Self, seg: &[u8]| {
-            if styler.fmt == Fmt::Svg {
-                // Segments split only at ASCII bytes, so they are
-                // always valid UTF-8 on char boundaries.
-                display_width(std::str::from_utf8(seg).unwrap_or(""), styler.col)
-            } else {
-                0
-            }
-        };
         while i < len {
             // Skip 16 bytes at a time while none needs handling
             // (same scan as push_stripped_escaped).
@@ -488,26 +489,27 @@ impl Styler {
             }
             match bytes[i] {
                 0x1B => {
-                    self.text(out, &line[start..i], count(self, &bytes[start..i]));
+                    self.segment(out, &line[start..i]);
                     i = self.escape(bytes, i);
                     start = i;
                 }
                 b'&' | b'<' | b'>' | b'"' => {
-                    self.text(out, &line[start..i], count(self, &bytes[start..i]));
+                    self.segment(out, &line[start..i]);
                     let entity = match bytes[i] {
                         b'&' => "&amp;",
                         b'<' => "&lt;",
                         b'>' => "&gt;",
                         _ => "&quot;",
                     };
-                    self.text(out, entity, usize::from(self.fmt == Fmt::Svg));
+                    // An escaped entity still occupies just one SVG cell.
+                    self.text(out, entity, usize::from(self.fmt == Fmt::Svg), false);
                     i += 1;
                     start = i;
                 }
                 _ => i += 1,
             }
         }
-        self.text(out, &line[start..], count(self, &bytes[start..]));
+        self.segment(out, &line[start..]);
         self.end_line(out);
     }
 
@@ -787,6 +789,26 @@ mod tests {
         // longest visible line is 4 chars -> 40 + ceil(4 * 8.4) = 74.
         let svg = export_svg("ééé\n\x1b[31mabcd\x1b[0m\n");
         assert!(svg.contains("width=\"74\""), "{svg}");
+    }
+
+    #[test]
+    fn svg_tab_stops_across_entities_and_styles() {
+        let input = "中e\u{301}&\x1b[42m\t\tX\x1b[0m\u{fffe}\u{ffff}<\u{85}Z";
+        let svg = export_svg(input);
+        // The entity ends at column 4. Tabs advance to 8 then 16, X to 17.
+        assert!(
+            svg.contains(">中e\u{301}&amp;            X&lt;Z</text>"),
+            "{svg}"
+        );
+        assert!(
+            svg.contains("<rect x=\"53.6\" y=\"18\" width=\"109.2\""),
+            "{svg}"
+        );
+        let html = export_html(input);
+        assert!(
+            html.contains("\t\tX</span>\u{fffe}\u{ffff}&lt;\u{85}Z"),
+            "{html}"
+        );
     }
 
     #[test]

@@ -364,6 +364,22 @@ fn push_dashes(out: &mut String, mut n: usize) {
     }
 }
 
+// Only the layout branches that actually emit graphics can request a split.
+// The offset includes any clipping prefix already written to the buffer.
+enum ImageEscape<'a> {
+    Inline,
+    Split(&'a mut Option<usize>),
+}
+
+impl ImageEscape<'_> {
+    fn write(self, out: &mut String, escape: &str) {
+        match self {
+            Self::Inline => out.push_str(escape),
+            Self::Split(offset) => *offset = Some(out.len()),
+        }
+    }
+}
+
 impl<'a> Renderer<'a> {
     pub fn new(cfg: &'a Config, theme_arg: Option<&str>, gradient_arg: Option<&str>) -> Self {
         let theme = theme_arg.or(cfg.theme.as_deref()).and_then(find_theme);
@@ -470,24 +486,39 @@ impl<'a> Renderer<'a> {
 
     /// Renders the table into `out`, one line per `\n`, in a single pass.
     pub fn write_table(&self, out: &mut String, distro_id: &str, items: &[ModuleOutput]) {
+        self.render_table(out, distro_id, items, ImageEscape::Inline);
+    }
+
+    fn render_table(
+        &self,
+        out: &mut String,
+        distro_id: &str,
+        items: &[ModuleOutput],
+        image_escape: ImageEscape<'_>,
+    ) {
         // There is no wrapping of our own to disable: long lines are
         // emitted whole and the terminal wraps them, which breaks the
         // side-by-side alignment on the continuation lines.
         // `disable_linewrap` asks the terminal to clip instead
-        // (DECAWM off, restored right after the table in the same
-        // buffer). Only on a real terminal: pipes, JSON and export
-        // never see the escapes.
+        // (DECAWM off, restored right after the table). Only on a
+        // real terminal: pipes, JSON and export never see the escapes.
         let clip = self.disable_linewrap && self.terminal_width.is_some();
         if clip {
             out.push_str("\x1b[?7l");
         }
-        self.write_table_inner(out, distro_id, items);
+        self.write_table_inner(out, distro_id, items, image_escape);
         if clip {
             out.push_str("\x1b[?7h");
         }
     }
 
-    fn write_table_inner(&self, out: &mut String, distro_id: &str, items: &[ModuleOutput]) {
+    fn write_table_inner(
+        &self,
+        out: &mut String,
+        distro_id: &str,
+        items: &[ModuleOutput],
+        image_escape: ImageEscape<'_>,
+    ) {
         let (key_style, reset) = self.key_style();
 
         // A prepared image takes the logo's place wherever the logo
@@ -512,7 +543,7 @@ impl<'a> Renderer<'a> {
             // suppressed by the border (documented in CONFIG.md).
             if top_logo && (self.logo_mode != "none" || image.is_some()) {
                 match image {
-                    Some(image) => Self::write_top_image(out, image),
+                    Some(image) => Self::write_top_image(out, image, image_escape),
                     None => {
                         if let Some((logo, color)) = self.resolve_logo(distro_id, true) {
                             self.write_top_logo(out, &logo, color, reset);
@@ -526,7 +557,7 @@ impl<'a> Renderer<'a> {
 
         if let Some(image) = image {
             if top_logo {
-                Self::write_top_image(out, image);
+                Self::write_top_image(out, image, image_escape);
                 for item in items {
                     self.append_row(out, item, key_style, reset);
                     out.push('\n');
@@ -553,7 +584,7 @@ impl<'a> Renderer<'a> {
                 // every line, including lines past the image height,
                 // exactly like an exhausted ASCII logo. Lines past
                 // the last row still advance past the image.
-                out.push_str(&image.escape);
+                image_escape.write(out, &image.escape);
                 let max_lines = image.rows.max(items.len());
                 for line_idx in 0..max_lines {
                     if let Some(item) = items.get(line_idx) {
@@ -733,7 +764,11 @@ impl<'a> Renderer<'a> {
     /// Image above the table: the escape leaves the cursor at the
     /// image origin, so `rows` newlines move below the image and one
     /// more leaves the blank separator line the ASCII top logo has.
-    fn write_top_image(out: &mut String, image: &crate::ui::image::ImageLogo) {
+    fn write_top_image(
+        out: &mut String,
+        image: &crate::ui::image::ImageLogo,
+        image_escape: ImageEscape<'_>,
+    ) {
         if let Some(lines) = &image.text_lines {
             for line in lines {
                 out.push_str(line);
@@ -742,7 +777,7 @@ impl<'a> Renderer<'a> {
             out.push('\n');
             return;
         }
-        out.push_str(&image.escape);
+        image_escape.write(out, &image.escape);
         for _ in 0..=image.rows {
             out.push('\n');
         }
@@ -960,7 +995,8 @@ impl<'a> Renderer<'a> {
         }
     }
 
-    fn write_stdout(raw: &[u8]) {
+    // A failed or stalled write must also stop any remaining table segments.
+    fn write_stdout(raw: &[u8]) -> bool {
         #[cfg(unix)]
         {
             let mut written = 0;
@@ -976,10 +1012,10 @@ impl<'a> Renderer<'a> {
                     if n == -(libc::EINTR as isize) {
                         continue;
                     }
-                    break;
+                    return false;
                 }
                 if n == 0 {
-                    break;
+                    return false;
                 }
                 written += n as usize;
             }
@@ -989,12 +1025,34 @@ impl<'a> Renderer<'a> {
             use std::io::Write;
             let _ = std::io::stdout().lock().write_all(raw);
         }
+        true
     }
 
     pub fn print_table(&self, distro_id: &str, items: &[ModuleOutput]) {
+        self.print_table_to(distro_id, items, Self::write_stdout);
+    }
+
+    fn print_table_to(
+        &self,
+        distro_id: &str,
+        items: &[ModuleOutput],
+        mut write: impl FnMut(&[u8]) -> bool,
+    ) {
         let mut buf = String::with_capacity(items.len() * 96 + 2048);
-        self.write_table(&mut buf, distro_id, items);
-        Self::write_stdout(buf.as_bytes());
+        if let Some(image) = self.image.as_ref().filter(|_| cfg!(target_os = "linux")) {
+            let mut split = None;
+            self.render_table(&mut buf, distro_id, items, ImageEscape::Split(&mut split));
+            if let Some(offset) = split {
+                let (prefix, suffix) = buf.as_bytes().split_at(offset);
+                if write(prefix) && write(image.escape.as_bytes()) {
+                    write(suffix);
+                }
+                return;
+            }
+        } else {
+            self.write_table(&mut buf, distro_id, items);
+        }
+        write(buf.as_bytes());
     }
 
     pub fn print_json(&self, items: &[ModuleOutput]) {
@@ -1258,6 +1316,68 @@ mod tests {
         });
         renderer.disable_color();
         assert!(renderer.image.is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn split_image_output_matches_buffer_with_and_without_clipping() {
+        let cfg = Config::parse("color = false\n");
+        let mut renderer = Renderer::new(&cfg, None, None);
+        renderer.terminal_width = Some(80);
+        renderer.image = Some(crate::ui::image::ImageLogo {
+            escape: "\x1b_Gpayload\x1b\\".into(),
+            cols: 10,
+            rows: 2,
+            text_lines: None,
+        });
+        let items = [ModuleOutput {
+            id: "os",
+            key: "OS".into(),
+            value: "TestOS".into(),
+            raw_data: FastMap::new(),
+        }];
+        for clip in [false, true] {
+            renderer.disable_linewrap = clip;
+            for (top, border) in [(false, false), (true, false), (true, true), (false, true)] {
+                renderer.logo_top = top;
+                renderer.border = border;
+                let mut expected = String::new();
+                renderer.write_table(&mut expected, "ubuntu", &items);
+                let escape = renderer.image.as_ref().unwrap().escape.as_bytes();
+                let mut actual = Vec::new();
+                let mut borrowed = false;
+                renderer.print_table_to("ubuntu", &items, |bytes| {
+                    borrowed |= bytes.as_ptr() == escape.as_ptr();
+                    actual.extend_from_slice(bytes);
+                    true
+                });
+                assert_eq!(borrowed, top || !border);
+                assert_eq!(actual, expected.as_bytes());
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn split_image_stops_after_failed_write() {
+        let cfg = Config::parse("logo = top\n[style]\ndisable_linewrap = true\n");
+        let mut renderer = Renderer::new(&cfg, None, None);
+        renderer.terminal_width = Some(80);
+        renderer.image = Some(crate::ui::image::ImageLogo {
+            escape: "<IMG>".into(),
+            cols: 10,
+            rows: 2,
+            text_lines: None,
+        });
+        for fail_at in ["\x1b[?7l", "<IMG>"] {
+            let mut failed = false;
+            renderer.print_table_to("ubuntu", &[], |bytes| {
+                assert!(!failed, "wrote more bytes after failing at {fail_at:?}");
+                failed = bytes == fail_at.as_bytes();
+                !failed
+            });
+            assert!(failed);
+        }
     }
 
     #[test]

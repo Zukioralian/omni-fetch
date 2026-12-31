@@ -68,7 +68,12 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // the remaining attributes are read relative to the snapshot dirfd.
     let dirfd = crate::utils::power_supply_dirfd();
     let mut displays = Vec::new();
-    let mut vars = FastMap::with_capacity(16);
+    let with_vars = !cfg!(target_os = "linux") || crate::modules::collect_needs_vars();
+    let mut vars = if with_vars {
+        FastMap::with_capacity(16)
+    } else {
+        FastMap::new()
+    };
     let mut line = [0u8; 128];
     let read = |name: &[u8], suffix: &[u8], line: &mut [u8; 128]| -> Option<String> {
         crate::utils::read_line_at(dirfd, name, suffix, line)
@@ -106,7 +111,7 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
             .unwrap_or_else(|| "Unknown".into());
         let charging = status.eq_ignore_ascii_case("charging");
         let discharging = status.eq_ignore_ascii_case("discharging");
-        let first = vars.is_empty();
+        let first = with_vars && vars.is_empty();
 
         // Energy pair first (µWh); charge pair (µAh) is the fallback
         // for drivers that expose only that. Extra attributes are

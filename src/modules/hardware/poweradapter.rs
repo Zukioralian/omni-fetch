@@ -4,7 +4,12 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // Shared power_supply snapshot with battery (scan + type).
     let dirfd = crate::utils::power_supply_dirfd();
     let mut displays = Vec::new();
-    let mut vars = FastMap::with_capacity(6);
+    let with_vars = !cfg!(target_os = "linux") || crate::modules::collect_needs_vars();
+    let mut vars = if with_vars {
+        FastMap::with_capacity(6)
+    } else {
+        FastMap::new()
+    };
     let mut line = [0u8; 128];
     let read = |name: &[u8], suffix: &[u8], line: &mut [u8; 128]| -> Option<String> {
         crate::utils::read_line_at(dirfd, name, suffix, line)
@@ -62,7 +67,7 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
         }
         displays.push(display);
 
-        if vars.is_empty() {
+        if with_vars && vars.is_empty() {
             vars.insert("online".into(), "true".into());
             vars.insert("type".into(), kind.trim().to_string());
             if let Some(w) = watts {

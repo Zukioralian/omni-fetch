@@ -353,6 +353,69 @@ fn mount_rank(mount: &str) -> (u8, usize, usize) {
     (class, depth, mount.len())
 }
 
+const LINEAR_MOUNT_LIMIT: usize = 32;
+
+// Keep the last entry in the first slot assigned to each mountpoint.
+fn collapse_overmounts(entries: Vec<MountEntry>) -> Vec<MountEntry> {
+    // Avoid hashing small tables. On large Linux tables, borrow the paths
+    // until we know which entries to move, without copying any strings.
+    #[cfg(target_os = "linux")]
+    if entries.len() > LINEAR_MOUNT_LIMIT {
+        let mut slots = FastMap::with_capacity(entries.len());
+        let mut winners = Vec::with_capacity(entries.len());
+        for (index, entry) in entries.iter().enumerate() {
+            let slot = *slots.entry(entry.mount.as_str()).or_insert(winners.len());
+            if slot == winners.len() {
+                winners.push(index);
+            } else {
+                winners[slot] = index;
+            }
+        }
+        if winners.len() == entries.len() {
+            return entries;
+        }
+        let mut entries = entries;
+        // Each winner is at or after its destination, so moving one
+        // cannot displace a winner we have yet to visit.
+        for (slot, &winner) in winners.iter().enumerate() {
+            if slot != winner {
+                entries.swap(slot, winner);
+            }
+        }
+        entries.truncate(winners.len());
+        return entries;
+    }
+
+    let mut collapsed: Vec<MountEntry> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if let Some(slot) = collapsed.iter_mut().find(|e| e.mount == entry.mount) {
+            *slot = entry;
+        } else {
+            collapsed.push(entry);
+        }
+    }
+    collapsed
+}
+
+#[cfg(target_os = "linux")]
+fn mount_group_key(entry: &MountEntry, show_btrfs_subvolumes: bool) -> (&str, Option<&str>) {
+    // Some("") distinguishes btrfs without a subvol= from a plain device.
+    let subvol = (show_btrfs_subvolumes && entry.fstype == "btrfs")
+        .then(|| subvol_of(&entry.opts).unwrap_or(""));
+    (&entry.dev, subvol)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn mount_group_key(entry: &MountEntry, show_btrfs_subvolumes: bool) -> String {
+    if entry.listed.is_some() {
+        format!("\0listed:{}", entry.mount)
+    } else if show_btrfs_subvolumes && entry.fstype == "btrfs" {
+        format!("{}\0{}", entry.dev, subvol_of(&entry.opts).unwrap_or(""))
+    } else {
+        entry.dev.clone()
+    }
+}
+
 /// Select displayable mounts, grouped by device: each group lists
 /// its candidate mounts best-first, so the caller can fall through
 /// to the next candidate when the best one cannot be statfs'ed or
@@ -371,72 +434,67 @@ fn select_mount_groups(
     folders: &[String],
     show_btrfs_subvolumes: bool,
 ) -> Vec<Vec<MountEntry>> {
-    // Collapse overmounts: keep only the last entry per mountpoint.
-    let mut collapsed: Vec<MountEntry> = Vec::with_capacity(entries.len());
-    for entry in entries {
-        if let Some(slot) = collapsed.iter_mut().find(|e| e.mount == entry.mount) {
-            *slot = entry;
-        } else {
-            collapsed.push(entry);
+    let mut collapsed = collapse_overmounts(entries);
+    collapsed.retain_mut(|entry| {
+        entry.listed = folder_index(folders, &entry.mount);
+        if !folders.is_empty() {
+            return entry.listed.is_some();
         }
-    }
+        let pseudo_root =
+            entry.mount == "/" && matches!(entry.fstype.as_str(), "overlay" | "tmpfs" | "rootfs");
+        if is_pseudo_fs(&entry.fstype) && !pseudo_root {
+            return false;
+        }
+        if entry.opts.split(',').any(|opt| opt == "x-gvfs-hide") {
+            return false;
+        }
+        if entry.dev.starts_with("/dev/loop")
+            || entry.dev.starts_with("/dev/ram")
+            || entry.dev.starts_with("/dev/zram")
+            || entry.dev.starts_with("/dev/fd")
+        {
+            return false;
+        }
+        if is_system_mount(&entry.mount) {
+            return false;
+        }
+        #[cfg(darwin_like)]
+        if skip_macos_auto_mount(&entry.mount) {
+            return false;
+        }
+        pseudo_root || entry.dev.starts_with('/') || is_named_fs(&entry.fstype)
+    });
 
     let mut groups: Vec<Vec<MountEntry>> = Vec::new();
-    for mut entry in collapsed {
-        entry.listed = folder_index(folders, &entry.mount);
-        if !folders.is_empty() && entry.listed.is_none() {
-            continue;
+    if cfg!(target_os = "linux") && !folders.is_empty() {
+        // Overmounts are already unique by path; each listed path is a row.
+        groups = collapsed.into_iter().map(|entry| vec![entry]).collect();
+    } else if cfg!(target_os = "linux") && collapsed.len() > LINEAR_MOUNT_LIMIT {
+        // Assign group numbers in encounter order while borrowing the keys,
+        // then move the entries into their groups without cloning them.
+        let mut lookup = FastMap::new();
+        let mut assignments = Vec::with_capacity(collapsed.len());
+        for entry in &collapsed {
+            let key = mount_group_key(entry, show_btrfs_subvolumes);
+            let slot = *lookup.entry(key).or_insert_with(|| {
+                groups.push(Vec::with_capacity(1));
+                groups.len() - 1
+            });
+            assignments.push(slot);
         }
-        if entry.listed.is_none() {
-            let pseudo_root = entry.mount == "/"
-                && matches!(entry.fstype.as_str(), "overlay" | "tmpfs" | "rootfs");
-            if is_pseudo_fs(&entry.fstype) && !pseudo_root {
-                continue;
-            }
-            if entry.opts.split(',').any(|opt| opt == "x-gvfs-hide") {
-                continue;
-            }
-            if entry.dev.starts_with("/dev/loop")
-                || entry.dev.starts_with("/dev/ram")
-                || entry.dev.starts_with("/dev/zram")
-                || entry.dev.starts_with("/dev/fd")
+        for (entry, slot) in collapsed.into_iter().zip(assignments) {
+            groups[slot].push(entry);
+        }
+    } else {
+        for entry in collapsed {
+            let key = mount_group_key(&entry, show_btrfs_subvolumes);
+            match groups
+                .iter_mut()
+                .find(|group| mount_group_key(&group[0], show_btrfs_subvolumes) == key)
             {
-                continue;
+                Some(group) => group.push(entry),
+                None => groups.push(vec![entry]),
             }
-            if is_system_mount(&entry.mount) {
-                continue;
-            }
-            #[cfg(darwin_like)]
-            if skip_macos_auto_mount(&entry.mount) {
-                continue;
-            }
-            if !pseudo_root && !entry.dev.starts_with('/') && !is_named_fs(&entry.fstype) {
-                continue;
-            }
-        }
-        // Group key: the device, or (device, subvolume) when
-        // subvolumes are shown, or the mountpoint itself for
-        // explicitly listed folders (each listed folder is a row).
-        let key = if entry.listed.is_some() {
-            format!("\0listed:{}", entry.mount)
-        } else if show_btrfs_subvolumes && entry.fstype == "btrfs" {
-            format!("{}\0{}", entry.dev, subvol_of(&entry.opts).unwrap_or(""))
-        } else {
-            entry.dev.clone()
-        };
-        match groups.iter_mut().find(|group| {
-            let first = &group[0];
-            let group_key = if first.listed.is_some() {
-                format!("\0listed:{}", first.mount)
-            } else if show_btrfs_subvolumes && first.fstype == "btrfs" {
-                format!("{}\0{}", first.dev, subvol_of(&first.opts).unwrap_or(""))
-            } else {
-                first.dev.clone()
-            };
-            group_key == key
-        }) {
-            Some(group) => group.push(entry),
-            None => groups.push(vec![entry]),
         }
     }
     for group in &mut groups {
@@ -725,6 +783,55 @@ mod tests {
             selected_mounts("tmpfs /data tmpfs rw 0 0\n/dev/sdb1 /data ext4 rw 0 0\n"),
             ["/data"]
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn large_overmount_table_keeps_last_entries_in_first_seen_order() {
+        use std::fmt::Write as _;
+
+        let mut content = String::new();
+        for i in 0..512 {
+            writeln!(content, "/dev/old{i} /mnt/{i} ext4 rw 0 0").unwrap();
+        }
+        for i in (1..512).step_by(2).rev() {
+            writeln!(content, "/dev/new{i} /mnt/{i} ext4 rw 0 0").unwrap();
+        }
+        // Replace one winner again, and hide another before filtering.
+        content.push_str("/dev/last /mnt/1 ext4 ro 0 0\ntmpfs /mnt/3 tmpfs rw 0 0\n");
+        content.push_str("/dev/last /home ext4 rw 0 0\n");
+
+        let groups = select_mount_groups(parse_mounts(&content), &[], false);
+        assert_eq!(groups.len(), 511);
+        assert_eq!(groups[1][0].mount, "/home");
+        assert_eq!(groups[1][1].mount, "/mnt/1");
+        assert_eq!(groups[1][1].opts, "ro");
+        for (group, i) in groups.iter().zip((0..512).filter(|&i| i != 3)) {
+            let expected = match i {
+                1 => "/dev/last".to_string(),
+                i if i % 2 == 1 => format!("/dev/new{i}"),
+                _ => format!("/dev/old{i}"),
+            };
+            assert_eq!(group[0].dev, expected);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn btrfs_without_subvol_groups_separately_from_plain_device() {
+        let groups = select_mount_groups(
+            parse_mounts(
+                "/dev/sda1 /data ext4 rw 0 0\n\
+                 /dev/sda1 /mnt/a btrfs rw 0 0\n\
+                 /dev/sda1 /home btrfs rw,subvol= 0 0\n",
+            ),
+            &[],
+            true,
+        );
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0][0].mount, "/data");
+        assert_eq!(groups[1][0].mount, "/home");
+        assert_eq!(groups[1][1].mount, "/mnt/a");
     }
 
     #[test]
