@@ -1,4 +1,50 @@
 use super::*;
+use std::sync::LazyLock;
+
+struct BatteryReading {
+    pct: i64,
+    status: &'static str,
+    charging: bool,
+}
+
+#[derive(Default)]
+struct PowerSources {
+    on_ac: bool,
+    has_internal_battery: bool,
+    batteries: Vec<BatteryReading>,
+    first_battery_health: Option<String>,
+}
+
+// Keep only owned data; the IOPS descriptions borrow from the CF snapshot.
+static POWER_SOURCES: LazyLock<PowerSources> = LazyLock::new(|| {
+    let mut sources = PowerSources::default();
+    for_each_power_source(|desc| {
+        let state = dict_string(desc, c"Power Source State");
+        sources.on_ac |= state.as_deref() == Some("AC Power");
+        if !is_internal_battery(desc) {
+            return;
+        }
+        sources.has_internal_battery = true;
+        let Some(pct) = battery_pct(
+            dict_i64(desc, c"Current Capacity"),
+            dict_i64(desc, c"Max Capacity"),
+        ) else {
+            return;
+        };
+        let charging = dict_bool(desc, c"Is Charging").unwrap_or(false);
+        let charged = dict_bool(desc, c"Is Charged").unwrap_or(false);
+        let status = battery_status(charging, charged, state.as_deref().unwrap_or_default());
+        if sources.batteries.is_empty() {
+            sources.first_battery_health = dict_string(desc, c"BatteryHealth");
+        }
+        sources.batteries.push(BatteryReading {
+            pct,
+            status,
+            charging,
+        });
+    });
+    sources
+});
 
 /// Run `f` over every IOPS power-source description dictionary.
 fn for_each_power_source(mut f: impl FnMut(CfDictRef)) {
@@ -31,13 +77,7 @@ fn is_internal_battery(desc: CfDictRef) -> bool {
 }
 
 pub(super) fn has_internal_battery() -> bool {
-    let mut found = false;
-    for_each_power_source(|desc| {
-        if is_internal_battery(desc) {
-            found = true;
-        }
-    });
-    found
+    POWER_SOURCES.has_internal_battery
 }
 
 /// Charge percentage from IOPS capacities. Max is normally 100 (the
@@ -75,70 +115,65 @@ pub(super) fn battery_status(charging: bool, charged: bool, state: &str) -> &'st
 }
 
 pub(super) fn battery() -> Collected {
-    let mut displays = Vec::new();
+    let sources = &*POWER_SOURCES;
+    let &BatteryReading {
+        pct,
+        status,
+        charging,
+    } = sources.batteries.first()?;
+    let display = sources
+        .batteries
+        .iter()
+        .map(|b| format!("{}% [{}]", b.pct, b.status))
+        .collect::<Vec<_>>()
+        .join(", ");
     let mut vars = FastMap::new();
-    for_each_power_source(|desc| {
-        if !is_internal_battery(desc) {
-            return;
-        }
-        let Some(pct) = battery_pct(
-            dict_i64(desc, c"Current Capacity"),
-            dict_i64(desc, c"Max Capacity"),
-        ) else {
-            return;
-        };
-        let charging = dict_bool(desc, c"Is Charging").unwrap_or(false);
-        let charged = dict_bool(desc, c"Is Charged").unwrap_or(false);
-        let state = dict_string(desc, c"Power Source State").unwrap_or_default();
-        let status = battery_status(charging, charged, &state);
-        displays.push(format!("{pct}% [{status}]"));
-        if vars.is_empty() {
-            vars.insert("pct".into(), pct.to_string());
-            vars.insert("p".into(), pct.to_string());
-            vars.insert("status".into(), status.into());
-            vars.insert("s".into(), status.into());
-            vars.insert("charging".into(), charging.to_string());
-            vars.insert("discharging".into(), (status == "Discharging").to_string());
-            if let Some(h) = dict_string(desc, c"BatteryHealth") {
-                vars.insert("health".into(), h);
-            }
-        }
-    });
-    if displays.is_empty() {
-        None
-    } else {
-        Some((displays.join(", "), vars))
+    vars.insert("pct".into(), pct.to_string());
+    vars.insert("p".into(), pct.to_string());
+    vars.insert("status".into(), status.into());
+    vars.insert("s".into(), status.into());
+    vars.insert("charging".into(), charging.to_string());
+    vars.insert("discharging".into(), (status == "Discharging").to_string());
+    if let Some(health) = &sources.first_battery_health {
+        vars.insert("health".into(), health.clone());
     }
+    Some((display, vars))
+}
+
+#[derive(Default)]
+struct AdapterDetails {
+    watts: Option<i64>,
+    name: Option<String>,
+    manufacturer: Option<String>,
 }
 
 pub(super) fn poweradapter() -> Collected {
-    let mut on_ac = false;
-    let mut battery_present = false;
-    for_each_power_source(|desc| {
-        if dict_string(desc, c"Power Source State").as_deref() == Some("AC Power") {
-            on_ac = true;
-        }
-        if is_internal_battery(desc) {
-            battery_present = true;
-        }
-    });
-    if !on_ac {
+    let sources = &*POWER_SOURCES;
+    if !sources.on_ac {
         // Only a battery running on its own charge proves the
         // adapter is disconnected. A desktop/VM with no power
         // sources at all is not "Disconnected"; it is unknown.
-        return battery_present.then(|| display_only("Disconnected".into()))?;
+        return sources
+            .has_internal_battery
+            .then(|| display_only("Disconnected".into()))?;
     }
     // Wattage/name live in the external adapter details, not in the
-    // battery's description dictionary.
-    let details = unsafe { IOPSCopyExternalPowerAdapterDetails() };
-    let _details = CfRet(details);
-    let watts = if details.is_null() {
-        None
-    } else {
-        dict_i64(details, c"Watts")
-            .or_else(|| dict_f64(details, c"Watts").map(|w| w.round() as i64))
-            .filter(|&w| w > 0)
-    };
+    // battery's description dictionary. Query only for an AC adapter.
+    static DETAILS: LazyLock<AdapterDetails> = LazyLock::new(|| {
+        let details = unsafe { IOPSCopyExternalPowerAdapterDetails() };
+        let _details = CfRet(details);
+        if details.is_null() {
+            return AdapterDetails::default();
+        }
+        AdapterDetails {
+            watts: dict_i64(details, c"Watts")
+                .or_else(|| dict_f64(details, c"Watts").map(|w| w.round() as i64))
+                .filter(|&w| w > 0),
+            name: dict_string(details, c"Name"),
+            manufacturer: dict_string(details, c"Manufacturer"),
+        }
+    });
+    let watts = DETAILS.watts;
     let display = match watts {
         Some(w) => format!("Connected ({w} W)"),
         None => "Connected".into(),
@@ -151,13 +186,11 @@ pub(super) fn poweradapter() -> Collected {
     if let Some(w) = watts {
         vars.insert("wattage".into(), w.to_string());
     }
-    if !details.is_null() {
-        if let Some(name) = dict_string(details, c"Name") {
-            vars.insert("model".into(), name);
-        }
-        if let Some(manufacturer) = dict_string(details, c"Manufacturer") {
-            vars.insert("manufacturer".into(), manufacturer);
-        }
+    if let Some(name) = &DETAILS.name {
+        vars.insert("model".into(), name.clone());
+    }
+    if let Some(manufacturer) = &DETAILS.manufacturer {
+        vars.insert("manufacturer".into(), manufacturer.clone());
     }
     Some((display, vars))
 }

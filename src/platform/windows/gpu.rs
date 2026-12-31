@@ -2,6 +2,7 @@
 
 use super::ffi::*;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 const DISPLAY_CLASS: &str =
     r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
@@ -63,7 +64,12 @@ struct GpuEntry {
     version: Option<String>,
 }
 
-fn gpu_entries() -> Vec<GpuEntry> {
+fn gpu_entries() -> &'static [GpuEntry] {
+    static ENTRIES: LazyLock<Vec<GpuEntry>> = LazyLock::new(enumerate_gpu_entries);
+    &ENTRIES
+}
+
+fn enumerate_gpu_entries() -> Vec<GpuEntry> {
     let mut entries: Vec<GpuEntry> = Vec::new();
     for sub in enum_subkeys(HKEY_LOCAL_MACHINE, DISPLAY_CLASS) {
         if sub.is_empty() || !sub.chars().all(|c| c.is_ascii_digit()) {
@@ -98,13 +104,13 @@ fn gpu_entries() -> Vec<GpuEntry> {
 }
 
 pub(super) fn gpu(hide_igpu: bool, hide_dgpu: bool) -> Collected {
-    let names: Vec<String> = gpu_entries()
-        .into_iter()
+    let names: Vec<&str> = gpu_entries()
+        .iter()
         .filter(|e| {
             let igpu = is_igpu(&e.name);
             !(igpu && hide_igpu) && !(!igpu && hide_dgpu)
         })
-        .map(|e| e.name)
+        .map(|e| e.name.as_str())
         .collect();
     if names.is_empty() {
         return None;
@@ -116,11 +122,11 @@ pub(super) fn gpu(hide_igpu: bool, hide_dgpu: bool) -> Collected {
 pub(super) fn gpudriver() -> Collected {
     // Same entry selection as gpu(): the driver of a real
     // adapter, not whichever class key enumerates first.
-    let entry = gpu_entries().into_iter().find(|e| e.version.is_some())?;
-    let version = entry.version?;
+    let entry = gpu_entries().iter().find(|e| e.version.is_some())?;
+    let version = entry.version.as_deref()?;
     let provider = entry.provider.trim();
     let display = if provider.is_empty() || is_identifier(provider) {
-        version
+        version.to_owned()
     } else {
         format!("{provider} {version}")
     };

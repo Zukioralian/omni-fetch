@@ -240,21 +240,27 @@ fn deflate(data: &[u8]) -> Vec<u8> {
 
     // Hash chains over 3-byte sequences.
     const HASH_BITS: u32 = 15;
+    const WINDOW: usize = 32768;
     let hash = |i: usize| -> usize {
         let v = u32::from(data[i]) << 16 | u32::from(data[i + 1]) << 8 | u32::from(data[i + 2]);
         ((v.wrapping_mul(0x9E37_79B1)) >> (32 - HASH_BITS)) as usize
     };
     let mut head = vec![usize::MAX; 1 << HASH_BITS];
-    let mut prev = vec![usize::MAX; data.len()];
+    // Each slot records its absolute owner as well as that owner's predecessor.
+    // The owner check rejects a link from a newer position that reused the slot
+    // for a different hash chain; the backwards check below also breaks cycles.
+    let mut prev = vec![(usize::MAX, usize::MAX); data.len().min(WINDOW)];
 
     let mut i = 0;
     while i < data.len() {
         let mut best_len = 0usize;
         let mut best_dist = 0usize;
         if i + 3 <= data.len() {
-            let mut cand = head[hash(i)];
+            let h = hash(i);
+            let mut cand = head[h];
+            let mut newer = i;
             let mut tries = 0;
-            while cand != usize::MAX && i - cand <= 32768 && tries < 64 {
+            while cand < newer && i - cand <= WINDOW && tries < 64 {
                 let max = (data.len() - i).min(258);
                 let mut len = 0;
                 while len < max && data[cand + len] == data[i + len] {
@@ -267,9 +273,17 @@ fn deflate(data: &[u8]) -> Vec<u8> {
                         break;
                     }
                 }
-                cand = prev[cand];
+                newer = cand;
+                let link = prev[cand % WINDOW];
+                if link.0 != cand {
+                    break;
+                }
+                cand = link.1;
                 tries += 1;
             }
+            // Search first: i shares its slot with the legal match at i - WINDOW.
+            prev[i % WINDOW] = (i, head[h]);
+            head[h] = i;
         }
         if best_len >= 3 {
             let sym = LENGTH_BASE
@@ -287,22 +301,17 @@ fn deflate(data: &[u8]) -> Vec<u8> {
             if DIST_EXTRA[dsym] > 0 {
                 w.bits((best_dist - DIST_BASE[dsym]) as u32, DIST_EXTRA[dsym]);
             }
-            // Index every position the match covers so later matches
-            // can start inside it.
-            for j in i..(i + best_len).min(data.len().saturating_sub(2)) {
+            // The start is already indexed. Insert the remaining hashable
+            // positions in order so later matches can start inside this one.
+            for j in i + 1..(i + best_len).min(data.len().saturating_sub(2)) {
                 let h = hash(j);
-                prev[j] = head[h];
+                prev[j % WINDOW] = (j, head[h]);
                 head[h] = j;
             }
             i += best_len;
         } else {
             let (code, len) = lit[data[i] as usize];
             w.code(code, len);
-            if i + 3 <= data.len() {
-                let h = hash(i);
-                prev[i] = head[h];
-                head[h] = i;
-            }
             i += 1;
         }
     }

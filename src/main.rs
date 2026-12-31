@@ -98,6 +98,39 @@ const PREFETCH_IDS: [&str; 13] = [
 /// Local (non-network) prefetch candidates: all but the last two.
 const LOCAL_PREFETCH: usize = PREFETCH_IDS.len() - 2;
 
+// Same order as PREFETCH_IDS. Match on the ID once rather than walking
+// the priority list for every module (including non-candidates).
+fn prefetch_index(id: &str) -> Option<usize> {
+    Some(match id {
+        "packages" => 0,
+        "top" => 1,
+        "wm" => 2,
+        "users" => 3,
+        "disk" => 4,
+        "localip" => 5,
+        "devenv" => 6,
+        "cpucache" => 7,
+        "physicaldisk" => 8,
+        "gpu" => 9,
+        "lm" => 10,
+        "publicip" => 11,
+        "weather" => 12,
+        _ => return None,
+    })
+}
+
+fn prefetch_slots(ids: &[String]) -> [Option<usize>; PREFETCH_IDS.len()] {
+    let mut slots = [None; PREFETCH_IDS.len()];
+    for (slot, id) in ids.iter().enumerate() {
+        if let Some(i) = prefetch_index(id) {
+            // Only the first occurrence consumes a prefetch job. Later
+            // duplicates must see the cache state after joining it.
+            slots[i].get_or_insert(slot);
+        }
+    }
+    slots
+}
+
 struct Prefetch {
     pending: [Option<Prefetched>; PREFETCH_IDS.len()],
     /// Worker budget left for an inline `top` scan after charging the
@@ -373,21 +406,19 @@ fn prefetch(
                 "top" | "lm" | "packages" | "wm" | "users" | "disk" | "localip" | "devenv"
             )
         })
+        .take(2)
         .count();
     let local_work = ids.len() >= 3 || heavy_selected >= 2;
 
     // First pass: cache hits resolve without a thread or budget;
     // misses record whether they want a spawn.
+    let slots = prefetch_slots(ids);
     let mut want_spawn = [false; PREFETCH_IDS.len()];
     for (i, &id) in PREFETCH_IDS.iter().enumerate() {
+        let Some(slot) = slots[i] else { continue };
         if cfg.values.contains_key(id) {
             continue;
         }
-        // The slot is the module's index in `ids`, matching the order
-        // the cache resolved its records in.
-        let Some(slot) = ids.iter().position(|selected| selected == id) else {
-            continue;
-        };
         if i >= LOCAL_PREFETCH {
             // Network pair: stale-while-revalidate plan instead of a
             // plain TTL hit/miss. A stale value resolves as Cached
@@ -905,7 +936,7 @@ impl<'a> Collection<'a> {
             job.mod_info,
             job.key_label,
             result.map(|(val, raw)| Fetched::Full(val, raw)),
-            !job.volatile,
+            cache_enabled && !job.volatile,
             job.timing.then_some(elapsed),
             network_enabled,
             media_enabled,
@@ -938,7 +969,7 @@ fn resolve_slot<'a>(
     mod_info: Option<&'static ModuleInfo>,
     key_label: String,
     collected: Option<Fetched>,
-    cache_miss: bool,
+    write_cache: bool,
     timing: Option<Duration>,
     network_enabled: bool,
     media_enabled: bool,
@@ -956,7 +987,7 @@ fn resolve_slot<'a>(
         unavailable: None,
         error: None,
     };
-    if cache_miss {
+    if write_cache {
         match collected.as_ref() {
             Some(Fetched::Full(val, raw)) if !val.is_empty() => {
                 slot.cache_set = Some((mod_id, val.clone(), raw.clone()));
@@ -2008,9 +2039,6 @@ fn main() {
             }
         }
     }
-    let needs_cache = modules_to_run
-        .iter()
-        .any(|id| !is_volatile(id) && !cfg.values.contains_key(id.as_str()));
     let cache_mode = if no_cache {
         CacheMode::NoCacheFlag
     } else if !cfg.cache {
@@ -2018,16 +2046,23 @@ fn main() {
     } else {
         CacheMode::Enabled
     };
-    let cache_enabled = cfg.cache && !no_cache && needs_cache;
+    let cache_enabled = cache_mode == CacheMode::Enabled
+        && modules_to_run
+            .iter()
+            .any(|id| !is_volatile(id) && !cfg.values.contains_key(id.as_str()));
     let cache_started = clock();
     // No metadata is decoded at load; lookups decode it lazily only
     // for modules with a `[format]` template (and `os`), so there is
     // no meta-id set to build here, cache enabled or not.
-    let config_files: Vec<&std::path::Path> = cfg_path
-        .iter()
-        .map(PathBuf::as_path)
-        .chain(preset_files.iter().map(PathBuf::as_path))
-        .collect();
+    let config_files: Vec<_> = if cache_enabled {
+        cfg_path
+            .iter()
+            .chain(&preset_files)
+            .map(PathBuf::as_path)
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut cache = CacheManager::new_for_modules_with_files(
         cache_enabled,
         &config_files,
@@ -2321,7 +2356,7 @@ fn main() {
         // With the cache off, non-volatile vars would be collected
         // only to be thrown away (no template, no cache store).
         let collect_vars = needs_vars || (!volatile && cache_enabled) || cfg.privacy;
-        let prefetch_idx = PREFETCH_IDS.iter().position(|&id| id == mod_id);
+        let prefetch_idx = prefetch_index(mod_id);
         let job = prefetch_idx.and_then(|i| pending[i].take());
         let (collected, worker_time, cache_miss, net_failure, reason) = match job {
             Some(Prefetched::Cached(fetched)) => {
@@ -2488,7 +2523,7 @@ fn main() {
             mod_info,
             key_label,
             collected,
-            cache_miss,
+            cache_enabled && cache_miss,
             elapsed,
             network_enabled,
             media_enabled,
@@ -2571,7 +2606,8 @@ fn main() {
     // run. `logo = none` from the config still hides it (a CLI
     // `--logo-file` already reset that above); an image logo, when
     // prepared below, takes the same slot and wins on a colour tty.
-    if cfg.logo != "none"
+    if (export_target.is_none() && !json_mode || cfg.show_errors)
+        && cfg.logo != "none"
         && let Some(path) = cfg.logo_file.as_deref()
     {
         match crate::ui::logos::load_logo_file(std::path::Path::new(path)) {
@@ -2777,6 +2813,36 @@ mod tests {
 
     fn config(text: &str) -> Config {
         Config::parse(text)
+    }
+
+    #[test]
+    fn prefetch_uses_first_cache_slot_in_selection_order() {
+        let ids = ["os", "weather", "disk", "weather", "disk", "packages"].map(String::from);
+        let slots = prefetch_slots(&ids);
+        for (i, id) in PREFETCH_IDS.iter().enumerate() {
+            assert_eq!(prefetch_index(id), Some(i));
+            assert_eq!(slots[i], ids.iter().position(|selected| selected == id));
+        }
+        assert_eq!(prefetch_index("os"), None);
+    }
+
+    #[test]
+    fn disabled_cache_does_not_prepare_a_cache_write() {
+        let engine = TemplateEngine::default();
+        let slot = resolve_slot(
+            "host",
+            find_module("host"),
+            "Host".into(),
+            Some(Fetched::Full("laptop".into(), FastMap::new())),
+            false,
+            None,
+            false,
+            false,
+            &config(""),
+            &engine,
+            None,
+        );
+        assert!(slot.cache_set.is_none());
     }
 
     #[test]

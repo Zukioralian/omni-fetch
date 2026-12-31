@@ -768,31 +768,107 @@ fn pad_to(s: &str, width: usize) -> String {
 }
 
 /// Window of `lines` of height `height` keeping `cursor` visible.
-fn window(lines: &[String], cursor: usize, height: usize) -> Vec<String> {
-    if height == 0 {
-        return Vec::new();
-    }
-    let start = if lines.len() <= height {
+fn window_start(line_count: usize, cursor: usize, height: usize) -> usize {
+    if line_count <= height {
         0
     } else {
-        cursor.saturating_sub(height / 2).min(lines.len() - height)
-    };
+        cursor.saturating_sub(height / 2).min(line_count - height)
+    }
+}
+
+fn window(lines: &[String], cursor: usize, height: usize) -> Vec<String> {
+    let start = window_start(lines.len(), cursor, height);
     lines[start..(start + height).min(lines.len())].to_vec()
 }
 
+impl Wizard {
+    /// Format only the module rows that can appear in the current viewport.
+    fn module_window(&self, height: usize) -> Vec<String> {
+        let start = window_start(self.rows.len(), self.module_cursor, height);
+        self.rows
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(height)
+            .map(|(i, row)| match row {
+                Row::Category(category) => format!("\x1b[1m── {} ──\x1b[0m", category.name()),
+                Row::Module(info) => {
+                    let checked = self.choices.modules.contains(&info.id);
+                    let net = if info.is_network {
+                        " (needs --network)"
+                    } else if info.is_media {
+                        " (needs --media)"
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "{}[{}] {:<16} {}{}",
+                        if i == self.module_cursor {
+                            "› "
+                        } else {
+                            "  "
+                        },
+                        if checked { "x" } else { " " },
+                        info.id,
+                        info.description,
+                        net
+                    )
+                }
+            })
+            .collect()
+    }
+}
+
+#[derive(Default)]
+struct PreviewCache {
+    choices: Option<Choices>,
+    lines: Vec<String>,
+}
+
+impl PreviewCache {
+    fn lines(&mut self, choices: &Choices, distro_id: &str) -> &[String] {
+        if self.choices.as_ref() != Some(choices) {
+            self.lines = preview_lines(choices, distro_id);
+            self.choices = Some(choices.clone());
+        }
+        &self.lines
+    }
+}
+
+#[cfg(test)]
 fn render_frame(wizard: &Wizard, distro_id: &str, width: usize, height: usize) -> String {
+    render_frame_cached(
+        wizard,
+        distro_id,
+        width,
+        height,
+        &mut PreviewCache::default(),
+    )
+}
+
+fn render_frame_cached(
+    wizard: &Wizard,
+    distro_id: &str,
+    width: usize,
+    height: usize,
+    preview_cache: &mut PreviewCache,
+) -> String {
     let width = width.max(20);
     let height = height.max(8);
     let body_height = height - 4; // header, tabs, hint, message/path
 
-    let (options, cursor) = wizard.option_lines();
+    let (options, cursor) = if wizard.step == 4 {
+        (Vec::new(), wizard.module_cursor)
+    } else {
+        wizard.option_lines()
+    };
     let preview = if wizard.step == STEP_CONFIRM {
-        let mut lines = vec!["\x1b[1mGenerated config:\x1b[0m".to_string()];
+        let mut lines = vec!["\x1b[1mGenerated config:[0m".to_string()];
         lines.extend(render_config(&wizard.choices).lines().map(str::to_string));
         lines
     } else {
-        let mut lines = vec!["\x1b[1mPreview (placeholder values):\x1b[0m".to_string()];
-        lines.extend(preview_lines(&wizard.choices, distro_id));
+        let mut lines = vec!["\x1b[1mPreview (placeholder values):[0m".to_string()];
+        lines.extend_from_slice(preview_cache.lines(&wizard.choices, distro_id));
         lines
     };
 
@@ -820,7 +896,11 @@ fn render_frame(wizard: &Wizard, distro_id: &str, width: usize, height: usize) -
     if width >= 104 {
         let left_w = 46usize;
         let right_w = width - left_w - 3;
-        let left = window(&options, cursor, body_height);
+        let left = if wizard.step == 4 {
+            wizard.module_window(body_height)
+        } else {
+            window(&options, cursor, body_height)
+        };
         let mut right = preview;
         if right.len() > body_height {
             let hidden = right.len() - body_height + 1;
@@ -839,7 +919,12 @@ fn render_frame(wizard: &Wizard, distro_id: &str, width: usize, height: usize) -
     } else {
         let options_height = (body_height * 55 / 100).max(3).min(body_height - 2);
         let preview_height = body_height - options_height;
-        for line in window(&options, cursor, options_height) {
+        let visible_options = if wizard.step == 4 {
+            wizard.module_window(options_height)
+        } else {
+            window(&options, cursor, options_height)
+        };
+        for line in visible_options {
             out_lines.push(truncate_ansi(&line, width));
         }
         while out_lines.len() < 2 + options_height {
@@ -1190,10 +1275,11 @@ fn run_wizard(path: &Path) -> Option<Choices> {
     let _guard = TerminalGuard::enter()?;
     let distro_id = detect_distro_id();
     let mut wizard = Wizard::new(path.display().to_string(), path.exists());
+    let mut preview_cache = PreviewCache::default();
     let stdout = io::stdout();
     loop {
         let (width, height) = terminal_size();
-        let frame = render_frame(&wizard, &distro_id, width, height);
+        let frame = render_frame_cached(&wizard, &distro_id, width, height, &mut preview_cache);
         {
             let mut lock = stdout.lock();
             // Home, draw, clear each line end + everything below.

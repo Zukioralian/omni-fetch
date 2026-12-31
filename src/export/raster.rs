@@ -9,6 +9,7 @@
 //! so logo art built from them stays sharp at any cell size.
 
 use super::{Rgb, Style, char_width};
+use std::collections::HashMap;
 
 /// Glyph ranges in `font.bin`, in order. Must match `RANGES` and
 /// `SINGLES` in `tools/gen_export_font.py`.
@@ -77,41 +78,33 @@ struct Cell {
     width: usize,
 }
 
-/// Parses rendered output into styled cell rows. SGR applies, other
-/// escapes are skipped, tabs expand to the next multiple of 8.
-/// With `capped`, dimensions past the raster caps are an error
-/// (checked while parsing, before any image buffer exists); plain
-/// text export passes `false` and is unbounded.
-fn parse_cells(rendered: &str, capped: bool) -> Result<Vec<Vec<Cell>>, String> {
-    let mut rows = Vec::new();
+/// Emit None at each row end, including the single empty row for empty input.
+/// Only raster output needs SGR state and size limits; both paths consume
+/// the same escapes and advance the same terminal columns.
+fn walk_cells<const RASTER: bool>(
+    rendered: &str,
+    mut emit: impl FnMut(Option<Cell>),
+) -> Result<(), String> {
     let mut style = Style::default();
     let mut total_cells = 0usize;
-    for line in rendered.lines() {
-        if capped && rows.len() >= MAX_RASTER_ROWS {
+    for (row, line) in rendered.lines().enumerate() {
+        if RASTER && row >= MAX_RASTER_ROWS {
             return Err(format!(
                 "raster export is limited to {MAX_RASTER_ROWS} rows"
             ));
         }
-        let mut row: Vec<Cell> = Vec::new();
         let mut row_col = 0usize;
         let bytes = line.as_bytes();
         let mut i = 0;
         while i < bytes.len() {
             if bytes[i] == 0x1B {
-                // Reuse the SVG/HTML escape handling shape: CSI ... m
-                // is SGR, everything else is skipped whole.
-                if bytes.get(i + 1) == Some(&b'[') {
-                    let mut j = i + 2;
-                    while j < bytes.len() && (0x30..=0x3F).contains(&bytes[j]) {
-                        j += 1;
-                    }
-                    let params = &bytes[i + 2..j];
-                    if bytes.get(j) == Some(&b'm')
-                        && params.iter().all(|&b| b.is_ascii_digit() || b == b';')
-                    {
+                let end = crate::utils::skip_ansi(bytes, i);
+                if RASTER && bytes.get(i + 1) == Some(&b'[') && bytes[end - 1] == b'm' {
+                    let params = &bytes[i + 2..end - 1];
+                    if params.iter().all(|&b| b.is_ascii_digit() || b == b';') {
                         let mut list = [0u32; 32];
                         let mut n = 0;
-                        let mut value: u32 = 0;
+                        let mut value = 0u32;
                         for &b in params.iter().chain(std::iter::once(&b';')) {
                             if b == b';' {
                                 if n < list.len() {
@@ -124,53 +117,55 @@ fn parse_cells(rendered: &str, capped: bool) -> Result<Vec<Vec<Cell>>, String> {
                             }
                         }
                         style.apply_sgr(&list[..n]);
-                        i = j + 1;
-                        continue;
                     }
                 }
-                i = crate::utils::skip_ansi(bytes, i);
+                i = end;
                 continue;
             }
-            let ch_len = utf8_len(bytes[i]);
-            let Some(ch) = line.get(i..i + ch_len).and_then(|s| s.chars().next()) else {
-                break;
+            let ch = line[i..].chars().next().unwrap();
+            i += ch.len_utf8();
+            let width = if ch == '\t' {
+                8 - row_col % 8
+            } else {
+                char_width(ch)
             };
-            i += ch_len;
-            if ch == '\t' {
-                let spaces = 8 - row_col % 8;
-                if capped {
-                    total_cells = total_cells.saturating_add(spaces);
-                    if row_col + spaces > MAX_RASTER_COLS || total_cells > MAX_RASTER_CELLS {
-                        return Err(raster_too_large());
-                    }
+            if width == 0 {
+                continue;
+            }
+            row_col += width;
+            if RASTER {
+                total_cells += width;
+                if row_col > MAX_RASTER_COLS || total_cells > MAX_RASTER_CELLS {
+                    return Err(raster_too_large());
                 }
-                row_col += spaces;
-                for _ in 0..spaces {
-                    row.push(Cell {
+            }
+            if ch == '\t' {
+                for _ in 0..width {
+                    emit(Some(Cell {
                         ch: ' ',
                         style,
                         width: 1,
-                    });
+                    }));
                 }
-                continue;
-            }
-            let width = char_width(ch);
-            if width > 0 {
-                if capped {
-                    total_cells = total_cells.saturating_add(width);
-                    if row_col + width > MAX_RASTER_COLS || total_cells > MAX_RASTER_CELLS {
-                        return Err(raster_too_large());
-                    }
-                }
-                row_col += width;
-                row.push(Cell { ch, style, width });
+            } else {
+                emit(Some(Cell { ch, style, width }));
             }
         }
-        rows.push(row);
+        emit(None);
     }
-    if rows.is_empty() {
-        rows.push(Vec::new());
+    if rendered.is_empty() {
+        emit(None);
     }
+    Ok(())
+}
+
+fn parse_cells(rendered: &str) -> Result<Vec<Vec<Cell>>, String> {
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    walk_cells::<true>(rendered, |cell| match cell {
+        Some(cell) => row.push(cell),
+        None => rows.push(std::mem::take(&mut row)),
+    })?;
     Ok(rows)
 }
 
@@ -181,31 +176,24 @@ fn raster_too_large() -> String {
     )
 }
 
-fn utf8_len(first: u8) -> usize {
-    match first {
-        0x00..=0x7F => 1,
-        0xC0..=0xDF => 2,
-        0xE0..=0xEF => 3,
-        _ => 4,
-    }
-}
-
-/// Plain-text export: the table with every escape sequence removed.
+/// Defer spaces (including wide-character padding) until the next visible
+/// character, so trailing layout padding never enters the output buffer.
 pub fn export_text(rendered: &str) -> String {
     let mut out = String::with_capacity(rendered.len());
-    for row in parse_cells(rendered, false).expect("uncapped parse cannot fail") {
-        for cell in row {
+    let mut spaces = 0;
+    walk_cells::<false>(rendered, |cell| match cell {
+        Some(cell) if cell.ch == ' ' => spaces += 1,
+        Some(cell) => {
+            out.extend(std::iter::repeat_n(' ', spaces));
             out.push(cell.ch);
-            if cell.width == 2 {
-                out.push(' ');
-            }
+            spaces = cell.width - 1;
         }
-        // Trailing padding is layout, not content.
-        while out.ends_with(' ') {
-            out.pop();
+        None => {
+            spaces = 0;
+            out.push('\n');
         }
-        out.push('\n');
-    }
+    })
+    .expect("uncapped parse cannot fail");
     out
 }
 
@@ -247,13 +235,13 @@ fn glyph_index(ch: char) -> Option<usize> {
 
 /// Alpha level 0..=3 of one glyph pixel. Characters outside the font
 /// get a hollow box, the usual missing-glyph sign.
-fn glyph_pixel(ch: char, x: usize, y: usize) -> u8 {
+fn glyph_pixel(bitmap: Option<&[u8]>, x: usize, y: usize) -> u8 {
     if x >= GLYPH_W || y >= GLYPH_H {
         return 0;
     }
-    match glyph_index(ch) {
-        Some(idx) => {
-            let byte = font()[idx * GLYPH_BYTES + y * 2 + x / 4];
+    match bitmap {
+        Some(bitmap) => {
+            let byte = bitmap[y * 2 + x / 4];
             (byte >> (6 - 2 * (x % 4))) & 3
         }
         None => {
@@ -265,7 +253,7 @@ fn glyph_pixel(ch: char, x: usize, y: usize) -> u8 {
 
 /// Bilinear sample of glyph alpha (0.0..=1.0) at fractional glyph
 /// coordinates, so the 8x17 bitmap scales cleanly to a 12x24 cell.
-fn glyph_alpha(ch: char, gx: f32, gy: f32) -> f32 {
+fn glyph_alpha(bitmap: Option<&[u8]>, gx: f32, gy: f32) -> f32 {
     let x0 = gx.floor();
     let y0 = gy.floor();
     let fx = gx - x0;
@@ -274,7 +262,7 @@ fn glyph_alpha(ch: char, gx: f32, gy: f32) -> f32 {
         if x < 0.0 || y < 0.0 {
             0.0
         } else {
-            f32::from(glyph_pixel(ch, x as usize, y as usize)) / 3.0
+            f32::from(glyph_pixel(bitmap, x as usize, y as usize)) / 3.0
         }
     };
     let top = at(x0, y0) * (1.0 - fx) + at(x0 + 1.0, y0) * fx;
@@ -407,8 +395,41 @@ fn blend(fg: Rgb, bg: Rgb, alpha: f32) -> Rgb {
     (mix(fg.0, bg.0), mix(fg.1, bg.1), mix(fg.2, bg.2))
 }
 
+// At most 256 double-width f32 masks (576 KiB of samples) per export.
+const GLYPH_MASK_CACHE_LIMIT: usize = 256;
+
+fn glyph_mask(cell: &Cell) -> Vec<f32> {
+    let pixel_width = CELL_W * cell.width;
+    let bitmap = glyph_index(cell.ch).map(|idx| &font()[idx * GLYPH_BYTES..][..GLYPH_BYTES]);
+    let mut mask = Vec::with_capacity(pixel_width * CELL_H);
+    for dy in 0..CELL_H {
+        let v = (dy as f32 + 0.5) / CELL_H as f32;
+        let gy = (dy as f32 + 0.5) * GLYPH_H as f32 / CELL_H as f32 - 0.5;
+        for dx in 0..pixel_width {
+            let u = (dx as f32 + 0.5) / pixel_width as f32;
+            let alpha = if cell.style.underline && dy >= CELL_H - 3 {
+                1.0
+            } else if let Some(a) = procedural_alpha(cell.ch, u, v) {
+                a
+            } else {
+                let mut gx = (dx as f32 + 0.5) * GLYPH_W as f32 / pixel_width as f32 - 0.5;
+                if cell.style.italic {
+                    gx -= (CELL_H - dy) as f32 * 0.03;
+                }
+                let mut a = glyph_alpha(bitmap, gx, gy);
+                if cell.style.bold {
+                    a = a.max(glyph_alpha(bitmap, gx - 0.7, gy));
+                }
+                a
+            };
+            mask.push(alpha.clamp(0.0, 1.0));
+        }
+    }
+    mask
+}
+
 fn render(rendered: &str) -> Result<Image, String> {
-    let rows = parse_cells(rendered, true)?;
+    let rows = parse_cells(rendered)?;
     let cols = rows
         .iter()
         .map(|r| r.iter().map(|c| c.width).sum::<usize>())
@@ -427,51 +448,61 @@ fn render(rendered: &str) -> Result<Image, String> {
         h,
         px: vec![0; w * h * 3],
     };
-    for y in 0..h {
-        for x in 0..w {
-            img.set(x, y, BG);
-        }
+    for pixel in img.px.chunks_exact_mut(3) {
+        pixel.copy_from_slice(&[BG.0, BG.1, BG.2]);
     }
+    let mut masks = HashMap::new();
     for (row_idx, row) in rows.iter().enumerate() {
         let mut col = 0usize;
+        let y0 = PAD + row_idx * CELL_H;
         for cell in row {
             let x0 = PAD + col * CELL_W;
-            let y0 = PAD + row_idx * CELL_H;
-            let bg = cell.style.bg.unwrap_or(BG);
-            let mut fg = cell.style.fg.unwrap_or(FG);
-            if cell.style.dim {
+            col += cell.width;
+            let style = cell.style;
+            let bg = style.bg.unwrap_or(BG);
+            let cell_px_w = CELL_W * cell.width;
+            if cell.ch == ' ' && !style.underline {
+                if bg != BG {
+                    for dy in 0..CELL_H {
+                        let start = ((y0 + dy) * w + x0) * 3;
+                        for pixel in img.px[start..start + cell_px_w * 3].chunks_exact_mut(3) {
+                            pixel.copy_from_slice(&[bg.0, bg.1, bg.2]);
+                        }
+                    }
+                }
+                continue;
+            }
+            let mut fg = style.fg.unwrap_or(FG);
+            if style.dim {
                 fg = blend(fg, bg, 0.6);
             }
-            let cell_px_w = CELL_W * cell.width;
-            for dy in 0..CELL_H {
-                for dx in 0..cell_px_w {
-                    let u = (dx as f32 + 0.5) / cell_px_w as f32;
-                    let v = (dy as f32 + 0.5) / CELL_H as f32;
-                    let mut alpha = match procedural_alpha(cell.ch, u, v) {
-                        Some(a) => a,
-                        None => {
-                            let mut gx = (dx as f32 + 0.5) * GLYPH_W as f32 / CELL_W as f32 - 0.5;
-                            if cell.width == 2 {
-                                gx = (dx as f32 + 0.5) * GLYPH_W as f32 / cell_px_w as f32 - 0.5;
-                            }
-                            if cell.style.italic {
-                                gx -= (CELL_H - dy) as f32 * 0.03;
-                            }
-                            let gy = (dy as f32 + 0.5) * GLYPH_H as f32 / CELL_H as f32 - 0.5;
-                            let mut a = glyph_alpha(cell.ch, gx, gy);
-                            if cell.style.bold {
-                                a = a.max(glyph_alpha(cell.ch, gx - 0.7, gy));
-                            }
-                            a
+            // Colours and dim affect only compositing, not glyph coverage.
+            let key = (
+                cell.ch,
+                cell.width,
+                style.bold,
+                style.italic,
+                style.underline,
+            );
+            if masks.len() == GLYPH_MASK_CACHE_LIMIT && !masks.contains_key(&key) {
+                masks.clear();
+            }
+            let mask = masks.entry(key).or_insert_with(|| glyph_mask(cell));
+            for (dy, row_mask) in mask.chunks_exact(cell_px_w).enumerate() {
+                for (dx, &alpha) in row_mask.iter().enumerate() {
+                    let rgb = if alpha == 0.0 {
+                        if bg == BG {
+                            continue;
                         }
+                        bg
+                    } else if alpha == 1.0 {
+                        fg
+                    } else {
+                        blend(fg, bg, alpha)
                     };
-                    if cell.style.underline && dy >= CELL_H - 3 {
-                        alpha = 1.0;
-                    }
-                    img.set(x0 + dx, y0 + dy, blend(fg, bg, alpha.clamp(0.0, 1.0)));
+                    img.set(x0 + dx, y0 + dy, rgb);
                 }
             }
-            col += cell.width;
         }
     }
     Ok(img)
@@ -575,6 +606,29 @@ mod tests {
             export_text(SAMPLE),
             "OS: Void \u{2588}\u{2591} \u{2500}\u{253c}\nCPU: \u{0410}\u{041c}\u{0414} \u{2801}\u{28ff}\n"
         );
+    }
+
+    #[test]
+    fn text_keeps_empty_lines_tab_stops_and_internal_padding() {
+        assert_eq!(export_text(""), "\n");
+        assert_eq!(export_text("\n\r\nA\n\n"), "\n\nA\n\n");
+        assert_eq!(
+            export_text("中\x1b[1m\tX\u{301} \x1b[0m\t\n\t中Y中  "),
+            "中       X\n        中 Y中\n"
+        );
+        assert_eq!(
+            export_text("\x1b]8;;url\x07link\x1b]8;;\x1b\\\x1b[2K!\x1b["),
+            "link!\n"
+        );
+    }
+
+    #[test]
+    fn raster_spaces_keep_background_underline_and_column_positions() {
+        let img = render("  \x1b[48;2;1;2;3m \x1b[4m \x1b[0m█").unwrap();
+        assert_eq!(img.get(PAD + CELL_W, PAD), BG);
+        assert_eq!(img.get(PAD + 2 * CELL_W, PAD), (1, 2, 3));
+        assert_eq!(img.get(PAD + 3 * CELL_W, PAD + CELL_H - 1), FG);
+        assert_eq!(img.get(PAD + 4 * CELL_W, PAD), FG);
     }
 
     #[test]
