@@ -959,10 +959,18 @@ jobs:
           TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           ls -lh dist
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
-          elif [ -f CHANGELOG.md ]; then
-            gh release create "$TAG" dist/* --title "$TAG" --notes-file CHANGELOG.md
-          else
-            gh release create "$TAG" dist/* --title "$TAG" --generate-notes
-          fi
+          # Other jobs upload their own assets into the same
+          # release in parallel, so a clobber upload can lose
+          # the race against an in-flight upload of the same
+          # name. Retry instead of failing the release.
+          for attempt in 1 2 3 4 5; do
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" dist/* --clobber && break
+            else
+              gh release create "$TAG" dist/* --title "$TAG" \
+                --generate-notes && break
+            fi
+            echo "upload attempt $attempt failed, retrying"
+            sleep 20
+            if [ "$attempt" = 5 ]; then exit 1; fi
+          done
