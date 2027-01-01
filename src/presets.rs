@@ -265,6 +265,9 @@ pub(crate) fn builtin_preset_exists(name: &str) -> bool {
 
 /// Does a preset name resolve at all (user file or built-in)?
 /// Used by `--check-config`; probes the presets directories.
+/// On Linux the checker probes the user file itself and calls
+/// `builtin_preset_exists`, so this wrapper is non-Linux only.
+#[cfg(not(target_os = "linux"))]
 pub fn preset_exists(name: &str) -> bool {
     match normalize_preset_name(name) {
         Some(stem) => {

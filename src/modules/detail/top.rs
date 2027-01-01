@@ -59,7 +59,7 @@ fn rss_leader(proc_dir: &Path) -> Option<(Leader, usize)> {
 
 // Keep the directory open for relative statm/comm reads. Enumeration is
 // complete before the RSS scan, so processes never waits for those reads.
-pub(crate) struct ProcSnapshot {
+pub struct ProcSnapshot {
     fd: i32,
     pids: Vec<u32>,
     #[cfg(target_os = "linux")]
@@ -288,7 +288,7 @@ pub fn collect_with_budget(budget: usize) -> Option<(String, FastMap<String, Str
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn collect_shared(
+pub fn collect_shared(
     snapshot: &ProcSnapshot,
     budget: usize,
 ) -> Option<(String, FastMap<String, String>)> {

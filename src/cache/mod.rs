@@ -903,7 +903,7 @@ impl CacheManager {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn get_os_for_logo(
+    pub fn get_os_for_logo(
         &self,
         slot: Option<usize>,
         ttl: Option<u64>,
