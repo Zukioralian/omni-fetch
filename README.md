@@ -90,6 +90,18 @@ cd omni-fetch
 cargo build --release
 ```
 
+On NixOS, build from source. The GNU release archive is dynamically linked for the usual Linux layout, and NixOS does not start such binaries. The repository has no flake, so `nix develop` and `nix run` have nothing to enter. Take the toolchain from nixpkgs instead:
+
+```sh
+git clone https://github.com/Zukioralian/omni-fetch
+cd omni-fetch
+nix-shell -p cargo rustc gcc
+cargo build --release
+./target/release/omni-fetch
+```
+
+With flakes enabled, `nix shell nixpkgs#cargo nixpkgs#rustc nixpkgs#gcc` gives the same shell. Copy `target/release/omni-fetch` to a directory on `PATH`, for example `~/.local/bin`, to run it outside the clone.
+
 On Android, unpack the archive inside Termux and put the binary on `PATH`, for example `tar -xzf omni-fetch-android-aarch64.tar.gz -C $PREFIX/bin`. The `os` row shows the Android version and SDK level. `host` uses the marketing name when the vendor publishes one, `board` and `cpu` name the SoC, `disk` reports the `/data` volume, and `packages` counts Termux packages.
 
 ## Build and run
