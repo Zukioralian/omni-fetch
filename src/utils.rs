@@ -1636,7 +1636,9 @@ pub fn boot_epoch_ns() -> i64 {
         if rc != 0 {
             return 0;
         }
-        tv.tv_sec * 1_000_000_000 + i64::from(tv.tv_usec) * 1000
+        #[allow(clippy::useless_conversion)]
+        let boot_ns = tv.tv_sec * 1_000_000_000 + i64::from(tv.tv_usec) * 1000;
+        boot_ns
     }
     #[cfg(windows)]
     {
