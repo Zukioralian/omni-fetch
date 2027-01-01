@@ -2,9 +2,9 @@
 
 [English](../en/building.md) | [README](../../README.ru.md)
 
-omni-fetch собирается через Cargo. Цели: Linux, macOS и Windows (`cfg(target_os = "linux")` / `cfg(target_os = "macos")` / `cfg(target_os = "windows")`). Внешняя зависимость одна, крейт `libc`; остальное берётся из стандартной библиотеки Rust. На macOS коллекторы ходят в sysctl, IOKit и POSIX API, а не в procfs и sysfs. На Windows коллекторы ходят в Win32: RtlGetVersion, реестр, SMBIOS, GlobalMemoryStatusEx, Toolhelp32, буквы дисков. DXGI, SetupAPI и похожие библиотеки подгружаются только если выбран соответствующий модуль.
+omni-fetch собирается через Cargo. Бэкенды лежат в `src/platform/`: Linux, macOS, Windows, Android, FreeBSD, NetBSD, OpenBSD и DragonFly. iOS, iPadOS и tvOS используют Darwin-коллекторы от macOS. Внешняя зависимость одна, крейт `libc`; остальное берётся из стандартной библиотеки Rust. На macOS коллекторы ходят в sysctl, IOKit и POSIX API, а не в procfs и sysfs. На Windows коллекторы ходят в Win32: RtlGetVersion, реестр, SMBIOS, GlobalMemoryStatusEx, Toolhelp32, буквы дисков. DXGI, SetupAPI и похожие библиотеки подгружаются только если выбран соответствующий модуль. BSD-бэкенды читают узлы sysctl, statvfs или statfs и системную базу пакетов. Строки без читаемого источника остаются пустыми.
 
-Если собирать не хочется, в [GitHub Releases](https://github.com/Zukioralian/omni-fetch/releases) лежат Linux-тарболы, `omni-fetch-macos-aarch64.tar.gz` для Apple Silicon и `omni-fetch-windows-x86_64-msvc.zip`. Intel Mac собирается локально: `cargo build --release`. Теги `v*` CI кладёт под этими именами. В v0.1.1 архивы ещё назывались `omnifetch-*`.
+Если собирать не хочется, в [GitHub Releases](https://github.com/Zukioralian/omni-fetch/releases) лежат Linux-тарболы, macOS-тарболы для Apple Silicon и Intel, `omni-fetch-windows-x86_64-msvc.zip`, `omni-fetch-android-aarch64.tar.gz`, iOS- и tvOS-тарболы для устройств с джейлбрейком и `omni-fetch-freebsd-x86_64.tar.gz`. Для NetBSD, OpenBSD и DragonFly готового архива пока нет. Их собирают из исходников на самой системе или проверяют кроссом, как это делает CI. Теги `v*` CI кладёт под этими именами. В v0.1.1 архивы ещё назывались `omnifetch-*`.
 
 ## Требования
 
@@ -55,7 +55,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-Тесты покрывают библиотеку и исполняемый файл. Формат и предупреждения не заменяют живой вывод, диагностику конфига, JSON, маскировку приватности и работу кэша. Linux-джобы остаются на Ubuntu. Джоба `macos-latest` собирает Darwin-коллекторы с `target_os`, гоняет короткий дымовой запуск и пакует `omni-fetch-macos-aarch64.tar.gz`. Джоба `windows-latest` делает то же для Windows и пакует `omni-fetch-windows-x86_64-msvc.zip` с `target-cpu=x86-64-v2`. Тег `v*` на GitHub Release кладёт Linux-тарболы, macOS-тарболл и этот zip.
+Тесты покрывают библиотеку и исполняемый файл. Формат и предупреждения не заменяют живой вывод, диагностику конфига, JSON, маскировку приватности и работу кэша. Linux-джобы остаются на Ubuntu. Джобы macOS и Windows собирают свои бэкенды, гоняют тесты и пакуют релизные архивы. Джобы Android и iOS собирают свои тарболы кроссом. Джоба FreeBSD проверяет `x86_64-unknown-freebsd` кроссом вместе с тестами, потом собирает релизный файл через clang и lld с sysroot FreeBSD 15.2. Джобы NetBSD, OpenBSD и DragonFly проверяют свои цели кроссом вместе с тестами, архивов не собирают. OpenBSD и DragonFly относятся к целям низкого уровня поддержки, поэтому CI проверяет их ночным тулчейном с `-Z build-std=std,panic_abort`.
 
 Быстрая локальная проверка:
 
