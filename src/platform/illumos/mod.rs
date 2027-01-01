@@ -348,7 +348,7 @@ struct SwapEnt {
     ste_length: libc::off_t,
     ste_pages: libc::c_long,
     ste_free: libc::c_long,
-    ste_flags: libc::c_long,
+    ste_flags: libc::c_int,
 }
 
 #[repr(C)]
@@ -361,7 +361,7 @@ unsafe extern "C" {
     fn swapctl(cmd: libc::c_int, arg: *mut libc::c_void) -> libc::c_int;
 }
 
-const SC_LIST: libc::c_int = 3;
+const SC_LIST: libc::c_int = 2;
 const SC_GETNSWP: libc::c_int = 4;
 
 /// Total and free swap pages from a swapctl SC_LIST table.
@@ -378,27 +378,45 @@ fn swap_pages(entries: &[(i64, i64)]) -> Option<(u64, u64)> {
 }
 
 fn swap() -> Collected {
-    let count = unsafe { swapctl(SC_GETNSWP, std::ptr::null_mut()) };
-    if count <= 0 {
-        return None;
-    }
-    // One path buffer per entry, as SC_LIST requires.
-    let mut paths: Vec<[u8; 256]> = vec![[0u8; 256]; count as usize];
-    let mut table: Vec<u8> =
-        vec![0u8; size_of::<SwapTbl>() + (count as usize).saturating_sub(1) * size_of::<SwapEnt>()];
-    let tbl = table.as_mut_ptr().cast::<SwapTbl>();
-    unsafe {
-        (*tbl).swt_n = count;
-        let entries = std::ptr::addr_of_mut!((*tbl).swt_ent).cast::<SwapEnt>();
-        for (index, path) in paths.iter_mut().enumerate() {
-            (*entries.add(index)).ste_path = path.as_mut_ptr().cast();
-        }
-        if swapctl(SC_LIST, tbl.cast()) < 0 {
+    // The device count can grow between SC_GETNSWP and SC_LIST.
+    // Retry with a fresh count a few times instead of reporting
+    // a truncated table or giving up on the first race.
+    for _ in 0..4 {
+        let count = unsafe { swapctl(SC_GETNSWP, std::ptr::null_mut()) };
+        if count <= 0 {
             return None;
         }
-        let mut pages = Vec::with_capacity(count as usize);
-        for index in 0..count as usize {
-            let entry = &*entries.add(index);
+        // One MAXPATHLEN path buffer per entry, as SC_LIST
+        // requires. The table itself is u64 words so the entry
+        // array keeps its 8-byte alignment: an int count, four
+        // bytes of padding, then the entries.
+        let mut paths: Vec<[u8; 1024]> = vec![[0u8; 1024]; count as usize];
+        let words = (8 + count as usize * size_of::<SwapEnt>()).div_ceil(8);
+        let mut table: Vec<u64> = vec![0u64; words];
+        let tbl = table.as_mut_ptr().cast::<SwapTbl>();
+        let listed = unsafe {
+            (*tbl).swt_n = count;
+            let entries = std::ptr::addr_of_mut!((*tbl).swt_ent).cast::<SwapEnt>();
+            for (index, path) in paths.iter_mut().enumerate() {
+                (*entries.add(index)).ste_path = path.as_mut_ptr().cast();
+            }
+            swapctl(SC_LIST, tbl.cast())
+        };
+        if listed < 0 {
+            return None;
+        }
+        if listed >= count {
+            // The table filled up. One more count check tells a
+            // stable full table from a device added mid-call.
+            let now = unsafe { swapctl(SC_GETNSWP, std::ptr::null_mut()) };
+            if now > count {
+                continue;
+            }
+        }
+        let entries = unsafe { std::ptr::addr_of!((*tbl).swt_ent).cast::<SwapEnt>() };
+        let mut pages = Vec::with_capacity(listed as usize);
+        for index in 0..listed as usize {
+            let entry = unsafe { &*entries.add(index) };
             pages.push((entry.ste_pages as i64, entry.ste_free as i64));
         }
         let (total_pages, free_pages) = swap_pages(&pages)?;
@@ -410,15 +428,16 @@ fn swap() -> Collected {
         let used_fmt = utils::format_bytes(used);
         let total_fmt = utils::format_bytes(total);
         let display = format!("{used_fmt} / {total_fmt} ({pct}%)");
-        with_vars(
+        return with_vars(
             display,
             &[
                 ("used", used_fmt),
                 ("total", total_fmt),
                 ("pct", pct.to_string()),
             ],
-        )
+        );
     }
+    None
 }
 
 /// Byte counts and the df percentage from raw statvfs fields.
