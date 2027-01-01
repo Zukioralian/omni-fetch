@@ -365,12 +365,18 @@ pub fn packages() -> Collected {
 /// with a stray entry or two must not shadow the real database.
 /// The first directory that holds packages wins, so an empty
 /// directory does not shadow the real one either, and the two
-/// are never summed. Hidden entries are not packages.
+/// are never summed. Hidden entries are not packages, and
+/// neither are the repos and triggers directories other BSD
+/// package databases keep beside the packages.
+fn is_package_dir_name(name: &[u8]) -> bool {
+    !name.starts_with(b".") && name != b"repos" && name != b"triggers"
+}
+
 fn count_pkgsrc_database() -> Option<u64> {
     for path in [c"/usr/pkg/pkgdb", c"/var/db/pkg"] {
         let mut count = 0u64;
         let opened = utils::scan_dir_typed(path, |name, dirfd, d_type| {
-            if !name.starts_with(b".") && utils::entry_is_dir(dirfd, name, d_type) {
+            if is_package_dir_name(name) && utils::entry_is_dir(dirfd, name, d_type) {
                 count += 1;
             }
         });
@@ -719,9 +725,17 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
 #[cfg(test)]
 mod tests {
     use super::{
-        bios_date_display, bios_display, decode_sysctl_i64, disk_usage, pages_to_bytes,
-        parse_uvmexp, securelevel_label,
+        bios_date_display, bios_display, decode_sysctl_i64, disk_usage, is_package_dir_name,
+        pages_to_bytes, parse_uvmexp, securelevel_label,
     };
+
+    #[test]
+    fn package_dir_names_skip_repos_and_triggers() {
+        assert!(is_package_dir_name(b"bash-5.2"));
+        assert!(!is_package_dir_name(b"repos"));
+        assert!(!is_package_dir_name(b"triggers"));
+        assert!(!is_package_dir_name(b".hidden"));
+    }
 
     #[test]
     fn disk_counts_use_frsize_not_bsize() {

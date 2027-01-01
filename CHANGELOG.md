@@ -10,7 +10,7 @@
 
 - Hostile-input fixes on every OS: FreeBSD `swap` reads used space through the `vm.swap_info` MIB with the device index appended; external text stripping removes APC, DCS, PM and SOS string sequences and the 8-bit C1 forms with their payloads; an explicit `--image` past 16,777,216 declared pixels is an error; a character cut by the `command` output cap no longer prints as U+FFFD; an explicit `--quotes-file` must be a regular file; `--json` rejects `--border`, `--border-title` and `--export`; control characters in `Warnings` are escaped.
 
-- More hostile-input fixes: a UTF-8 BOM no longer breaks the config, a `--logo-file` or the first `nameserver` in `/etc/resolv.conf`; link-local IPv6 nameservers with a zone ID are accepted; an explicit `--image` rejects PNG files with a duplicate IHDR, a missing PLTE, an invalid bit depth, interlacing or IDAT data that inflates past the declared scanlines; the border frame caps at the terminal width, or 120 cells in a pipe, and wraps long rows inside the frame.
+- More hostile-input fixes: a UTF-8 BOM no longer breaks the config, a `--logo-file` or the first `nameserver` in `/etc/resolv.conf`; link-local IPv6 nameservers with a zone ID are accepted; an explicit `--image` rejects PNG files with a duplicate IHDR, a missing PLTE, an invalid bit depth, interlacing or IDAT data that inflates past the declared scanlines; the border frame caps at the terminal width, or 120 cells in a pipe, and wraps long rows inside the frame; NetBSD `packages` no longer counts the `repos` and `triggers` directories.
 
 ### Русский
 
@@ -20,7 +20,7 @@
 
 - Исправления по враждебному вводу на всех ОС: `swap` на FreeBSD читает занятое место через MIB `vm.swap_info` с добавленным индексом устройства; очистка внешнего текста убирает строковые последовательности APC, DCS, PM и SOS и 8-битные C1-формы вместе с payload; явный `--image` с заявленными размерами больше 16 777 216 пикселей теперь ошибка; символ, разрезанный пределом вывода `command`, не печатается как U+FFFD; явный `--quotes-file` должен быть обычным файлом; `--json` отклоняет `--border`, `--border-title` и `--export`; управляющие символы в `Warnings` экранируются.
 
-- Ещё исправления по враждебному вводу: UTF-8 BOM больше не ломает конфиг, `--logo-file` и первый `nameserver` в `/etc/resolv.conf`; link-local IPv6 nameserver с zone ID принимается; явный `--image` отклоняет PNG с дублем IHDR, без PLTE, с неверной глубиной бита, с interlacing и с IDAT, который разворачивается дальше заявленных строк пикселей; рамка ограничена шириной терминала, а в pipe шириной 120 ячеек, и переносит длинные строки внутри рамки.
+- Ещё исправления по враждебному вводу: UTF-8 BOM больше не ломает конфиг, `--logo-file` и первый `nameserver` в `/etc/resolv.conf`; link-local IPv6 nameserver с zone ID принимается; явный `--image` отклоняет PNG с дублем IHDR, без PLTE, с неверной глубиной бита, с interlacing и с IDAT, который разворачивается дальше заявленных строк пикселей; рамка ограничена шириной терминала, а в pipe шириной 120 ячеек, и переносит длинные строки внутри рамки; `packages` на NetBSD больше не считает каталоги `repos` и `triggers`.
 
 ## 0.2.3 - 2027-01-01
 
