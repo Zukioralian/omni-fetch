@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.4 - 2027-01-01
+
+### English
+
+- NetBSD port (x86_64). A dedicated backend in `src/platform/netbsd/` reads `os` from `kern.osrelease`, `cpu` from `machdep.cpu_brand` with `hw.model` as the fallback and `hw.ncpu` for the thread count, `memory` from `hw.physmem64` and the free and inactive page counters of `vm.uvmexp2`, `swap` from the swap page counters of the same structure, `processes` from the returned length of a `kern.proc2` table fetch, `host`, `board` and `bios` from the `machdep.dmi` sysctl nodes with the BIOS date converted from YYYYMMDD to MM/DD/YYYY, `security` from `kern.securelevel`, `initsystem` as rc, and `disk` through statvfs. Shell, terminal, editor, locale, users, datetime, load average, uptime, DNS, local IP, git, quote and devenv reuse the shared POSIX collectors. `packages` counts package directories in `/var/db/pkg` or `/usr/pkg/pkgdb` and names pkgin as the manager when it is installed, pkgsrc otherwise. Battery and CPU temperature stay empty, since both live behind the envsys proplib interface and have no sysctl source. The chassis type stays empty as well: `machdep.dmi.chassis-type` repeats the chassis vendor, and the type itself is only in the raw SMBIOS table. The session cache honours `XDG_CACHE_HOME`. Rows without a readable source stay empty and join the `Unavailable` row. CI gained a NetBSD job that cross-checks `x86_64-unknown-netbsd` with tests.
+
+### Русский
+
+- Порт на NetBSD (x86_64). Отдельный бэкенд в `src/platform/netbsd/` читает `os` из `kern.osrelease`, `cpu` из `machdep.cpu_brand` с `hw.model` как запасным вариантом и `hw.ncpu` для числа потоков, `memory` из `hw.physmem64` и счётчиков свободных и неактивных страниц `vm.uvmexp2`, `swap` из счётчиков страниц подкачки той же структуры, `processes` из возвращённой длины таблицы `kern.proc2`, `host`, `board` и `bios` из sysctl-узлов `machdep.dmi` с датой BIOS, приведённой из YYYYMMDD к MM/DD/YYYY, `security` из `kern.securelevel`, `initsystem` как rc, а `disk` через statvfs. Shell, терминал, редактор, локаль, пользователи, дата и время, load average, uptime, DNS, локальный IP, git, quote и devenv берут общие POSIX-коллекторы. `packages` считает каталоги пакетов в `/var/db/pkg` или `/usr/pkg/pkgdb` и называет менеджером pkgin, когда он установлен, иначе pkgsrc. Батарея и температура CPU остаются пустыми: обе живут за интерфейсом envsys на proplib, sysctl-источника у них нет. Тип корпуса тоже пустой: `machdep.dmi.chassis-type` повторяет вендора корпуса, а сам тип есть только в сырой таблице SMBIOS. Кэш сессии учитывает `XDG_CACHE_HOME`. Строки без читаемого источника остаются пустыми и попадают в строку `Unavailable`. В CI появилась NetBSD-джоба с кросс-проверкой `x86_64-unknown-netbsd` вместе с тестами.
+
 ## 0.2.3 - 2027-01-01
 
 ### English
