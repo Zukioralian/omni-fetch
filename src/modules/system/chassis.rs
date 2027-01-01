@@ -1,7 +1,7 @@
 use super::read_smbios_value;
 use crate::utils::{FastMap, FastMapExt as _};
 
-fn chassis_type_to_string(code: u32) -> &'static str {
+pub(crate) fn chassis_type_to_string(code: u32) -> &'static str {
     match code & 0x7F {
         1 => "Other",
         2 => "Unknown",

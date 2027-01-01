@@ -170,6 +170,71 @@ fn host() -> Collected {
     )
 }
 
+/// BIOS display from the SMBIOS kenv fields, in the same shape
+/// the Linux collector prints: vendor, version, date in brackets.
+fn bios_display(vendor: &str, version: &str, date: &str) -> String {
+    let mut display = format!("{vendor} {version}").trim().to_string();
+    if !date.is_empty() {
+        display.push_str(&format!(" ({date})"));
+    }
+    display
+}
+
+fn bios() -> Collected {
+    // smbios.bios.{vendor,version,reldate} kenv variables.
+    let vendor = read_kenv("smbios.bios.vendor").unwrap_or_default();
+    let version = read_kenv("smbios.bios.version")?;
+    let date = read_kenv("smbios.bios.reldate").unwrap_or_default();
+    let display = bios_display(&vendor, &version, &date);
+    if display.is_empty() {
+        return None;
+    }
+    // machdep.bootmethod is "UEFI" or "BIOS" on FreeBSD.
+    let bios_type = match read_kenv("machdep.bootmethod").as_deref() {
+        Some(method) if method.eq_ignore_ascii_case("UEFI") => "UEFI",
+        _ => "BIOS",
+    };
+    with_vars(
+        display,
+        &[
+            ("vendor", vendor),
+            ("version", version),
+            ("date", date),
+            ("type", bios_type.into()),
+        ],
+    )
+}
+
+/// Chassis type name from the kenv value: a numeric SMBIOS code
+/// maps through the shared table, a name FreeBSD already
+/// translated passes through.
+fn chassis_type_name(raw: &str) -> String {
+    match raw.trim().parse::<u32>() {
+        Ok(code) => system::chassis::chassis_type_to_string(code).to_string(),
+        Err(_) => raw.trim().to_string(),
+    }
+}
+
+fn chassis() -> Collected {
+    // smbios.chassis.{maker,type,version,serial} kenv variables.
+    let raw_type = read_kenv("smbios.chassis.type")?;
+    let name = chassis_type_name(&raw_type);
+    if name.is_empty() || name == "Unknown" {
+        return None;
+    }
+    let mut pairs: Vec<(&str, String)> = vec![("type", name.clone())];
+    if let Some(maker) = read_kenv("smbios.chassis.maker") {
+        pairs.push(("vendor", maker));
+    }
+    if let Some(version) = read_kenv("smbios.chassis.version") {
+        pairs.push(("version", version));
+    }
+    if let Some(serial) = read_kenv("smbios.chassis.serial") {
+        pairs.push(("serial", serial));
+    }
+    with_vars(name, &pairs)
+}
+
 fn read_kenv(name: &str) -> Option<String> {
     // kenv(2) via libc: KENV_GET copies the value into the buffer.
     let cname = std::ffi::CString::new(name).ok()?;
@@ -458,6 +523,8 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
         "os" => os(),
         "kernel" => system::kernel::collect(),
         "host" => host(),
+        "bios" => bios(),
+        "chassis" => chassis(),
         "uptime" => system::uptime::collect(),
         "loadavg" => system::loadavg::collect(),
         "processes" => processes(),
@@ -529,7 +596,7 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_sysctl_i64, vmtotal_threads};
+    use super::{bios_display, chassis_type_name, decode_sysctl_i64, vmtotal_threads};
 
     #[test]
     fn sysctl_i64_sign_extends_int_nodes() {
@@ -551,6 +618,19 @@ mod tests {
         assert_eq!(vmtotal_threads(&buf), Some(24));
         assert_eq!(vmtotal_threads(&buf[..80]), None);
         assert_eq!(vmtotal_threads(&[0u8; 88]), None);
+    }
+
+    #[test]
+    fn bios_and_chassis_kenv_shapes() {
+        assert_eq!(
+            bios_display("innotek GmbH", "VirtualBox", "12/01/2006"),
+            "innotek GmbH VirtualBox (12/01/2006)"
+        );
+        assert_eq!(bios_display("", "1.0", ""), "1.0");
+        // Numeric SMBIOS code and a pre-translated name both work.
+        assert_eq!(chassis_type_name("10"), "Notebook");
+        assert_eq!(chassis_type_name("Notebook"), "Notebook");
+        assert_eq!(chassis_type_name(" 3 "), "Desktop");
     }
 
     #[test]
