@@ -229,10 +229,7 @@ fn count_pkg_database() -> Option<u64> {
         // Old pkgng layout: one directory per package. Files
         // (local.sqlite-wal, -shm and friends) and the repos /
         // triggers directories are not packages.
-        if name != b"repos"
-            && name != b"triggers"
-            && utils::entry_is_dir(dirfd, name, d_type)
-        {
+        if name != b"repos" && name != b"triggers" && utils::entry_is_dir(dirfd, name, d_type) {
             count += 1;
         }
     });
