@@ -15,10 +15,10 @@ fn parse_resolv(content: &str, servers: &mut Vec<String>) {
         if parts.next() == Some("nameserver")
             && let Some(ns) = parts.next()
             && let Some(ip) = parse_nameserver(ns)
+            && servers.len() < MAX_SERVERS
+            && !servers.contains(&ip)
         {
-            if servers.len() < MAX_SERVERS && !servers.contains(&ip) {
-                servers.push(ip);
-            }
+            servers.push(ip);
         }
     }
 }
