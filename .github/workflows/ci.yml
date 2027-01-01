@@ -486,7 +486,7 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
           rustup target add x86_64-unknown-freebsd --toolchain stable
-          sudo apt-get update -qq && sudo apt-get install -y -qq clang lld xz-utils
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang lld xz-utils zstd
 
       - name: Check
         run: cargo +stable check --locked --tests --target x86_64-unknown-freebsd
@@ -536,6 +536,25 @@ jobs:
           rm -rf dist/*
           ls -lh "$artifact" "$artifact.sha256"
 
+      # A .pkg for `pkg add`, built by tools/make-freebsd-pkg.py
+      # from the same staged tree as the tarball.
+      - name: Package pkg
+        run: |
+          version="${{ inputs.release_tag || github.ref_name }}"
+          version="${version#v}"
+          case "$version" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) version="$(grep '^version' Cargo.toml | cut -d'"' -f2)" ;;
+          esac
+          mkdir -p stage
+          cp "target/x86_64-unknown-freebsd/release/omni-fetch" stage/omni-fetch
+          sh tools/stage-extras.sh stage
+          python3 tools/make-freebsd-pkg.py stage "$version" \
+            "omni-fetch-freebsd-x86_64.pkg"
+          sha256sum "omni-fetch-freebsd-x86_64.pkg" \
+            > "omni-fetch-freebsd-x86_64.pkg.sha256"
+          ls -lh omni-fetch-freebsd-x86_64.*
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -543,6 +562,8 @@ jobs:
           path: |
             omni-fetch-freebsd-x86_64.tar.gz
             omni-fetch-freebsd-x86_64.tar.gz.sha256
+            omni-fetch-freebsd-x86_64.pkg
+            omni-fetch-freebsd-x86_64.pkg.sha256
           if-no-files-found: error
 
       # The release job does not wait for FreeBSD: on a tag, upload
@@ -555,12 +576,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
-          artifact="omni-fetch-freebsd-x86_64.tar.gz"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$artifact" "$artifact.sha256" --clobber
+            gh release upload "$TAG" omni-fetch-freebsd-x86_64.* --clobber
           else
-            gh release create "$TAG" "$artifact" "$artifact.sha256" --title "$TAG" --notes-file CHANGELOG.md || \
-              gh release upload "$TAG" "$artifact" "$artifact.sha256" --clobber
+            gh release create "$TAG" omni-fetch-freebsd-x86_64.* --title "$TAG" --notes-file CHANGELOG.md || \
+              gh release upload "$TAG" omni-fetch-freebsd-x86_64.* --clobber
           fi
 
   build:
