@@ -26,9 +26,9 @@
 //! 40..44  record count
 //! 44      pkg_kind      0 none, 1 pacman, 2 dpkg, 3 rpm, 4 xbps,
 //!                       5/6 Homebrew, 7 Termux dpkg under `$PREFIX`
-//! 45      collector_epoch  Android collector generation; a mismatch
-//!                       discards values collected by older Android
-//!                       collectors instead of serving them forever
+//! 45      collector_epoch  collector generation; a mismatch discards
+//!                       values collected by older collectors instead
+//!                       of serving them forever
 //! 46..64  reserved, zero
 //! ```
 //!
@@ -188,11 +188,24 @@ const PKG_DBS: [(u8, &std::ffi::CStr); 6] = [
 /// Termux dpkg status lives under `$PREFIX`, so it has no fixed
 /// path in `PKG_DBS`; kind 7 resolves it dynamically.
 const PKG_KIND_TERMUX: u8 = 7;
-/// Android collectors changed shape in 0.2.1 (host/board/disk/gpu/
-/// packages). Caches written by the first Android build carry epoch
-/// 0 and are discarded once; other OSes keep epoch 0 and their old
-/// caches stay valid.
-const COLLECTOR_EPOCH: u8 = if cfg!(target_os = "android") { 1 } else { 0 };
+/// Collector generations whose cached values must not survive an
+/// upgrade. Android collectors changed shape in 0.2.1 (host, board,
+/// disk, gpu, packages), and the illumos and Haiku collectors changed
+/// shape during their live tests (the illumos `os` row gained the
+/// architecture, for one). Caches written by those earlier builds
+/// carry epoch 0 and are discarded once. Boot-static rows such as
+/// `os` have no TTL, so without the bump an upgraded binary would
+/// keep serving the old row until reboot. Other systems keep epoch
+/// 0 and their old caches stay valid.
+const COLLECTOR_EPOCH: u8 = if cfg!(any(
+    target_os = "android",
+    target_os = "illumos",
+    target_os = "haiku"
+)) {
+    1
+} else {
+    0
+};
 
 fn termux_dpkg_status_path(prefix: &str) -> Option<String> {
     if prefix.is_empty() {
@@ -1175,8 +1188,8 @@ impl CacheManager {
                     return;
                 }
                 if header.collector_epoch != COLLECTOR_EPOCH {
-                    // Older Android collectors wrote this file; do
-                    // not merge their records back in.
+                    // Older collectors wrote this file; do not
+                    // merge their records back in.
                     (self.raw.clone(), self.count, None)
                 } else {
                     (
@@ -1734,6 +1747,33 @@ mod tests {
         mgr.clear_negative("weather#neg");
         assert!(!mgr.negative_fresh_at(None, "weather#neg", 60));
         assert!(mgr.entry_age_at(None, "weather#neg").unwrap() > 1_000_000);
+    }
+
+    #[test]
+    fn load_discards_cache_from_another_collector_epoch() {
+        // An upgraded binary must not serve boot-static rows (no TTL)
+        // collected by an older collector generation: the whole file
+        // goes, and the lookup is a miss.
+        let dir =
+            std::env::temp_dir().join(format!("omni-fetch-epoch-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let file = dir.join("cache_0.bin");
+        let header = Header {
+            saved_at_ns: 1_700_000_000_000_000_000,
+            collector_epoch: COLLECTOR_EPOCH.wrapping_add(1),
+            ..Header::default()
+        };
+        let raw = build_file(&[("os", "OmniOS v11 r151060", &[])], &header);
+        fs::write(&file, &raw).unwrap();
+
+        let mut mgr = manager_with(raw, &[]);
+        mgr.raw = Vec::new();
+        mgr.count = 0;
+        mgr.cache_file = file.to_string_lossy().into_owned();
+        mgr.load(Some(&["os".to_string()]));
+        assert_eq!(mgr.get_value_at(Some(0), "os", None), None);
+        assert!(!file.exists(), "stale-epoch cache file must be removed");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
