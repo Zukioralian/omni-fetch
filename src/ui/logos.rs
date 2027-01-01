@@ -500,6 +500,13 @@ pub fn load_logo(id: &str, mini: bool) -> Option<Logo> {
     load_logo_maybe_exact(id, mini, false)
 }
 
+/// Whether `id` resolves to a real logo (embedded, fuzzy, or a
+/// filesystem asset), for validating an explicit `--logo` instead
+/// of silently falling back to the generic art.
+pub fn logo_exists(id: &str) -> bool {
+    load_logo(id, false).is_some() || load_logo(id, true).is_some()
+}
+
 /// Like [`load_logo`], but only an exact stem match counts: no fuzzy
 /// substring match. The oversized-logo downgrade uses this so a logo
 /// without its own mini variant (e.g. `wii_linux`) keeps its art

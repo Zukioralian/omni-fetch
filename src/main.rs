@@ -1312,6 +1312,17 @@ fn validate_cli_value(flag: &str, value: &std::ffi::OsStr) -> Result<(), String>
         "--gradient" => crate::ui::themes::find_gradient(&text)
             .is_none()
             .then_some("unknown gradient"),
+        // A path is a logo file (checked when read, with a warning
+        // and fallback); a bare name must resolve to a real logo
+        // or a keyword, not silently draw the generic art.
+        "--logo" => (!matches!(
+            text.to_ascii_lowercase().as_str(),
+            "auto" | "none" | "mini" | "top"
+        ) && !text.contains('/')
+            && !text.contains('\\')
+            && !text.ends_with(".txt")
+            && !crate::ui::logos::logo_exists(&text))
+        .then_some("unknown logo (see --list-logos)"),
         "--modules" | "--exclude" => module_ids(text.as_bytes())
             .next()
             .is_none()
@@ -2003,7 +2014,16 @@ fn main() {
 
     // Apply CLI overrides (after any preset overlay, so flags win)
     if let Some(l) = custom_logo {
-        cfg.logo = l;
+        // Keywords are matched exactly downstream; distro IDs are
+        // normalised by the logo loader itself.
+        cfg.logo = if matches!(
+            l.to_ascii_lowercase().as_str(),
+            "auto" | "none" | "mini" | "top"
+        ) {
+            l.to_ascii_lowercase()
+        } else {
+            l
+        };
     }
     if logo_mini {
         cfg.logo = "mini".to_string();
@@ -3513,7 +3533,12 @@ mod tests {
             (vec!["-tnord"], vec!["--theme", "nord"]),
             (vec!["-t=nord"], vec!["--theme", "nord"]),
             (vec!["-jm", "os,cpu"], vec!["--json", "--modules", "os,cpu"]),
-            (vec!["--logo=-odd"], vec!["--logo", "-odd"]),
+            (vec!["--logo=arch"], vec!["--logo", "arch"]),
+            (vec!["--logo", "none"], vec!["--logo", "none"]),
+            (
+                vec!["--logo", "art/logo.txt"],
+                vec!["--logo", "art/logo.txt"],
+            ),
             (vec!["--export=out.svg"], vec!["--export", "out.svg"]),
             (vec!["--config-schema"], vec!["--config-schema"]),
             (
@@ -3551,6 +3576,8 @@ mod tests {
             (vec!["-"], "unexpected positional"),
             (vec!["--theme="], "non-empty"),
             (vec!["--theme", "nope"], "unknown theme"),
+            (vec!["--logo", "nope"], "unknown logo"),
+            (vec!["--logo=-odd"], "unknown logo"),
             (vec!["--gradient", "nope"], "unknown gradient"),
             (vec!["--border-title", "middle"], "left, center, or right"),
             (vec!["--completion", "tcsh"], "bash, zsh, fish"),
