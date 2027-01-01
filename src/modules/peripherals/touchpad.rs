@@ -35,8 +35,7 @@ fn collect_from_devices(
     // second, so a stick or mouse sharing the vendor cannot win.
     for explicit_only in [true, false] {
         for device in devices {
-            if device.has_handlers && (device.block_contains_mouse || device.block_contains_event)
-            {
+            if device.has_handlers && (device.block_contains_mouse || device.block_contains_event) {
                 for line in &device.name_lines {
                     let name = line.trim_start_matches("N: Name=").trim().trim_matches('"');
                     if is_touchpad_name(&name.to_lowercase(), explicit_only) {
@@ -60,8 +59,7 @@ mod tests {
         let content = "N: Name=\"AlpsPS/2 ALPS DualPoint Stick\"\nH: Handlers=mouse0 event5\n\nN: Name=\"AlpsPS/2 ALPS DualPoint TouchPad\"\nH: Handlers=mouse1 event6\n";
         let (name, _) = collect_from_content(content).expect("touchpad");
         assert_eq!(name, "AlpsPS/2 ALPS DualPoint TouchPad");
-        let only_stick =
-            "N: Name=\"AlpsPS/2 ALPS DualPoint Stick\"\nH: Handlers=mouse0 event5\n";
+        let only_stick = "N: Name=\"AlpsPS/2 ALPS DualPoint Stick\"\nH: Handlers=mouse0 event5\n";
         assert!(collect_from_content(only_stick).is_none());
     }
 }
