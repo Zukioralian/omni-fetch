@@ -9,6 +9,8 @@
 - Release installers: pkg and dmg for macOS, msi for Windows. Both installers are unsigned.
 - Archives and packages carry the man page, shell completions and example presets.
 - Release files carry Sigstore build provenance. The release page holds an SPDX SBOM.
+- FreeBSD `disk` percentage follows df. FreeBSD `swap` reports used space from `vm.swap_info`. Hidden directories no longer count as FreeBSD packages in the fallback layout.
+- OpenBSD runs no longer abort in `current_exe` when an unknown logo is requested.
 
 ### Русский
 
@@ -17,6 +19,8 @@
 - Установщики релиза: pkg и dmg для macOS, msi для Windows. Оба установщика без подписи.
 - В архивах и пакетах лежат man-страница, дополнения для шеллов и примеры пресетов.
 - У файлов релиза есть provenance с подписью Sigstore. На странице релиза лежит SBOM в формате SPDX.
+- Процент `disk` на FreeBSD считается по формуле df. `swap` на FreeBSD показывает занятое место из `vm.swap_info`. Скрытые каталоги больше не считаются пакетами FreeBSD в запасной раскладке.
+- Запуск на OpenBSD больше не падает в `current_exe` при запросе неизвестного логотипа.
 
 ## 0.2.3 - 2027-01-01
 
