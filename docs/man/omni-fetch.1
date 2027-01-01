@@ -1,4 +1,4 @@
-.TH OMNI-FETCH 1 "2026-12-29" "omni-fetch 0.2.0" "User Commands"
+.TH OMNI-FETCH 1 "2027-01-01" "omni-fetch 0.2.6" "User Commands"
 .SH NAME
 omni-fetch \- fast system information fetcher
 .SH SYNOPSIS
@@ -9,7 +9,9 @@ omni-fetch \- fast system information fetcher
 prints system information next to a distro logo in the terminal.
 The module registry has 89 entries: OS and boot, desktop and terminal,
 hardware (including NPU), peripherals, network, storage, and custom rows.
-Linux, macOS, and Windows are first-class targets.
+Linux, macOS, Windows, Android, FreeBSD, NetBSD, OpenBSD, and
+DragonFly have their own backends. iOS, iPadOS, and tvOS reuse the
+macOS Darwin collectors on jailbroken devices.
 Output modes are the terminal table, JSON, and export to SVG, HTML, PNG, JPG, GIF, BMP, PPM or plain text.
 The only crate dependency is
 .BR libc .
@@ -39,7 +41,8 @@ in the config. A bad file warns and falls back to the distro logo.
 .TP
 .BR \-i ", " \-\-image " \fIPATH\fR
 Image logo for kitty/Ghostty/WezTerm/iTerm2/sixel terminals, chafa text
-cells elsewhere. PNG/GIF/APNG; animated on kitty/iTerm2, first frame on
+cells elsewhere. PNG/GIF/APNG, interlaced Adam7 PNG included;
+JPEG only on iTerm2. Animated on kitty/iTerm2, first frame on
 sixel/chafa. Falls back to the ASCII logo in pipes and with
 .BR \-\-no-color / NO_COLOR.
 .TP
@@ -50,7 +53,9 @@ Image size in terminal cells (cols 1..200, rows 1..100).
 Image protocol: auto, kitty, iterm2, sixel, chafa, none.
 .TP
 .B \-\-border
-Wrap output in a unicode border.
+Wrap output in a unicode border. The frame is capped at the terminal
+width, or 120 cells in a pipe or export. Long values and labels wrap
+inside the frame.
 .TP
 .BR \-\-border-title " \fIAL\fR
 Border title alignment: left, center, right.
@@ -141,8 +146,9 @@ and refresh in the background; only
 waits for the network.
 .TP
 .B \-\-media
-Enable media/player modules: now playing via MPRIS on Linux, short
-timeout, never in the default set.
+Enable media/player modules: now playing via MPRIS on Linux,
+MediaRemote on macOS, SMTC on Windows. Short timeout, never in the
+default set.
 .TP
 .BR \-\-quotes-file " \fIPATH\fR
 Use a custom quotes file (text|author per line).
@@ -198,8 +204,17 @@ User configuration (TOML subset).
 User layout presets; shadow built-ins of the same name.
 .TP
 .I /dev/shm/omni-fetch
-Session cache on Linux (or
-.IR /tmp/omni-fetch ).
+Session cache on Linux.
+.TP
+.I $XDG_CACHE_HOME/omni-fetch
+Session cache on FreeBSD, NetBSD, OpenBSD, and DragonFly. An unset or
+relative
+.B XDG_CACHE_HOME
+falls back to
+.IR /tmp/omni-fetch .
+.TP
+.I /tmp/omni-fetch
+Session cache on macOS.
 .SH ENVIRONMENT
 .TP
 .B NO_COLOR
