@@ -2153,7 +2153,8 @@ fn main() {
         cfg.privacy = privacy;
     }
 
-    // Explicit `--logo-file` / `--logo <path>` / `--image` files are
+    // Explicit `--logo-file` / `--logo <path>` / `--image` /
+    // `--quotes-file` files are
     // checked now, before collecting anything, and a bad one is an
     // error (exit 2, like an unknown `--logo` name) in every output
     // mode. Rendering alone cannot be trusted with this: a pipe,
@@ -2180,6 +2181,11 @@ fn main() {
         && let Err(err) = crate::ui::image::validate_image_file(path, cfg.image_protocol)
     {
         fail_explicit_file("--image", err.to_string());
+    }
+    if let Some(path) = quotes_file.as_deref()
+        && let Err(err) = crate::modules::content::quote::validate_quotes_file(path)
+    {
+        fail_explicit_file("--quotes-file", err);
     }
 
     // Size rendering ([units]) is process-wide: modules and the

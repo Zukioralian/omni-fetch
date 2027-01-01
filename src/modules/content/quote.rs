@@ -24,6 +24,17 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
     Some(build(text, author))
 }
 
+/// Check an explicitly requested (`--quotes-file`) file before
+/// the run: it must be a readable regular file within the same
+/// size cap as other user-named text files. A FIFO or device
+/// (`/dev/zero`) is an error here, not a silently empty quote
+/// row; the collector itself stays soft for its other callers.
+pub fn validate_quotes_file(path: &std::path::Path) -> Result<(), String> {
+    crate::utils::read_regular_file_capped(path, 32 * 1024 * 1024)
+        .map(|_| ())
+        .map_err(|err| format!("could not read quotes file {}: {err}", path.display()))
+}
+
 pub fn collect_with_file(path: Option<&str>) -> Option<(String, FastMap<String, String>)> {
     let path = match path {
         Some(p) => p,
@@ -82,4 +93,31 @@ fn build(text: &str, author: &str) -> (String, FastMap<String, String>) {
         format!("\"{}\" — {}", text, author)
     };
     (display, vars)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_quotes_file;
+
+    #[test]
+    fn explicit_quotes_file_must_be_regular() {
+        let dir = std::env::temp_dir().join(format!("omni-quotes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("quotes.txt");
+        std::fs::write(&file, "text|author\n").unwrap();
+        assert!(validate_quotes_file(&file).is_ok());
+        assert!(validate_quotes_file(&dir.join("missing.txt")).is_err());
+        assert!(validate_quotes_file(&dir).is_err());
+        #[cfg(unix)]
+        {
+            assert!(validate_quotes_file(std::path::Path::new("/dev/zero")).is_err());
+            let fifo = dir.join("quotes.fifo");
+            let c_path =
+                std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+            assert!(validate_quotes_file(&fifo).is_err());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
