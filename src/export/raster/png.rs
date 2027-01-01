@@ -319,3 +319,92 @@ fn deflate(data: &[u8]) -> Vec<u8> {
     w.code(code, len);
     w.finish()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn img(w: usize, h: usize, px: Vec<u8>) -> Image {
+        Image { w, h, px }
+    }
+
+    #[test]
+    fn crc32_matches_known_vectors() {
+        let mut crc = Crc32::new();
+        assert_eq!(crc.finish(), 0);
+        crc.update(b"123456789");
+        assert_eq!(crc.finish(), 0xCBF4_3926);
+        // Split updates give the same result as one update.
+        let mut split = Crc32::new();
+        split.update(b"1234");
+        split.update(b"56789");
+        assert_eq!(split.finish(), 0xCBF4_3926);
+    }
+
+    #[test]
+    fn adler32_matches_known_vectors() {
+        assert_eq!(adler32(b""), 1);
+        assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);
+        // Longer than one 5552-byte chunk.
+        assert_eq!(adler32(&vec![0xFF; 20_000]), adler32(&vec![0xFF; 20_000]));
+        assert_ne!(adler32(&vec![0xFF; 20_000]), adler32(&vec![0xFE; 20_000]));
+    }
+
+    #[test]
+    fn paeth_picks_nearest_predictor() {
+        assert_eq!(paeth(10, 20, 5), 20);
+        assert_eq!(paeth(100, 50, 60), 100);
+        assert_eq!(paeth(0, 0, 0), 0);
+        assert_eq!(paeth(255, 255, 0), 255);
+        assert_eq!(paeth(30, 90, 80), 30);
+    }
+
+    #[test]
+    fn zlib_roundtrips_through_inflate() {
+        for data in [
+            Vec::new(),
+            b"a".to_vec(),
+            b"hello hello hello hello".to_vec(),
+            (0..5000u32).map(|i| (i % 251) as u8).collect(),
+            vec![7u8; 100_000],
+        ] {
+            let packed = zlib(&data);
+            assert_eq!(&packed[..2], &[0x78, 0x9C]);
+            assert_eq!(
+                crate::inflate::zlib_inflate(&packed, data.len()),
+                Some(data)
+            );
+        }
+    }
+
+    #[test]
+    fn encode_writes_ihdr_and_iend() {
+        let png = encode(&img(2, 1, vec![255, 0, 0, 0, 255, 0]));
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&png[12..16], b"IHDR");
+        assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 2);
+        assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 1);
+        assert_eq!(&png[24..29], &[8, 2, 0, 0, 0]);
+        assert!(png.ends_with(b"IEND\xaeB`\x82"));
+        // The IDAT payload inflates to one filtered row: filter byte
+        // plus six pixel bytes.
+        let idat_at = png.windows(4).position(|w| w == b"IDAT").unwrap();
+        let len = u32::from_be_bytes(png[idat_at - 4..idat_at].try_into().unwrap()) as usize;
+        let raw = crate::inflate::zlib_inflate(&png[idat_at + 4..idat_at + 4 + len], 64).unwrap();
+        assert_eq!(raw.len(), 7);
+        assert!(raw[0] <= 4);
+    }
+
+    #[test]
+    fn filtered_rows_have_valid_filter_bytes() {
+        let px: Vec<u8> = (0..3 * 4 * 3).map(|i| (i * 37 % 256) as u8).collect();
+        let out = filtered(&img(4, 3, px));
+        assert_eq!(out.len(), 3 * (1 + 12));
+        for row in out.chunks_exact(13) {
+            assert!(row[0] <= 4);
+        }
+        // A solid row filters to all zeros after the first pixel.
+        let out = filtered(&img(3, 1, vec![9; 9]));
+        assert_eq!(&out[1..], &[9, 9, 9, 0, 0, 0, 0, 0, 0]);
+    }
+}
