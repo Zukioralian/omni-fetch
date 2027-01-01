@@ -1526,7 +1526,10 @@ mod tests {
             "/home/u/.cache/omni-fetch"
         );
         // Relative or unset keeps the historical fixed path.
-        assert_eq!(super::cache_dir_from_xdg(Some("rel/cache")), "/tmp/omni-fetch");
+        assert_eq!(
+            super::cache_dir_from_xdg(Some("rel/cache")),
+            "/tmp/omni-fetch"
+        );
         assert_eq!(super::cache_dir_from_xdg(None), "/tmp/omni-fetch");
     }
 

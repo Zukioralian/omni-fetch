@@ -3020,8 +3020,7 @@ fn main() {
         } else {
             match target.parent() {
                 Some(parent) if !parent.as_os_str().is_empty() => {
-                    std::fs::create_dir_all(parent)
-                        .and_then(|()| std::fs::write(&target, &content))
+                    std::fs::create_dir_all(parent).and_then(|()| std::fs::write(&target, &content))
                 }
                 _ => std::fs::write(&target, &content),
             }
@@ -3565,10 +3564,7 @@ mod tests {
         // the module is absent, the cache note only follows it.
         let info = find_module("gpu");
         let reason = negative_cache_reason("gpu", info, false, false, 60);
-        assert!(
-            reason.starts_with("no value: no GPU found"),
-            "{reason}"
-        );
+        assert!(reason.starts_with("no value: no GPU found"), "{reason}");
         assert!(reason.contains("negative cache, TTL 60s"), "{reason}");
     }
 

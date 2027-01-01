@@ -2,8 +2,26 @@ use crate::utils::{FastMap, FastMapExt as _};
 use std::path::Path;
 
 const KNOWN_SHELLS: &[&str] = &[
-    "sh", "bash", "zsh", "fish", "csh", "tcsh", "dash", "ash", "ksh", "mksh", "pdksh", "yash",
-    "xonsh", "nu", "elvish", "ion", "oil", "osh", "pwsh", "powershell",
+    "sh",
+    "bash",
+    "zsh",
+    "fish",
+    "csh",
+    "tcsh",
+    "dash",
+    "ash",
+    "ksh",
+    "mksh",
+    "pdksh",
+    "yash",
+    "xonsh",
+    "nu",
+    "elvish",
+    "ion",
+    "oil",
+    "osh",
+    "pwsh",
+    "powershell",
 ];
 
 /// Shell name from a process name or path, when it is a known
@@ -11,9 +29,7 @@ const KNOWN_SHELLS: &[&str] = &[
 fn known_shell_name(raw: &str) -> Option<String> {
     let base = Path::new(raw.trim()).file_name()?.to_string_lossy();
     let name = base.strip_prefix('-').unwrap_or(&base);
-    KNOWN_SHELLS
-        .contains(&name)
-        .then(|| name.to_string())
+    KNOWN_SHELLS.contains(&name).then(|| name.to_string())
 }
 
 /// Which shell to report: the parent process when it is a known
@@ -47,12 +63,7 @@ fn parent_process_name(ppid: i32) -> Option<String> {
     let path = std::ffi::CString::new(format!("/proc/{ppid}/comm")).ok()?;
     let mut buf = [0u8; 64];
     let bytes = crate::utils::read_small_file(&path, &mut buf)?;
-    Some(
-        std::str::from_utf8(bytes)
-            .ok()?
-            .trim()
-            .to_string(),
-    )
+    Some(std::str::from_utf8(bytes).ok()?.trim().to_string())
 }
 
 /// Parent process path on FreeBSD from `kern.proc.pathname.<pid>`,
@@ -158,7 +169,10 @@ mod tests {
             Some("zsh".into())
         );
         // No shell parent: $SHELL as before, unknown names kept.
-        assert_eq!(choose_shell(None, Some("/bin/fish".into())), Some("fish".into()));
+        assert_eq!(
+            choose_shell(None, Some("/bin/fish".into())),
+            Some("fish".into())
+        );
         assert_eq!(
             choose_shell(None, Some("/opt/myshell".into())),
             Some("myshell".into())
