@@ -400,7 +400,7 @@ mod tests {
         let px: Vec<u8> = (0..3 * 4 * 3).map(|i| (i * 37 % 256) as u8).collect();
         let out = filtered(&img(4, 3, px));
         assert_eq!(out.len(), 3 * (1 + 12));
-        for row in out.chunks_exact(13) {
+        for row in out.as_chunks::<13>().0 {
             assert!(row[0] <= 4);
         }
         // A solid row filters to all zeros after the first pixel.
