@@ -59,13 +59,13 @@ pub mod peripherals;
     allow(dead_code)
 )]
 pub mod system;
-#[cfg(unix)]
 #[cfg_attr(
     any(
         darwin_like,
         target_os = "android",
         target_os = "freebsd",
-        target_os = "netbsd"
+        target_os = "netbsd",
+        windows
     ),
     allow(dead_code)
 )]
