@@ -661,6 +661,20 @@ jobs:
       - name: Check
         run: cargo +nightly check --locked --tests --target x86_64-unknown-dragonfly -Z build-std=std,panic_abort
 
+  illumos:
+    name: illumos x86_64 (cross check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup target add x86_64-unknown-illumos --toolchain stable
+
+      - name: Check
+        run: cargo +stable check --locked --tests --target x86_64-unknown-illumos
+
   build:
     name: ${{ matrix.name }}
     needs: checks
