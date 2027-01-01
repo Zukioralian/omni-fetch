@@ -4,23 +4,33 @@
 
 [English](README.md)
 
-В реестре 89 модулей: система и загрузка, рабочий стол и терминал, оборудование, периферия, сеть, накопители и свои строки.
+omni-fetch печатает информацию о системе в терминале: ОС, ядро, аптайм, shell, рабочий стол, процессор, память, диски и другое, рядом с логотипом. Запуск показывает машину одним взглядом. Вывод подходит для скриншота и для проверки системы после обновления.
 
-Платформы:
+Для первого запуска файл настроек не нужен. Темы, пресеты и логотипы встроены, строки позже меняются в конфиге. Те же данные отдаются в JSON для скриптов или экспортируются картинкой и текстом.
 
-- Linux, macOS, Windows: отдельные цели, каждая за своим `cfg(target_os)`.
-- Android (aarch64, Termux): Linux-коллекторы там, где интерфейсы ядра совпадают. Название устройства, SoC, семейство GPU и версия Android берутся из системных свойств.
-- iOS, iPadOS, tvOS (aarch64, только с джейлбрейком, экспериментально, без теста на реальном железе): Darwin-коллекторы macOS, sysctl и IOKit там, где устройство их отдаёт, пустые строки там, где не отдаёт. Разделение повторяет iOS-порт fastfetch, адаптировано по лицензии MIT с указанием авторства в коде.
-- FreeBSD (x86_64): свой бэкенд в `src/platform/freebsd/`. sysctl, SMBIOS-переменные kenv, statfs и база pkg в SQLite.
-- NetBSD (x86_64): свой бэкенд в `src/platform/netbsd/`. sysctl, узлы `machdep.dmi`, statvfs и база пакетов pkgsrc. Батарея, температура CPU и тип корпуса остаются пустыми.
-- OpenBSD (x86_64): свой бэкенд в `src/platform/openbsd/`. sysctl по числовому MIB, statvfs и база пакетов pkg_add. Батарея, температура CPU, плата, BIOS и корпус остаются пустыми.
-- DragonFly (x86_64): свой бэкенд в `src/platform/dragonfly/`. sysctl, SMBIOS-переменные kenv, statvfs и база pkg в SQLite.
+Работает на Linux, macOS, Windows, Android в Termux и BSD-системах. Детали по каждой системе лежат [ниже](#платформы-и-модули).
 
-BSD-бэкенды делят общие POSIX-коллекторы для shell, терминала, локали, DNS и локального IP. Строки без читаемого источника остаются пустыми. Кэш сессии учитывает `XDG_CACHE_HOME`.
+## Быстрый старт
 
-omni-fetch рисует компактную таблицу в терминале. JSON идёт отдельным режимом, а `--export` пишет SVG, HTML, PNG, JPG, GIF, BMP, PPM или обычный текст. Код на Rust. Внешняя зависимость одна, крейт `libc`.
+Установка скриптом:
 
-В [релизах](https://github.com/Zukioralian/omni-fetch/releases) лежат Linux-тарболы (x86-64 и aarch64), `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), `omni-fetch-macos-x86_64.tar.gz` (Intel Mac), `omni-fetch-windows-x86_64-msvc.zip` `omni-fetch-android-aarch64.tar.gz` (Android arm64, для Termux), iOS- и tvOS-тарболы для устройств с джейлбрейком и `omni-fetch-freebsd-x86_64.tar.gz`. NetBSD, OpenBSD и DragonFly собираются из исходников. В v0.1.1 архивы ещё назывались `omnifetch-*`.
+```sh
+curl -fsSL https://raw.githubusercontent.com/Zukioralian/omni-fetch/main/install.sh | sh
+```
+
+На Windows:
+
+```powershell
+irm https://raw.githubusercontent.com/Zukioralian/omni-fetch/main/install.ps1 | iex
+```
+
+Потом запуск:
+
+```sh
+omni-fetch
+```
+
+Cargo, Homebrew, Scoop, mise, готовые архивы и пакеты разобраны в разделе [Установка](#установка).
 
 ## Возможности
 
@@ -180,6 +190,28 @@ memory = "{used} / {total} {bar} {pct}%"
 | [Замеры](docs/ru/benchmarking.md) | C-харнесс запуска, сверка stdout и `--timing` |
 
 Английские страницы лежат в [docs/en/](docs/en/configuration.md). Если читаешь с той стороны, факты те же, формулировки другие.
+
+## Платформы и модули
+
+В реестре 89 модулей: система и загрузка, рабочий стол и терминал, оборудование, периферия, сеть, накопители и свои строки.
+
+Платформы:
+
+- Linux, macOS, Windows: отдельные цели, каждая за своим `cfg(target_os)`.
+- Android (aarch64, Termux): Linux-коллекторы там, где интерфейсы ядра совпадают. Название устройства, SoC, семейство GPU и версия Android берутся из системных свойств.
+- iOS, iPadOS, tvOS (aarch64, только с джейлбрейком, экспериментально, без теста на реальном железе): Darwin-коллекторы macOS, sysctl и IOKit там, где устройство их отдаёт, пустые строки там, где не отдаёт. Разделение повторяет iOS-порт fastfetch, адаптировано по лицензии MIT с указанием авторства в коде.
+- FreeBSD (x86_64): свой бэкенд в `src/platform/freebsd/`. sysctl, SMBIOS-переменные kenv, statfs и база pkg в SQLite.
+- NetBSD (x86_64): свой бэкенд в `src/platform/netbsd/`. sysctl, узлы `machdep.dmi`, statvfs и база пакетов pkgsrc. Батарея, температура CPU и тип корпуса остаются пустыми.
+- OpenBSD (x86_64): свой бэкенд в `src/platform/openbsd/`. sysctl по числовому MIB, statvfs и база пакетов pkg_add. Батарея, температура CPU, плата, BIOS и корпус остаются пустыми.
+- DragonFly (x86_64): свой бэкенд в `src/platform/dragonfly/`. sysctl, SMBIOS-переменные kenv, statvfs и база pkg в SQLite.
+
+BSD-бэкенды делят общие POSIX-коллекторы для shell, терминала, локали, DNS и локального IP. Строки без читаемого источника остаются пустыми. Кэш сессии учитывает `XDG_CACHE_HOME`.
+
+omni-fetch рисует компактную таблицу в терминале. JSON идёт отдельным режимом, а `--export` пишет SVG, HTML, PNG, JPG, GIF, BMP, PPM или обычный текст. Код на Rust. Внешняя зависимость одна, крейт `libc`.
+
+### Архивы релизов
+
+В [релизах](https://github.com/Zukioralian/omni-fetch/releases) лежат Linux-тарболы (x86-64 и aarch64), `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), `omni-fetch-macos-x86_64.tar.gz` (Intel Mac), `omni-fetch-windows-x86_64-msvc.zip` `omni-fetch-android-aarch64.tar.gz` (Android arm64, для Termux), iOS- и tvOS-тарболы для устройств с джейлбрейком и `omni-fetch-freebsd-x86_64.tar.gz`. NetBSD, OpenBSD и DragonFly собираются из исходников. В v0.1.1 архивы ещё назывались `omnifetch-*`.
 
 ## Роадмап
 
