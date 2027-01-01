@@ -1468,6 +1468,13 @@ fn normalize_cli_args(
             "unexpected positional argument (omni-fetch takes no positional arguments)".to_string(),
         ));
     }
+    // The force flag only modifies the generator; on its own it
+    // would be silently ignored by a normal run.
+    if !gen_config_seen && out.iter().any(|seen| seen == "--gen-config-force") {
+        return Err(cli_error(
+            "--gen-config-force requires --gen-config".to_string(),
+        ));
+    }
     Ok(out)
 }
 
@@ -3548,6 +3555,11 @@ mod tests {
             (vec!["--exclude", ""], "non-empty"),
             (vec!["--gen-config", "--json"], "cannot be combined"),
             (vec!["--json", "--gen-config"], "cannot be combined"),
+            (vec!["--gen-config-force"], "requires --gen-config"),
+            (
+                vec!["--json", "--gen-config-force"],
+                "requires --gen-config",
+            ),
         ] {
             let error = norm(&args).expect_err(&format!("{args:?} must fail"));
             assert!(error.contains(needle), "{args:?}: {error}");
