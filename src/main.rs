@@ -2512,6 +2512,29 @@ fn main() {
                 )
                 .unwrap_or_default()
             };
+            if value.trim().is_empty() {
+                // Configured, but produced nothing (whitespace-only
+                // output, non-zero exit with no stdout, timeout):
+                // no empty `Command:` row, same empty slot as an
+                // unconfigured placeholder.
+                let mut slot = Slot::empty();
+                if explicit_modules {
+                    slot.unavailable = Some(mod_id);
+                }
+                if cfg.show_errors {
+                    slot.error = Some((
+                        mod_id,
+                        std::borrow::Cow::Borrowed(if mod_id == "command" {
+                            "no value: command produced no output"
+                        } else {
+                            "no value: custom text is empty"
+                        }),
+                    ));
+                }
+                slot.timing = start_time.map(|st| (mod_id, st.elapsed()));
+                collection.place(index, slot, &mut cache, cache_enabled);
+                continue;
+            }
             vars.insert("val".to_string(), value.clone());
             vars.insert("value".to_string(), value.clone());
             let mut slot = Slot::output(ModuleOutput {
