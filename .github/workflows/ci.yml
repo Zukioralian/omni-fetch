@@ -663,6 +663,87 @@ jobs:
             omni-fetch-${{ matrix.name }}*.tar.gz.sha256
           if-no-files-found: error
 
+  packages:
+    name: Linux packages ${{ matrix.arch }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            artifact: linux-x86_64-musl-stable
+          - arch: arm64
+            artifact: linux-aarch64-musl-stable
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download binary archive
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: incoming
+
+      - name: Stage package tree
+        run: |
+          version="${{ inputs.release_tag || github.ref_name }}"
+          version="${version#v}"
+          case "$version" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) version="$(grep '^version' Cargo.toml | cut -d'"' -f2)" ;;
+          esac
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          mkdir -p stage
+          tar -xzf "incoming/omni-fetch-${{ matrix.artifact }}.tar.gz" -C stage
+          ls -R stage | head -30
+
+      # nfpm builds deb, rpm and apk from one config. The static
+      # musl binary runs on all three families unchanged.
+      - name: Build deb, rpm and apk
+        env:
+          ARCH: ${{ matrix.arch }}
+          STAGE: stage
+        run: |
+          for format in deb rpm apk; do
+            docker run --rm -v "$PWD:/work" -w /work \
+              -e VERSION -e ARCH -e STAGE \
+              ghcr.io/goreleaser/nfpm package \
+              --config packaging/nfpm.yaml --packager "$format" \
+              --target "omni-fetch_${VERSION}_${ARCH}.$format"
+            sha256sum "omni-fetch_${VERSION}_${ARCH}.$format" \
+              > "omni-fetch_${VERSION}_${ARCH}.$format.sha256"
+          done
+          ls -lh omni-fetch_*.*
+
+      - name: Attest packages
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            omni-fetch_${{ env.VERSION }}_${{ matrix.arch }}.deb
+            omni-fetch_${{ env.VERSION }}_${{ matrix.arch }}.rpm
+            omni-fetch_${{ env.VERSION }}_${{ matrix.arch }}.apk
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.arch }}
+          path: |
+            omni-fetch_${{ env.VERSION }}_${{ matrix.arch }}.*
+          if-no-files-found: error
+
+      - name: Upload to release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          gh release upload "$TAG" omni-fetch_${VERSION}_${{ matrix.arch }}.* --clobber
+
   release:
     name: Publish GitHub release
     if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
