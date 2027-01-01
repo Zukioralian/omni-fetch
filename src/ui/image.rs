@@ -327,20 +327,27 @@ fn dimensions_over_cap(dimensions: Option<(u32, u32)>) -> bool {
         .is_some_and(|(width, height)| u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS)
 }
 
-/// Structural PNG check for explicit `--image`: signature, a first
-/// IHDR with non-zero dimensions, every chunk fully present, at
-/// least one IDAT, and IEND exactly at the end. A truncated file
-/// (header only, cut IDAT, missing IEND) fails. Chunk CRCs are not
-/// verified, matching the built-in decoder's leniency, and pixel
-/// data is not inflated: interlaced or otherwise decoder-foreign
-/// PNGs a terminal can still show stay valid.
+/// Structural PNG check for explicit `--image`, matching what the
+/// built-in decoder accepts: one IHDR first with a valid bit
+/// depth / colour type pair and no interlace, a PLTE before IDAT
+/// for palette images, consecutive IDAT chunks, IEND exactly at
+/// the end, and IDAT that inflates to exactly the scanline bytes
+/// the header declares. The inflate is capped at that expected
+/// size, so a zlib bomb in a small image fails instead of
+/// expanding. Chunk CRCs are not verified, matching the built-in
+/// decoder's leniency. Callers check the pixel cap first, which
+/// bounds the expected size.
 fn png_structure_ok(data: &[u8]) -> bool {
-    if !is_png(data) || png_dimensions(data).is_none() {
+    if !is_png(data) {
         return false;
     }
     let mut pos = 8usize;
-    let mut seen_idat = false;
     let mut first = true;
+    let mut ihdr: Option<(u32, u32, u8, u8)> = None;
+    let mut seen_plte = false;
+    let mut seen_trns = false;
+    let mut idat: Vec<u8> = Vec::new();
+    let mut idat_done = false;
     loop {
         let Some(header) = data.get(pos..pos + 8) else {
             return false;
@@ -360,14 +367,102 @@ fn png_structure_ok(data: &[u8]) -> bool {
         if end > data.len() {
             return false;
         }
+        let chunk = &data[pos + 8..pos + 8 + len];
         if first && (kind != b"IHDR" || len != 13) {
             return false;
         }
         first = false;
         match kind {
-            b"IDAT" => seen_idat = true,
-            b"IEND" => return seen_idat && len == 0 && end == data.len(),
-            _ => {}
+            b"IHDR" => {
+                if ihdr.is_some() || len != 13 {
+                    return false;
+                }
+                let width = u32::from_be_bytes(chunk[0..4].try_into().unwrap());
+                let height = u32::from_be_bytes(chunk[4..8].try_into().unwrap());
+                let (bit_depth, color_type) = (chunk[8], chunk[9]);
+                let depth_ok = match color_type {
+                    0 => matches!(bit_depth, 1 | 2 | 4 | 8 | 16),
+                    3 => matches!(bit_depth, 1 | 2 | 4 | 8),
+                    2 | 4 | 6 => matches!(bit_depth, 8 | 16),
+                    _ => false,
+                };
+                // Compression and filter methods are defined as 0;
+                // interlaced (Adam7) is outside the built-in
+                // decoder, so an explicit image must not use it.
+                if width == 0
+                    || height == 0
+                    || !depth_ok
+                    || chunk[10] != 0
+                    || chunk[11] != 0
+                    || chunk[12] != 0
+                {
+                    return false;
+                }
+                ihdr = Some((width, height, bit_depth, color_type));
+            }
+            b"PLTE" => {
+                let Some((_, _, bit_depth, color_type)) = ihdr else {
+                    return false;
+                };
+                if seen_plte
+                    || !idat.is_empty()
+                    || len == 0
+                    || len % 3 != 0
+                    || matches!(color_type, 0 | 4)
+                    || (color_type == 3 && len / 3 > 1usize << bit_depth)
+                {
+                    return false;
+                }
+                seen_plte = true;
+            }
+            b"tRNS" => {
+                if seen_trns || !idat.is_empty() {
+                    return false;
+                }
+                seen_trns = true;
+            }
+            b"IDAT" => {
+                if idat_done {
+                    return false;
+                }
+                idat.extend_from_slice(chunk);
+            }
+            b"IEND" => {
+                if len != 0 || end != data.len() || idat.is_empty() {
+                    return false;
+                }
+                let Some((width, height, bit_depth, color_type)) = ihdr else {
+                    return false;
+                };
+                if color_type == 3 && !seen_plte {
+                    return false;
+                }
+                let channels = match color_type {
+                    0 | 3 => 1usize,
+                    2 => 3,
+                    4 => 2,
+                    _ => 4,
+                };
+                let row_bytes = (width as usize * channels * bit_depth as usize).div_ceil(8);
+                let Some(expected) = (row_bytes + 1).checked_mul(height as usize) else {
+                    return false;
+                };
+                let Some(raw) = crate::inflate::zlib_inflate(&idat, expected) else {
+                    return false;
+                };
+                return raw.len() == expected
+                    && raw.chunks_exact(row_bytes + 1).all(|row| row[0] <= 4);
+            }
+            _ => {
+                if !idat.is_empty() {
+                    idat_done = true;
+                }
+                // Unknown critical chunk: the image cannot be
+                // rendered safely, as in the built-in decoder.
+                if kind[0].is_ascii_uppercase() {
+                    return false;
+                }
+            }
         }
         pos = end;
     }
@@ -832,6 +927,12 @@ pub fn validate_image_file(path: &Path, choice: ProtocolChoice) -> Result<(), Im
     // through IEND, a GIF a decodable first frame, a JPEG its
     // marker segments, a frame, a scan and EOI. Header-plus-garbage
     // and truncated files are errors, not silent fallbacks.
+    // The PNG check inflates IDAT capped at the declared size, so
+    // the pixel cap goes first for PNG. Other formats keep the
+    // format check first, so garbage stays InvalidFormat.
+    if is_png(&data) && dimensions_over_cap(png_dimensions(&data)) {
+        return Err(ImageError::DimensionsTooLarge(path));
+    }
     let format_ok = if is_png(&data) {
         png_structure_ok(&data)
     } else if super::animation::is_gif(&data) {
@@ -1437,6 +1538,52 @@ mod tests {
         let gif = dir.join("anim.gif");
         std::fs::write(&gif, include_bytes!("../../tests/fixtures/anim.gif")).unwrap();
         assert!(validate_image_file(&gif, ProtocolChoice::Auto).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validate_image_file_rejects_png_anomalies() {
+        // Structural anomalies the built-in decoder refuses must
+        // fail the explicit check too, not fall back silently.
+        let dir = std::env::temp_dir().join(format!("omni-fetch-png-anom-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut dup_ihdr = PNG_1X1[..33].to_vec();
+        dup_ihdr.extend_from_slice(&PNG_1X1[8..]);
+        let mut no_plte = PNG_1X1.to_vec();
+        no_plte[25] = 3; // palette colour type, no PLTE chunk
+        let mut bad_depth = PNG_1X1.to_vec();
+        bad_depth[24] = 3; // not a PNG bit depth
+        let mut interlaced = PNG_1X1.to_vec();
+        interlaced[28] = 1; // Adam7, outside the built-in decoder
+        // IDAT inflating far past the declared 1x1 scanlines.
+        let mut bomb = PNG_1X1[..33].to_vec();
+        let mut zlib = vec![0x78, 0x01, 0x01];
+        zlib.extend_from_slice(&1000u16.to_le_bytes());
+        zlib.extend_from_slice(&(!1000u16).to_le_bytes());
+        zlib.extend_from_slice(&[0u8; 1000]);
+        zlib.extend_from_slice(&[0, 0, 0, 0]);
+        bomb.extend_from_slice(&(zlib.len() as u32).to_be_bytes());
+        bomb.extend_from_slice(b"IDAT");
+        bomb.extend_from_slice(&zlib);
+        bomb.extend_from_slice(&[0, 0, 0, 0]);
+        bomb.extend_from_slice(&PNG_1X1[PNG_1X1.len() - 12..]);
+        for (name, bytes) in [
+            ("dup_ihdr.png", dup_ihdr),
+            ("no_plte.png", no_plte),
+            ("bad_depth.png", bad_depth),
+            ("interlaced.png", interlaced),
+            ("zlib_bomb.png", bomb),
+        ] {
+            let path = dir.join(name);
+            std::fs::write(&path, &bytes).unwrap();
+            assert!(
+                matches!(
+                    validate_image_file(&path, ProtocolChoice::Auto),
+                    Err(ImageError::InvalidFormat(_))
+                ),
+                "{name} must be rejected"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
