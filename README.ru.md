@@ -93,18 +93,27 @@ scoop install omni/omni-fetch
 | Архив | Где бежит |
 | --- | --- |
 | `omni-fetch-linux-x86_64-musl-stable.tar.gz` | Linux x86-64, статическая musl |
+| `omni-fetch-linux-x86_64-gnu-stable.tar.gz` | Linux x86-64, glibc |
+| `omni-fetch-linux-x86_64-musl-stable-upx.tar.gz` | Linux x86-64, статическая musl, упакован UPX |
+| `omni-fetch-linux-x86_64-musl-v3-nightly.tar.gz` | Linux x86-64, статическая musl, x86-64-v3, nightly |
+| `omni-fetch-linux-x86_64-musl-v4-nightly.tar.gz` | Linux x86-64, статическая musl, x86-64-v4, nightly |
 | `omni-fetch-linux-aarch64-musl-stable.tar.gz` | Linux arm64, статическая musl |
+| `omni-fetch-linux-armv7-musl-stable.tar.gz` | Linux armv7, статическая musl |
+| `omni-fetch-linux-riscv64-musl-stable.tar.gz` | Linux riscv64, статическая musl |
 | `omni-fetch-macos-aarch64.tar.gz` | macOS arm64 |
 | `omni-fetch-macos-x86_64.tar.gz` | macOS x86-64 (Intel) |
 | `omni-fetch-windows-x86_64-msvc.zip` | Windows x86-64 |
+| `omni-fetch-windows-aarch64-msvc.zip` | Windows arm64 |
+| `omni-fetch-windows-x86-msvc.zip` | Windows x86 |
+| `omni-fetch-windows-*-msvc-upx.zip` | Windows x86-64, arm64 или x86, упакован UPX |
 | `omni-fetch-android-aarch64.tar.gz` | Android arm64 (Termux) |
+| `omni-fetch-android-armv7.tar.gz` | Android armv7 (Termux) |
+| `omni-fetch-android-x86_64.tar.gz` | Android x86-64 (Termux) |
 | `omni-fetch-ios-aarch64.tar.gz` | iOS/iPadOS arm64 (джейлбрейк) |
 | `omni-fetch-tvos-aarch64.tar.gz` | tvOS arm64 (джейлбрейк) |
 | `omni-fetch-freebsd-x86_64.tar.gz` | FreeBSD x86-64 |
 
-GNU- и musl-сборки Linux и суммы лежат там же.
-
-На странице релиза есть и пакеты. Для Linux лежат `.deb`, `.rpm` и `.apk` под amd64 и arm64. Для FreeBSD есть `.pkg` для `pkg add`. Для macOS есть установщик `.pkg` и образ `.dmg`. Для Windows есть установщик `.msi`. Установщики macOS и Windows без подписи кода, система на них ругается. Архивы остаются обычным способом скачать программу. В каждом архиве и пакете рядом с бинарником лежат man-страница, дополнения для шеллов и примеры пресетов. У файлов релиза есть provenance с подписью Sigstore. Проверка: `gh attestation verify <файл> --repo Zukioralian/omni-fetch`. SBOM в формате SPDX лежит на странице релиза как `omni-fetch-sbom.spdx.json`.
+На странице релиза есть и пакеты. Для Linux лежат `omni-fetch_<версия>_amd64.deb`, `.rpm` и `.apk`, те же три для `arm64`. Для FreeBSD есть `omni-fetch-freebsd-x86_64.pkg` для `pkg add`. Для macOS есть установщик `.pkg` и образ `.dmg` под arm64 и x86-64, имена вида `omni-fetch-macos-aarch64.pkg`. Для Windows есть установщики `.msi` под x86-64, arm64 и x86, имена вида `omni-fetch-windows-x86_64.msi`. Установщики macOS и Windows без подписи кода, система на них ругается. Архивы остаются обычным способом скачать программу. В каждом архиве и пакете рядом с бинарником лежат man-страница, дополнения для шеллов и примеры пресетов. Рядом с каждым файлом релиза лежит контрольная сумма `.sha256`. У файлов релиза есть provenance с подписью Sigstore. Проверка: `gh attestation verify <файл> --repo Zukioralian/omni-fetch`. SBOM в формате SPDX лежит на странице релиза как `omni-fetch-sbom.spdx.json`.
 
 Из исходников:
 
@@ -211,7 +220,7 @@ omni-fetch рисует компактную таблицу в терминал�
 
 ### Архивы релизов
 
-В [релизах](https://github.com/Zukioralian/omni-fetch/releases) лежат Linux-тарболы (x86-64 и aarch64), `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), `omni-fetch-macos-x86_64.tar.gz` (Intel Mac), `omni-fetch-windows-x86_64-msvc.zip` `omni-fetch-android-aarch64.tar.gz` (Android arm64, для Termux), iOS- и tvOS-тарболы для устройств с джейлбрейком и `omni-fetch-freebsd-x86_64.tar.gz`. NetBSD, OpenBSD и DragonFly собираются из исходников. В v0.1.1 архивы ещё назывались `omnifetch-*`.
+В [релизах](https://github.com/Zukioralian/omni-fetch/releases) лежат архивы и пакеты из раздела [Установка](#установка), у каждого файла контрольная сумма `.sha256`. NetBSD, OpenBSD и DragonFly собираются из исходников. В v0.1.1 архивы ещё назывались `omnifetch-*`.
 
 ## Роадмап
 
