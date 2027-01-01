@@ -884,12 +884,18 @@ impl<'a> Renderer<'a> {
     /// for the border frame. Words stay whole when they fit; a
     /// single word longer than the budget is cut by cells. ANSI
     /// sequences travel with the character after them and cost no
-    /// width. Only rows that exceed the frame cap come through
+    /// width, including a space right after a sequence. Runs of
+    /// spaces keep their length inside a line; at a wrap one space
+    /// is the break itself and any further spaces start the next
+    /// line. Only rows that exceed the frame cap come through
     /// here, so ordinary values keep their exact spacing.
     fn wrap_value(value: &str, budget: usize) -> Vec<String> {
+        let budget = budget.max(1);
         // Units: one visible character plus any ANSI before it.
+        // The flag marks a space even when ANSI precedes it.
         let bytes = value.as_bytes();
-        let mut units: Vec<(String, usize)> = Vec::new();
+        type Unit = (String, usize, bool);
+        let mut units: Vec<Unit> = Vec::new();
         let mut pending = String::new();
         let mut i = 0;
         while i < bytes.len() {
@@ -903,60 +909,82 @@ impl<'a> Renderer<'a> {
             let ch = value[i..i + ch_len].chars().next().unwrap_or(' ');
             let mut text = std::mem::take(&mut pending);
             text.push(ch);
-            units.push((text, char_cell_width(ch)));
+            units.push((text, char_cell_width(ch), ch == ' '));
             i += ch_len;
         }
         if !pending.is_empty() {
             match units.last_mut() {
                 Some(last) => last.0.push_str(&pending),
-                None => units.push((pending, 0)),
+                None => units.push((pending, 0, false)),
             }
         }
-        // Words between single spaces.
-        let mut words: Vec<Vec<(String, usize)>> = vec![Vec::new()];
+        // Tokens alternate between space runs and words, so a run
+        // of spaces is one token with its full width.
+        let mut tokens: Vec<(bool, Vec<Unit>)> = Vec::new();
         for unit in units {
-            if unit.0 == " " {
-                words.push(Vec::new());
-            } else {
-                words.last_mut().unwrap().push(unit);
+            match tokens.last_mut() {
+                Some((is_space, group)) if *is_space == unit.2 => group.push(unit),
+                _ => tokens.push((unit.2, vec![unit])),
             }
         }
+        let token_width =
+            |group: &[(String, usize, bool)]| -> usize { group.iter().map(|u| u.1).sum() };
+
         let mut lines: Vec<String> = Vec::new();
         let mut line = String::new();
         let mut line_width = 0usize;
-        for word in words {
-            let word_width: usize = word.iter().map(|u| u.1).sum();
-            if word_width > budget {
-                if !line.is_empty() {
-                    lines.push(std::mem::take(&mut line));
-                }
-                let mut chunk = String::new();
-                let mut chunk_width = 0usize;
-                for (text, width) in word {
-                    if chunk_width + width > budget && chunk_width > 0 {
-                        lines.push(std::mem::take(&mut chunk));
-                        chunk_width = 0;
+        // Append a token that may be longer than a whole line,
+        // cutting it by cells. The last chunk stays current.
+        macro_rules! append_cut {
+            ($group:expr) => {
+                for (text, width, _) in $group {
+                    if line_width + width > budget && line_width > 0 {
+                        lines.push(std::mem::take(&mut line));
+                        line_width = 0;
                     }
-                    chunk.push_str(&text);
-                    chunk_width += width;
+                    line.push_str(&text);
+                    line_width += width;
                 }
-                line = chunk;
-                line_width = chunk_width;
+            };
+        }
+        let mut iter = tokens.into_iter().peekable();
+        while let Some((is_space, group)) = iter.next() {
+            let width = token_width(&group);
+            if !is_space {
+                if line_width > 0 && line_width + width > budget {
+                    lines.push(std::mem::take(&mut line));
+                    line_width = 0;
+                }
+                append_cut!(group);
                 continue;
             }
-            let joiner = usize::from(!line.is_empty());
-            if line_width + joiner + word_width > budget && !line.is_empty() {
-                lines.push(std::mem::take(&mut line));
-                line_width = 0;
+            let next_word = match iter.peek() {
+                Some((false, word)) => Some(token_width(word)),
+                _ => None,
+            };
+            match next_word {
+                // Trailing spaces are part of the value: keep them,
+                // wrapping the run itself when it does not fit.
+                None => append_cut!(group),
+                Some(word_width)
+                    if line_width == 0 || line_width + width + word_width <= budget =>
+                {
+                    append_cut!(group);
+                }
+                Some(_) => {
+                    // Break at this run: one space is consumed by
+                    // the wrap, the rest (and any ANSI riding on
+                    // the consumed space) start the next line.
+                    lines.push(std::mem::take(&mut line));
+                    line_width = 0;
+                    let mut rest = group.into_iter();
+                    if let Some((text, _, _)) = rest.next() {
+                        let ansi: String = text.chars().take_while(|&c| c != ' ').collect();
+                        line.push_str(&ansi);
+                    }
+                    append_cut!(rest.collect::<Vec<_>>());
+                }
             }
-            if !line.is_empty() {
-                line.push(' ');
-                line_width += 1;
-            }
-            for (text, _) in word {
-                line.push_str(&text);
-            }
-            line_width += word_width;
         }
         if !line.is_empty() || lines.is_empty() {
             lines.push(line);
@@ -1458,6 +1486,23 @@ mod tests {
             .find(|l| l.contains("module30"))
             .expect("continuation line");
         assert!(cont.starts_with("│             module"), "{cont:?}");
+    }
+
+    #[test]
+    fn wrap_value_keeps_ansi_spaces_and_space_runs() {
+        // A space right after an ANSI sequence is still a break
+        // opportunity, not part of the following word.
+        assert_eq!(
+            Renderer::wrap_value("\x1b[41m aaaa bbbb", 5),
+            ["\x1b[41m aaaa", "bbbb"]
+        );
+        // A run of spaces keeps its length inside a line.
+        assert_eq!(Renderer::wrap_value("aa   bb cc", 8), ["aa   bb", "cc"]);
+        // At a wrap one space is the break, the rest of the run
+        // starts the next line instead of vanishing.
+        assert_eq!(Renderer::wrap_value("aa   bb", 5), ["aa", "  bb"]);
+        // Trailing spaces survive too.
+        assert_eq!(Renderer::wrap_value("aa   ", 8), ["aa   "]);
     }
 
     fn render_with_image(config: &str, cols: usize, rows: usize, item_count: usize) -> String {
