@@ -191,9 +191,26 @@ fn read_kenv(name: &str) -> Option<String> {
     (!s.is_empty() && s != "To be filled by O.E.M.").then(|| utils::sanitize_external_text(s))
 }
 
+/// Thread total from a `struct vmtotal` image: nine `uint64_t`
+/// memory counters, then the `int16_t` queue lengths `t_rq`,
+/// `t_dw`, `t_pw`, `t_sl`, `t_sw` at offset 72. Their sum is
+/// every thread in the system; there is no `kern.nprocs` node
+/// on FreeBSD 15, and counting `kern.proc.all` would need the
+/// version-specific `kinfo_proc` size.
+fn vmtotal_threads(buf: &[u8]) -> Option<u64> {
+    let mut total = 0i64;
+    for i in 0..5 {
+        let at = 72 + i * 2;
+        let value = i16::from_ne_bytes(buf.get(at..at + 2)?.try_into().ok()?);
+        total += i64::from(value);
+    }
+    u64::try_from(total).ok().filter(|&total| total > 0)
+}
+
 fn processes() -> Collected {
-    // kern.nprocs is the process count; no /proc scan needed.
-    let count = sysctl_u64(c"kern.nprocs")?;
+    let mut buf = [0u8; 88];
+    let n = sysctl_buf(c"vm.vmtotal", &mut buf)?;
+    let count = vmtotal_threads(&buf[..n])?;
     with_vars(
         count.to_string(),
         &[("count", count.to_string()), ("n", count.to_string())],
@@ -512,7 +529,7 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
 
 #[cfg(test)]
 mod tests {
-    use super::decode_sysctl_i64;
+    use super::{decode_sysctl_i64, vmtotal_threads};
 
     #[test]
     fn sysctl_i64_sign_extends_int_nodes() {
@@ -521,6 +538,19 @@ mod tests {
         assert_eq!(decode_sysctl_i64(3, 4), Some(3));
         assert_eq!(decode_sysctl_i64(u64::MAX, 8), Some(-1));
         assert_eq!(decode_sysctl_i64(1, 2), None);
+    }
+
+    #[test]
+    fn vmtotal_thread_queues_sum() {
+        // RUNQ 1, Disk Wait 0, Page Wait 0, Sleep 23, swapped 0,
+        // as reported by vm.vmtotal on a fresh FreeBSD 15.2 VM.
+        let mut buf = [0u8; 88];
+        for (i, value) in [1i16, 0, 0, 23, 0].iter().enumerate() {
+            buf[72 + i * 2..74 + i * 2].copy_from_slice(&value.to_ne_bytes());
+        }
+        assert_eq!(vmtotal_threads(&buf), Some(24));
+        assert_eq!(vmtotal_threads(&buf[..80]), None);
+        assert_eq!(vmtotal_threads(&[0u8; 88]), None);
     }
 
     #[test]
