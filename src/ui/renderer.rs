@@ -991,6 +991,17 @@ impl<'a> Renderer<'a> {
         lines
     }
 
+    /// Cells the frame itself takes around the content at the
+    /// current terminal width: 4 normally, 2 under five cells,
+    /// 0 under three. See `border_line`.
+    fn border_overhead(&self) -> usize {
+        match self.terminal_width {
+            Some(width) if width < 3 => 0,
+            Some(width) if width < 5 => 2,
+            _ => 4,
+        }
+    }
+
     /// One frame row: left edge, one space, the content, padding
     /// to `max_width`, right edge. `overhead` is the cells the
     /// frame itself takes around the content: 4 normally (both
@@ -1007,10 +1018,10 @@ impl<'a> Renderer<'a> {
         border_color: &str,
         reset: &str,
         max_width: usize,
-        overhead: usize,
         content_width: usize,
         fill: impl FnOnce(&mut String),
     ) {
+        let overhead = self.border_overhead();
         if overhead > 0 {
             out.push_str(border_color);
             out.push('│');
@@ -1058,11 +1069,7 @@ impl<'a> Renderer<'a> {
         // the title is clipped to fit, and under five cells the
         // frame drops its inner spaces, then its edges, rather
         // than exceed the terminal.
-        let overhead = match self.terminal_width {
-            Some(width) if width < 3 => 0,
-            Some(width) if width < 5 => 2,
-            _ => 4,
-        };
+        let overhead = self.border_overhead();
         let cap = match self.terminal_width {
             Some(width) => width - overhead,
             None => 116,
@@ -1115,17 +1122,9 @@ impl<'a> Renderer<'a> {
                 self.row_width(item)
             };
             if width <= max_width {
-                self.border_line(
-                    out,
-                    border_color,
-                    reset,
-                    max_width,
-                    overhead,
-                    width,
-                    |out| {
-                        self.append_row(out, item, key_style, reset);
-                    },
-                );
+                self.border_line(out, border_color, reset, max_width, width, |out| {
+                    self.append_row(out, item, key_style, reset);
+                });
                 continue;
             }
             // Wrapped row: the first line carries the key, the
@@ -1148,7 +1147,6 @@ impl<'a> Renderer<'a> {
                         border_color,
                         reset,
                         max_width,
-                        overhead,
                         key_area + chunk_width,
                         |out| {
                             if line_idx == 0 {
@@ -1169,23 +1167,15 @@ impl<'a> Renderer<'a> {
                 continue;
             }
             if key_area <= max_width {
-                self.border_line(
-                    out,
-                    border_color,
-                    reset,
-                    max_width,
-                    overhead,
-                    key_area,
-                    |out| {
-                        let key_only = ModuleOutput {
-                            id: item.id,
-                            key: item.key.clone(),
-                            value: String::new(),
-                            raw_data: Default::default(),
-                        };
-                        self.append_row(out, &key_only, key_style, reset);
-                    },
-                );
+                self.border_line(out, border_color, reset, max_width, key_area, |out| {
+                    let key_only = ModuleOutput {
+                        id: item.id,
+                        key: item.key.clone(),
+                        value: String::new(),
+                        raw_data: Default::default(),
+                    };
+                    self.append_row(out, &key_only, key_style, reset);
+                });
             } else {
                 let key_chunks = Self::wrap_value(&item.key, max_width);
                 let last = key_chunks.len() - 1;
@@ -1203,43 +1193,27 @@ impl<'a> Renderer<'a> {
                         ""
                     };
                     let content_width = chunk_width + string_cell_width(separator);
-                    self.border_line(
-                        out,
-                        border_color,
-                        reset,
-                        max_width,
-                        overhead,
-                        content_width,
-                        |out| {
-                            out.push_str(key_style);
-                            out.push_str(&chunk);
-                            out.push_str(reset);
-                            if !separator.is_empty() {
-                                if self.separator_style.is_empty() {
-                                    out.push_str(separator);
-                                } else {
-                                    out.push_str(&self.separator_style);
-                                    out.push_str(separator);
-                                    out.push_str(reset);
-                                }
+                    self.border_line(out, border_color, reset, max_width, content_width, |out| {
+                        out.push_str(key_style);
+                        out.push_str(&chunk);
+                        out.push_str(reset);
+                        if !separator.is_empty() {
+                            if self.separator_style.is_empty() {
+                                out.push_str(separator);
+                            } else {
+                                out.push_str(&self.separator_style);
+                                out.push_str(separator);
+                                out.push_str(reset);
                             }
-                        },
-                    );
+                        }
+                    });
                 }
             }
             for chunk in Self::wrap_value(&item.value, max_width) {
                 let chunk_width = string_cell_width(&chunk);
-                self.border_line(
-                    out,
-                    border_color,
-                    reset,
-                    max_width,
-                    overhead,
-                    chunk_width,
-                    |out| {
-                        out.push_str(&chunk);
-                    },
-                );
+                self.border_line(out, border_color, reset, max_width, chunk_width, |out| {
+                    out.push_str(&chunk);
+                });
             }
         }
 
