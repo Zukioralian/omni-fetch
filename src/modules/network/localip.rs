@@ -155,7 +155,12 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
             let ifa = &*cur;
             let flags = ifa.ifa_flags as i32;
             let is_up = (flags & libc::IFF_UP) != 0;
+            // Haiku has no IFF_RUNNING; IFF_LINK is its
+            // has-link flag.
+            #[cfg(not(target_os = "haiku"))]
             let is_running = (flags & libc::IFF_RUNNING) != 0;
+            #[cfg(target_os = "haiku")]
+            let is_running = (flags & libc::IFF_LINK) != 0;
             let is_pointopoint = (flags & libc::IFF_POINTOPOINT) != 0;
             let is_loopback = (flags & libc::IFF_LOOPBACK) != 0;
 

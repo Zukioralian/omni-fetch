@@ -6,9 +6,9 @@ use crate::utils;
 use crate::utils::{FastMap, FastMapExt as _};
 use std::borrow::Cow;
 
-#[cfg(not(any(target_os = "netbsd", target_os = "illumos")))]
+#[cfg(not(any(target_os = "netbsd", target_os = "illumos", target_os = "haiku")))]
 type Statfs = libc::statfs;
-#[cfg(any(target_os = "netbsd", target_os = "illumos"))]
+#[cfg(any(target_os = "netbsd", target_os = "illumos", target_os = "haiku"))]
 type Statfs = libc::statvfs;
 
 /// Device-selection options for `disk` (config `disk_folders`,
@@ -205,7 +205,8 @@ fn root_birth_time() -> Option<i64> {
         target_os = "freebsd",
         target_os = "openbsd",
         target_os = "dragonfly",
-        target_os = "illumos"
+        target_os = "illumos",
+        target_os = "haiku"
     ))]
     {
         None
