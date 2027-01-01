@@ -1327,54 +1327,31 @@ fn sqlite_record(
     }
     let mut offset = header_len;
 
-    #[cfg(target_os = "linux")]
-    {
-        // Each serial takes at least one header byte. Bound the varint reader
-        // to the header so a truncated serial cannot consume the first value.
-        let header = &payload[..header_len];
-        let capacity = (header_len - pos).min(SQLITE_MAX_COLUMNS);
-        let mut inline = [SqlValue::Null; 32];
-        let mut wide;
-        let values = if capacity <= inline.len() {
-            &mut inline[..]
-        } else {
-            wide = vec![SqlValue::Null; capacity];
-            &mut wide[..]
-        };
-        let mut count = 0;
-        while pos < header_len {
-            let slot = values.get_mut(count)?;
-            let (serial, next) = sqlite_varint(header, pos)?;
-            (*slot, offset) = sqlite_value(payload, offset, serial)?;
-            pos = next;
-            count += 1;
-        }
-        // Even an unused trailing column must be valid before exposing the row.
-        Some(callback(&values[..count]))
+    // Each serial takes at least one header byte. Bound the varint reader
+    // to the header so a truncated serial cannot consume the first value.
+    // Values land in a stack array for ordinary column counts: the
+    // per-row Vec pair this replaces cost two allocations per package
+    // on every non-Linux port.
+    let header = &payload[..header_len];
+    let capacity = (header_len - pos).min(SQLITE_MAX_COLUMNS);
+    let mut inline = [SqlValue::Null; 32];
+    let mut wide;
+    let values = if capacity <= inline.len() {
+        &mut inline[..]
+    } else {
+        wide = vec![SqlValue::Null; capacity];
+        &mut wide[..]
+    };
+    let mut count = 0;
+    while pos < header_len {
+        let slot = values.get_mut(count)?;
+        let (serial, next) = sqlite_varint(header, pos)?;
+        (*slot, offset) = sqlite_value(payload, offset, serial)?;
+        pos = next;
+        count += 1;
     }
-
-    #[cfg(not(target_os = "linux"))]
-    {
-        let mut serials = Vec::new();
-        while pos < header_len {
-            if serials.len() >= SQLITE_MAX_COLUMNS {
-                return None;
-            }
-            let (serial, next) = sqlite_varint(payload, pos)?;
-            serials.push(serial);
-            pos = next;
-        }
-        if pos != header_len {
-            return None;
-        }
-        let mut values = Vec::with_capacity(serials.len());
-        for serial in serials {
-            let (value, end) = sqlite_value(payload, offset, serial)?;
-            offset = end;
-            values.push(value);
-        }
-        Some(callback(&values))
-    }
+    // Even an unused trailing column must be valid before exposing the row.
+    Some(callback(&values[..count]))
 }
 
 /// WAL checksum step (SQLite file format spec): `data` length is a multiple
@@ -1617,6 +1594,70 @@ impl<'a> SqliteDb<'a> {
         Some(())
     }
 
+    /// Row count of the B-tree rooted at `root` without reading a
+    /// single record: leaf pages contribute their cell count,
+    /// interior index cells are rows themselves. A package row
+    /// carries a multi-kilobyte description on overflow pages;
+    /// reassembling and parsing every record just to count them
+    /// was most of the module's time on pkg's local.sqlite.
+    fn count_rows(&self, root: u32) -> Option<usize> {
+        if root == 0 {
+            return None;
+        }
+        let mut budget = (self.main.len() / self.page_size + self.wal_pages.len() + 2)
+            .min(SQLITE_MAX_PAGES_VISITED);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        self.count_page(root, &mut budget, 0, deadline)
+    }
+
+    fn count_page(
+        &self,
+        pgno: u32,
+        budget: &mut usize,
+        depth: usize,
+        deadline: std::time::Instant,
+    ) -> Option<usize> {
+        if depth > SQLITE_MAX_DEPTH {
+            return None;
+        }
+        *budget = budget.checked_sub(1)?;
+        if *budget % 4096 == 0 && std::time::Instant::now() >= deadline {
+            return None;
+        }
+        let page = self.page(pgno)?;
+        let header = if pgno == 1 { 100 } else { 0 };
+        let page_type = *page.get(header)?;
+        let header_len = match page_type {
+            0x02 | 0x05 => 12,
+            0x0a | 0x0d => 8,
+            _ => return None,
+        };
+        let cell_count =
+            u16::from_be_bytes(page.get(header + 3..header + 5)?.try_into().ok()?) as usize;
+        if header + header_len + cell_count * 2 > self.usable {
+            return None;
+        }
+        // Leaf table/index pages: every cell is a row.
+        if header_len == 8 {
+            return Some(cell_count);
+        }
+        // Interior index cells hold rows too; interior table
+        // cells are only child pointers.
+        let mut total = if page_type == 0x02 { cell_count } else { 0 };
+        for i in 0..cell_count {
+            let at = header + header_len + i * 2;
+            let cell = u16::from_be_bytes(page.get(at..at + 2)?.try_into().ok()?) as usize;
+            let child = u32::from_be_bytes(page.get(cell..cell + 4)?.try_into().ok()?);
+            total = total.checked_add(self.count_page(child, budget, depth + 1, deadline)?)?;
+            if total > SQLITE_MAX_ROWS {
+                return None;
+            }
+        }
+        let rightmost = u32::from_be_bytes(page.get(header + 8..header + 12)?.try_into().ok()?);
+        total = total.checked_add(self.count_page(rightmost, budget, depth + 1, deadline)?)?;
+        (total <= SQLITE_MAX_ROWS).then_some(total)
+    }
+
     /// Returns Ok(false) when the callback asked to stop.
     fn visit_page(
         &self,
@@ -1646,11 +1687,6 @@ impl<'a> SqliteDb<'a> {
         if header + header_len + cell_count * 2 > self.usable {
             return None;
         }
-        let mut cells = Vec::with_capacity(cell_count);
-        for i in 0..cell_count {
-            let at = header + header_len + i * 2;
-            cells.push(u16::from_be_bytes(page.get(at..at + 2)?.try_into().ok()?) as usize);
-        }
         let rightmost = if header_len == 12 {
             Some(u32::from_be_bytes(
                 page.get(header + 8..header + 12)?.try_into().ok()?,
@@ -1659,7 +1695,11 @@ impl<'a> SqliteDb<'a> {
             None
         };
 
-        for cell in cells {
+        // Cell pointers are read in place; collecting them first
+        // cost an allocation per page.
+        for i in 0..cell_count {
+            let at = header + header_len + i * 2;
+            let cell = u16::from_be_bytes(page.get(at..at + 2)?.try_into().ok()?) as usize;
             match page_type {
                 // Interior table page: child pointer + rowid key, no row.
                 0x05 => {
@@ -1859,6 +1899,13 @@ impl MappedFile {
         if ptr == libc::MAP_FAILED {
             return None;
         }
+        // Only B-tree pages are touched, scattered through the
+        // file; readahead would fault in overflow pages nobody
+        // reads. MADV_RANDOM is 1 on Linux, FreeBSD and macOS.
+        #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "macos"))]
+        unsafe {
+            libc::madvise(ptr, len, 1);
+        }
         Some(MappedFile { ptr, len })
     }
 
@@ -1918,12 +1965,7 @@ fn count_rpm_db(path: &[u8]) -> Option<usize> {
 #[cfg(any(target_os = "freebsd", test))]
 fn count_sqlite_rows(db: &SqliteDb<'_>, table: &str) -> Option<usize> {
     let (root, _) = db.table(table)?;
-    let mut count = 0usize;
-    db.for_each_row(root, &mut |_| {
-        count += 1;
-        true
-    })?;
-    Some(count)
+    db.count_rows(root)
 }
 
 /// Rows of table `table` in the SQLite database at `path`, WAL
@@ -3175,6 +3217,41 @@ mod tests {
         let db = test_pkg_db(interior, &[left, right]);
         let parsed = SqliteDb::new(&db, None).unwrap();
         assert_eq!(count_sqlite_rows(&parsed, "packages"), Some(3));
+    }
+
+    #[test]
+    #[ignore = "manual bench: OMNI_PKG_BENCH_DB=/path/local.sqlite"]
+    fn bench_count_sqlite_rows() {
+        let path = std::env::var("OMNI_PKG_BENCH_DB").expect("bench db path");
+        let bytes = std::fs::read(&path).expect("read bench db");
+        let parsed = SqliteDb::new(&bytes, None).unwrap();
+        assert_eq!(count_sqlite_rows(&parsed, "packages"), Some(500));
+        let mut times = Vec::new();
+        for _ in 0..300 {
+            let started = std::time::Instant::now();
+            let parsed = SqliteDb::new(&bytes, None).unwrap();
+            assert_eq!(count_sqlite_rows(&parsed, "packages"), Some(500));
+            times.push(started.elapsed());
+        }
+        times.sort_unstable();
+        eprintln!(
+            "count_sqlite_rows median {:?} min {:?}",
+            times[times.len() / 2],
+            times[0]
+        );
+        let mut times = Vec::new();
+        for _ in 0..300 {
+            let started = std::time::Instant::now();
+            let rows = with_sqlite_db(path.as_bytes(), |db| count_sqlite_rows(db, "packages"));
+            assert_eq!(rows, Some(500));
+            times.push(started.elapsed());
+        }
+        times.sort_unstable();
+        eprintln!(
+            "with_sqlite_db+count median {:?} min {:?}",
+            times[times.len() / 2],
+            times[0]
+        );
     }
 
     #[test]
