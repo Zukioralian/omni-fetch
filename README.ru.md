@@ -90,7 +90,7 @@ scoop install omni/omni-fetch
 
 Готовые архивы лежат на [странице релизов](https://github.com/Zukioralian/omni-fetch/releases). Распакуй архив и положи `omni-fetch` (или `omni-fetch.exe`) в `PATH`:
 
-| Архив | Где бежит |
+| Архив | Система |
 | --- | --- |
 | `omni-fetch-linux-x86_64-musl-stable.tar.gz` | Linux x86-64, статическая musl |
 | `omni-fetch-linux-x86_64-gnu-stable.tar.gz` | Linux x86-64, glibc |
