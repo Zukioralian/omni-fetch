@@ -84,7 +84,7 @@ fn cache_dir() -> &'static str {
 fn cache_dir() -> &'static str {
     CACHE_DIR
 }
-/// FreeBSD, NetBSD, OpenBSD, DragonFly and illumos honour `XDG_CACHE_HOME` (absolute paths
+/// FreeBSD, NetBSD, OpenBSD, DragonFly, illumos and Haiku honour `XDG_CACHE_HOME` (absolute paths
 /// only, per the XDG spec) and fall back to `/tmp/omni-fetch`, the
 /// historical fixed path, when it is unset or relative.
 #[cfg(any(
@@ -92,7 +92,8 @@ fn cache_dir() -> &'static str {
     target_os = "netbsd",
     target_os = "openbsd",
     target_os = "dragonfly",
-    target_os = "illumos"
+    target_os = "illumos",
+    target_os = "haiku"
 ))]
 fn cache_dir() -> &'static str {
     static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -108,6 +109,7 @@ fn cache_dir() -> &'static str {
     target_os = "openbsd",
     target_os = "dragonfly",
     target_os = "illumos",
+    target_os = "haiku",
     test
 ))]
 fn cache_dir_from_xdg(xdg_cache_home: Option<&str>) -> String {
@@ -312,7 +314,8 @@ fn statx_no_sync(path: &std::ffi::CStr) -> Option<StatxInfo> {
         target_os = "netbsd",
         target_os = "openbsd",
         target_os = "dragonfly",
-        target_os = "illumos"
+        target_os = "illumos",
+        target_os = "haiku"
     ))]
     {
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
