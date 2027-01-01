@@ -10,6 +10,8 @@
 
 - More fixes from the same test series: an explicit `--image` file must be structurally valid, so header-plus-garbage GIF and JPEG files and truncated PNG files are errors; escape sequences in `$EDITOR` are stripped before display; a `command` that produces only whitespace prints no row; `--list-presets` marks an empty user preset invalid; a background grandchild left by `command` is killed with its process group instead of holding the run open; terminal names from the environment are capped at 64 characters.
 
+- Linux test fixes: logo colour placeholders are only `$0` to `$7`, so `$99` in a custom logo stays literal; the `wm` row recognizes a MangoWC session instead of reporting a background compositor process; a pointing stick is not a touchpad, an accelerometer is not a gamepad, and one keyboard registering several input devices prints once; font names lose the doubled space after a comma; the `btrfs` percentage uses the same df formula as `disk`.
+
 ### Русский
 
 - Порт на FreeBSD (x86_64). Отдельный бэкенд в `src/platform/freebsd/` читает `os` из `kern.osrelease`, `cpu` из `hw.model` и `hw.ncpu`, `memory` из `hw.physmem` и счётчиков страниц `vm.stats.vm`, `processes` из очередей потоков `vm.vmtotal`, `host` из SMBIOS-переменных kenv, `battery` и `cputemp` из sysctl-узлов ACPI и температуры CPU, когда они есть, `security` из `kern.securelevel`, а `disk` через statfs. Shell, терминал, редактор, локаль, пользователи, дата и время, load average, uptime, DNS, локальный IP, git, quote и devenv берут общие POSIX-коллекторы. `packages` считает строки таблицы `packages` в `/var/db/pkg/local.sqlite` встроенным read-only парсером SQLite, включая WAL-файл рядом, а на раскладках без этого файла считает каталоги пакетов в `/var/db/pkg`. Строки без читаемого источника остаются пустыми и попадают в строку `Unavailable`. В CI появилась FreeBSD-джоба с кросс-проверкой `x86_64-unknown-freebsd`.
@@ -17,6 +19,8 @@
 - Исправления по живому тесту на FreeBSD, большинство кроссплатформенные: нижний край рамки совпадает с верхним, `colors` печатает обычные блоки при `--no-color`, `NO_COLOR`, `TERM=dumb` и в JSON, `--gen-config-force` без `--gen-config` теперь ошибка, неизвестная тема печатает одну подсказку, неизвестное имя `--logo` ошибка вместо общего арта, заголовок берёт имя пользователя из passwd при пустом окружении, а `--network` ставит `publicip` и `weather` к сетевым строкам `--all`. Подсчёт строк SQLite больше не парсит каждую запись, поэтому подсчёт pkg пропускает overflow-страницы описаний.
 
 - Ещё исправления из той же серии тестов: явный файл `--image` должен быть структурно валидным, поэтому GIF и JPEG из заголовка с мусором и обрезанные PNG теперь ошибки; escape-последовательности в `$EDITOR` вырезаются перед выводом; `command`, давший только пробелы, не печатает строку; `--list-presets` помечает пустой пользовательский пресет как invalid; фоновый внук от `command` убивается вместе с группой процессов и не держит запуск открытым; имена терминала из окружения ограничены 64 символами.
+
+- Исправления по тесту на Linux: плейсхолдеры цвета в логотипе только от `$0` до `$7`, поэтому `$99` в пользовательском логотипе остаётся как есть; строка `wm` узнаёт сессию MangoWC и не показывает фоновый процесс другого композитора; pointing stick не тачпад, акселерометр не геймпад, а одна клавиатура с несколькими input-устройствами печатается один раз; в именах шрифтов нет двойного пробела после запятой; процент `btrfs` считается по той же формуле df, что и `disk`.
 
 ## 0.2.2 - 2026-12-30
 
