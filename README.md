@@ -93,18 +93,27 @@ Ready-made archives are on the [releases page](https://github.com/Zukioralian/om
 | Archive | Runs on |
 | --- | --- |
 | `omni-fetch-linux-x86_64-musl-stable.tar.gz` | Linux x86-64, static musl |
+| `omni-fetch-linux-x86_64-gnu-stable.tar.gz` | Linux x86-64, glibc |
+| `omni-fetch-linux-x86_64-musl-stable-upx.tar.gz` | Linux x86-64, static musl, UPX packed |
+| `omni-fetch-linux-x86_64-musl-v3-nightly.tar.gz` | Linux x86-64, static musl, x86-64-v3, nightly toolchain |
+| `omni-fetch-linux-x86_64-musl-v4-nightly.tar.gz` | Linux x86-64, static musl, x86-64-v4, nightly toolchain |
 | `omni-fetch-linux-aarch64-musl-stable.tar.gz` | Linux arm64, static musl |
+| `omni-fetch-linux-armv7-musl-stable.tar.gz` | Linux armv7, static musl |
+| `omni-fetch-linux-riscv64-musl-stable.tar.gz` | Linux riscv64, static musl |
 | `omni-fetch-macos-aarch64.tar.gz` | macOS arm64 |
 | `omni-fetch-macos-x86_64.tar.gz` | macOS x86-64 (Intel) |
 | `omni-fetch-windows-x86_64-msvc.zip` | Windows x86-64 |
+| `omni-fetch-windows-aarch64-msvc.zip` | Windows arm64 |
+| `omni-fetch-windows-x86-msvc.zip` | Windows x86 |
+| `omni-fetch-windows-*-msvc-upx.zip` | Windows x86-64, arm64 or x86, UPX packed |
 | `omni-fetch-android-aarch64.tar.gz` | Android arm64 (Termux) |
+| `omni-fetch-android-armv7.tar.gz` | Android armv7 (Termux) |
+| `omni-fetch-android-x86_64.tar.gz` | Android x86-64 (Termux) |
 | `omni-fetch-ios-aarch64.tar.gz` | iOS/iPadOS arm64 (jailbreak) |
 | `omni-fetch-tvos-aarch64.tar.gz` | tvOS arm64 (jailbreak) |
 | `omni-fetch-freebsd-x86_64.tar.gz` | FreeBSD x86-64 |
 
-GNU and musl Linux builds, plus checksums, sit on the same page.
-
-The release page also carries packages. Linux gets `.deb`, `.rpm` and `.apk` files for amd64 and arm64. FreeBSD gets a `.pkg` for `pkg add`. macOS gets a `.pkg` installer and a `.dmg`. Windows gets an `.msi` installer. The macOS and Windows installers are not code-signed, so the system warns about them. The archives stay the plain download. Every archive and package holds the man page, shell completions and example presets next to the binary. Release files carry Sigstore build provenance. Check one with `gh attestation verify <file> --repo Zukioralian/omni-fetch`. An SPDX SBOM sits on the release page as `omni-fetch-sbom.spdx.json`.
+The release page also carries packages. Linux gets `omni-fetch_<version>_amd64.deb`, `.rpm` and `.apk`, with the same three for `arm64`. FreeBSD gets `omni-fetch-freebsd-x86_64.pkg` for `pkg add`. macOS gets a `.pkg` installer and a `.dmg` for arm64 and x86-64, named like `omni-fetch-macos-aarch64.pkg`. Windows gets `.msi` installers for x86-64, arm64 and x86, named like `omni-fetch-windows-x86_64.msi`. The macOS and Windows installers are not code-signed, so the system warns about them. The archives stay the plain download. Every archive and package holds the man page, shell completions and example presets next to the binary. A `.sha256` checksum sits next to every release file. Release files carry Sigstore build provenance. Check one with `gh attestation verify <file> --repo Zukioralian/omni-fetch`. An SPDX SBOM sits on the release page as `omni-fetch-sbom.spdx.json`.
 
 From source:
 
@@ -211,7 +220,7 @@ omni-fetch prints a compact table in the terminal. JSON is an extra output mode,
 
 ### Release archives
 
-[Releases](https://github.com/Zukioralian/omni-fetch/releases) ship Linux tarballs (x86-64 and aarch64), `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), `omni-fetch-macos-x86_64.tar.gz` (Intel Mac), `omni-fetch-windows-x86_64-msvc.zip`, `omni-fetch-android-aarch64.tar.gz` (Android arm64, for Termux), iOS and tvOS tarballs for jailbroken devices, and `omni-fetch-freebsd-x86_64.tar.gz`. NetBSD, OpenBSD, and DragonFly build from source. The v0.1.1 archives still used the old `omnifetch-*` filenames.
+[Releases](https://github.com/Zukioralian/omni-fetch/releases) ship the archives and packages listed under [Install](#install), each with a `.sha256` checksum. NetBSD, OpenBSD, and DragonFly build from source. The v0.1.1 archives still used the old `omnifetch-*` filenames.
 
 ## Roadmap
 
