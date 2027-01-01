@@ -1400,7 +1400,7 @@ pub fn netbsd_unavailable(id: &str) -> bool {
 /// but stay in the list like on FreeBSD, so preset runs stay
 /// quiet when firmware or package data is absent. An explicit `-m` selection and
 /// `--show-errors` still report them.
-#[cfg(any(target_os = "netbsd", test))]
+#[cfg(any(target_os = "openbsd", test))]
 pub fn openbsd_unavailable(id: &str) -> bool {
     matches!(
         id,
