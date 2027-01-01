@@ -2157,13 +2157,17 @@ pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> boo
             return;
         }
         loop {
-            #[cfg(not(any(target_os = "netbsd", target_os = "openbsd")))]
+            #[cfg(not(any(target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly")))]
             unsafe {
                 *libc::__error() = 0;
             }
             #[cfg(any(target_os = "netbsd", target_os = "openbsd"))]
             unsafe {
                 *libc::__errno() = 0;
+            }
+            #[cfg(target_os = "dragonfly")]
+            unsafe {
+                *libc::__errno_location() = 0;
             }
             let ent = unsafe { libc::readdir(dir) };
             if ent.is_null() {
