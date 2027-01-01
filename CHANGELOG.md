@@ -16,6 +16,8 @@
 
 - Last fixes before the merge: plain custom logo art no longer ends with a stray colour reset after its raw escapes are stripped; `bios` and `chassis` read the SMBIOS kenv variables on FreeBSD; the FreeBSD session cache honours `XDG_CACHE_HOME`; `--show-errors` on a repeat `--all` run prints the absence reason first and the negative-cache note after it; the `shell` row follows the parent shell, so a run inside `csh` or `tcsh` reports that shell instead of the login shell; `--export` creates missing parent directories, like `--gen-config` already did. The FreeBSD CI job now cross-checks the tests as well.
 
+- The release page carries a ready-made FreeBSD x86-64 archive, `omni-fetch-freebsd-x86_64.tar.gz`, built in CI against the FreeBSD 15.2 base system libraries. The install script picks it on FreeBSD amd64.
+
 ### Русский
 
 - Порт на FreeBSD (x86_64). Отдельный бэкенд в `src/platform/freebsd/` читает `os` из `kern.osrelease`, `cpu` из `hw.model` и `hw.ncpu`, `memory` из `hw.physmem` и счётчиков страниц `vm.stats.vm`, `processes` из очередей потоков `vm.vmtotal`, `host` из SMBIOS-переменных kenv, `battery` и `cputemp` из sysctl-узлов ACPI и температуры CPU, когда они есть, `security` из `kern.securelevel`, а `disk` через statfs. Shell, терминал, редактор, локаль, пользователи, дата и время, load average, uptime, DNS, локальный IP, git, quote и devenv берут общие POSIX-коллекторы. `packages` считает строки таблицы `packages` в `/var/db/pkg/local.sqlite` встроенным read-only парсером SQLite, включая WAL-файл рядом, а на раскладках без этого файла считает каталоги пакетов в `/var/db/pkg`. Строки без читаемого источника остаются пустыми и попадают в строку `Unavailable`. В CI появилась FreeBSD-джоба с кросс-проверкой `x86_64-unknown-freebsd`.
@@ -29,6 +31,8 @@
 - Shell модуля `command` теперь запускается в своей сессии через `setsid`, а не в группе процессов при спавне, и остаток этой группы после выхода shell убивается и дожидается перед завершением запуска. Фоновый внук на FreeBSD больше не держит выходной pipe открытым после печати результата.
 
 - Последние исправления перед мержем: обычный пользовательский логотип больше не заканчивается лишним сбросом цвета после вырезания сырых escape-последовательностей; `bios` и `chassis` читают SMBIOS-переменные kenv на FreeBSD; кэш сессии на FreeBSD учитывает `XDG_CACHE_HOME`; `--show-errors` при повторном `--all` печатает сначала причину отсутствия, а пометку про negative cache после неё; строка `shell` следует за родительским shell, поэтому запуск внутри `csh` или `tcsh` показывает этот shell, а не логин-shell; `--export` создаёт недостающие родительские каталоги, как это уже делал `--gen-config`. FreeBSD-джоба в CI теперь кросс-проверяет и тесты.
+
+- На странице релиза есть готовый архив для FreeBSD x86-64, `omni-fetch-freebsd-x86_64.tar.gz`, собранный в CI с библиотеками базовой системы FreeBSD 15.2. Установщик выбирает его на FreeBSD amd64.
 
 ## 0.2.2 - 2026-12-30
 
