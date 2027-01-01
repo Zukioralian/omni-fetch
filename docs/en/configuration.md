@@ -131,7 +131,7 @@ A logo image is shown only in a color terminal table. Piped output, JSON, export
 | `enabled` | `false` | Wrap the table in a Unicode border. |
 | `title_align` | `left` | Title alignment: `left`, `center`, or `right`. |
 
-`--border` enables the border regardless of this setting. `--border-title` overrides the alignment. The frame is capped at the terminal width, or 120 cells in a pipe or export. Long values wrap inside the frame, continuation lines align under the value, and a label too wide for the frame wraps or moves its value to the next line. ANSI styling resets before the right edge.
+`--border` enables the border regardless of this setting. `--border-title` overrides the alignment. The frame is capped at the terminal width, or 120 cells in a pipe or export. Long values wrap inside the frame, continuation lines align under the value, and a label too wide for the frame wraps or moves its value to the next line. ANSI styling resets before the right edge. On a terminal narrower than 16 cells the frame title is clipped to fit. Under five cells the frame drops its inner spaces, and under three cells the wrapped rows print without a frame.
 
 ## `[style]`
 
