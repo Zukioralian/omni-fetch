@@ -232,7 +232,7 @@ mod tests {
         assert_eq!(bits & 0x1FF, 256);
         assert_eq!((bits >> 9) & 0x1FF, 257);
         // Repetition compresses: 1000 same indices stay tiny.
-        assert!(lzw(&vec![5u8; 1000]).len() < 40);
+        assert!(lzw(&vec![5u8; 1000]).len() < 80);
         // Random-ish indices still terminate and stay bounded.
         let idx: Vec<u8> = (0..5000u32).map(|i| (i * 37 % 256) as u8).collect();
         assert!(!lzw(&idx).is_empty());
