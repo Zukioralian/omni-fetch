@@ -323,9 +323,8 @@ fn image_dimensions(data: &[u8]) -> Option<(u32, u32)> {
 }
 
 fn dimensions_over_cap(dimensions: Option<(u32, u32)>) -> bool {
-    dimensions.is_some_and(|(width, height)| {
-        u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS
-    })
+    dimensions
+        .is_some_and(|(width, height)| u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS)
 }
 
 /// Structural PNG check for explicit `--image`: signature, a first
