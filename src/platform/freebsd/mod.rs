@@ -447,12 +447,12 @@ fn disk(ctx: &CollectContext<'_>) -> Collected {
         if unsafe { libc::statfs(cpath.as_ptr(), &mut st) } != 0 {
             continue;
         }
-        let block = u64::try_from(st.f_bsize).unwrap_or(0);
-        let total = u64::try_from(st.f_blocks).unwrap_or(0) * block;
+        let block = st.f_bsize;
+        let total = st.f_blocks * block;
         if total == 0 {
             continue;
         }
-        let free = u64::try_from(st.f_bfree).unwrap_or(0) * block;
+        let free = st.f_bfree * block;
         let avail = u64::try_from(st.f_bavail).unwrap_or(0) * block;
         let used = total.saturating_sub(free);
         let pct = used as f64 * 100.0 / total as f64;
