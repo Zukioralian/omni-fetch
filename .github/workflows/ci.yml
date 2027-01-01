@@ -298,8 +298,7 @@ jobs:
           dotnet tool install --global wix --version 5.*
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
           $artifact = "omni-fetch-windows-${{ matrix.arch }}.msi"
-          wix build packaging/windows/omni-fetch.wxs -arch $arch \
-            -d Version=$version -d Stage=$PWD\dist -o $artifact
+          wix build packaging/windows/omni-fetch.wxs -arch $arch -d Version=$version -d "Stage=$PWD\dist" -o $artifact
           if ($LASTEXITCODE -ne 0) { throw "wix failed with $LASTEXITCODE" }
           $hash = (Get-FileHash -Algorithm SHA256 $artifact).Hash.ToLower()
           [IO.File]::WriteAllText("$PWD\$artifact.sha256", "$hash  $artifact`n")
@@ -821,7 +820,7 @@ jobs:
         run: |
           for format in deb rpm apk; do
             docker run --rm -v "$PWD:/work" -w /work \
-              -e VERSION -e ARCH -e STAGE \
+              -e VERSION -e ARCH \
               ghcr.io/goreleaser/nfpm package \
               --config packaging/nfpm.yaml --packager "$format" \
               --target "omni-fetch_${VERSION}_${ARCH}.$format"
