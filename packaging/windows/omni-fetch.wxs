@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- WiX source for the Windows MSI. CI passes Version and Stage. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="omni-fetch"
+           Manufacturer="Zukioralian"
+           Version="$(Version)"
+           UpgradeCode="7d2f1c4a-9b3e-4f5a-8c6d-1e2a3b4c5d6e"
+           Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of omni-fetch is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="omni-fetch">
+        <Component Id="MainBinary" Guid="*">
+          <File Id="OmniFetchExe" Source="$(Stage)\omni-fetch.exe" KeyPath="yes" />
+          <Environment Id="PathEnv" Name="PATH" Value="[INSTALLFOLDER]"
+                       Permanent="no" Part="last" Action="set" System="yes" />
+        </Component>
+        <Directory Id="CompletionsFolder" Name="completions">
+          <Component Id="Completions" Guid="*">
+            <File Source="$(Stage)\completions\omni-fetch.ps1" />
+            <File Source="$(Stage)\completions\omni-fetch.bash" />
+            <File Source="$(Stage)\completions\omni-fetch.fish" />
+            <File Source="$(Stage)\completions\_omni-fetch" />
+          </Component>
+        </Directory>
+        <Directory Id="ExamplesFolder" Name="examples">
+          <Component Id="Examples" Guid="*">
+            <File Source="$(Stage)\examples\aurora.toml" />
+            <File Source="$(Stage)\examples\dev.toml" />
+            <File Source="$(Stage)\examples\pocket.toml" />
+            <File Source="$(Stage)\examples\retro.toml" />
+            <File Source="$(Stage)\examples\rice.toml" />
+            <File Source="$(Stage)\examples\workstation.toml" />
+          </Component>
+        </Directory>
+        <Component Id="License" Guid="*">
+          <File Source="$(Stage)\LICENSE" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Main" Title="omni-fetch" Level="1">
+      <ComponentRef Id="MainBinary" />
+      <ComponentRef Id="Completions" />
+      <ComponentRef Id="Examples" />
+      <ComponentRef Id="License" />
+    </Feature>
+  </Package>
+</Wix>
