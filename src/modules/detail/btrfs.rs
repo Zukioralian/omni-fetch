@@ -2,6 +2,15 @@ use crate::utils::{FastMap, FastMapExt as _};
 use std::ffi::CString;
 use std::mem::MaybeUninit;
 
+fn usage_pct(used: u64, available: u64) -> f64 {
+    let denom = used.saturating_add(available);
+    if denom == 0 {
+        0.0
+    } else {
+        (used as f64 * 100.0 / denom as f64).min(100.0)
+    }
+}
+
 pub fn collect() -> Option<(String, FastMap<String, String>)> {
     // Shared /proc/mounts snapshot with disk (/proc/self/mounts is
     // the same file).
@@ -45,7 +54,9 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
             continue;
         }
         let used = total - free;
-        let pct = used as f64 * 100.0 / total as f64;
+        // Same df-style percentage as the disk module:
+        // used / (used + available), so both rows agree on /.
+        let pct = usage_pct(used, avail);
         let used_fmt = crate::utils::format_bytes(used);
         let total_fmt = crate::utils::format_bytes(total);
         let mut vars = FastMap::with_capacity(8);
@@ -82,4 +93,17 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
         return Some((display, vars));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pct_matches_disk_module_formula() {
+        // Reserved blocks make used/total read lower than df.
+        assert_eq!(usage_pct(30, 70), 30.0);
+        assert!((usage_pct(29, 68) - 29.896).abs() < 0.01);
+        assert_eq!(usage_pct(0, 0), 0.0);
+    }
 }
