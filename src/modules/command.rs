@@ -52,8 +52,9 @@ pub fn collect_with(spec: &str, timeout: Duration) -> Option<(String, FastMap<St
 /// Run `spec` through the platform shell (`/bin/sh -c` on unix,
 /// `$PREFIX/bin/sh` or `/system/bin/sh` on Android,
 /// `cmd /C` on Windows) and return its first non-empty stdout line,
-/// trimmed. Output is decoded lossily, so invalid UTF-8 becomes U+FFFD
-/// instead of failing the module.
+/// trimmed and sanitized: escape sequences are stripped and control
+/// characters become spaces. Output is decoded lossily, so invalid
+/// UTF-8 becomes U+FFFD instead of failing the module.
 ///
 /// Semantics, deliberately matching what `main` did inline before, plus
 /// the limits it lacked:
@@ -379,22 +380,27 @@ fn drain_after_exit(rx: &Receiver<Vec<u8>>, buf: &mut Vec<u8>) {
     }
 }
 
-/// True if `buf` contains a newline-terminated line with non-whitespace
-/// content, i.e. the eventual result is already decided.
+/// True if `buf` contains a newline-terminated line with content
+/// that survives sanitizing, i.e. the eventual result is already
+/// decided.
 fn has_complete_non_empty_line(buf: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(buf);
-    match text.rfind('\n') {
-        Some(end) => text[..end].lines().any(|line| !line.trim().is_empty()),
+    match buf.iter().rposition(|&b| b == b'\n') {
+        Some(end) => first_non_empty_line(&buf[..end]).is_some(),
         None => false,
     }
 }
 
+/// First line with displayable content, sanitized the way other
+/// external text is: raw escape sequences are stripped and
+/// control characters (NUL included) become spaces, so command
+/// output cannot inject ANSI into the table, `--no-color` runs
+/// and exports included. A line that is only escapes or control
+/// characters has nothing to show and is skipped.
 fn first_non_empty_line(buf: &[u8]) -> Option<String> {
     String::from_utf8_lossy(buf)
         .lines()
-        .map(str::trim)
+        .map(crate::utils::sanitize_external_text)
         .find(|line| !line.is_empty())
-        .map(str::to_string)
 }
 
 #[cfg(test)]
@@ -452,6 +458,28 @@ mod tests {
         );
         // Blank output only.
         assert!(run_command("printf '\\n  \\n'", GENEROUS).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn output_is_sanitized() {
+        // Raw ANSI in the output does not reach the display.
+        assert_eq!(
+            run_command("printf '\\033[31mRED\\033[0m\\n'", GENEROUS).as_deref(),
+            Some("RED")
+        );
+        // NUL becomes a space instead of a raw control byte.
+        assert_eq!(
+            run_command("printf 'AAA\\000BBB\\n'", GENEROUS).as_deref(),
+            Some("AAA BBB")
+        );
+        // A line of escapes only has nothing to show; the next
+        // line wins, and escapes alone yield no row at all.
+        assert_eq!(
+            run_command("printf '\\033[31m\\033[0m\\nreal\\n'", GENEROUS).as_deref(),
+            Some("real")
+        );
+        assert!(run_command("printf '\\033[31m\\033[0m\\n'", GENEROUS).is_none());
     }
 
     #[cfg(unix)]
