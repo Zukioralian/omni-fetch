@@ -1349,9 +1349,10 @@ fn validate_cli_value(flag: &str, value: &std::ffi::OsStr) -> Result<(), String>
         "--gradient" => crate::ui::themes::find_gradient(&text)
             .is_none()
             .then_some("unknown gradient"),
-        // A path is a logo file (checked when read, with a warning
-        // and fallback); a bare name must resolve to a real logo
-        // or a keyword, not silently draw the generic art.
+        // A path is a logo file (loaded and checked after the
+        // config, so privacy scrubbing applies to the error); a
+        // bare name must resolve to a real logo or a keyword, not
+        // silently draw the generic art.
         "--logo" => (!matches!(
             text.to_ascii_lowercase().as_str(),
             "auto" | "none" | "mini" | "top"
@@ -2050,6 +2051,19 @@ fn main() {
     }
 
     // Apply CLI overrides (after any preset overlay, so flags win)
+    // A logo file named on the command line (`--logo-file`, or
+    // `--logo <path>`) is validated hard below; one from the config
+    // or a preset keeps the soft warn-and-fallback at render time.
+    let custom_logo_is_path = custom_logo
+        .as_deref()
+        .is_some_and(|logo| logo.contains('/') || logo.contains('\\') || logo.ends_with(".txt"));
+    let logo_file_flag = if logo_file_arg.is_some() {
+        "--logo-file"
+    } else {
+        "--logo"
+    };
+    let logo_file_explicit = logo_file_arg.is_some() || custom_logo_is_path;
+    let mut cli_custom_logo: Option<crate::ui::logos::Logo> = None;
     if let Some(l) = custom_logo {
         // Keywords are matched exactly downstream; distro IDs are
         // normalised by the logo loader itself.
@@ -2091,6 +2105,35 @@ fn main() {
     }
     if let Some(privacy) = privacy_arg {
         cfg.privacy = privacy;
+    }
+
+    // Explicit `--logo-file` / `--logo <path>` / `--image` files are
+    // checked now, before collecting anything, and a bad one is an
+    // error (exit 2, like an unknown `--logo` name) in every output
+    // mode. Rendering alone cannot be trusted with this: a pipe,
+    // JSON or an export skips or suppresses the image, and a bad
+    // logo file only became a notice row, so a typo'd path used to
+    // exit 0 with an empty stderr. Config-sourced files keep the
+    // soft fallback at render time.
+    let fail_explicit_file = |flag: &str, message: String| -> ! {
+        let message = format!("omni-fetch: {flag}: {message}");
+        if cfg.privacy {
+            eprintln!("{}", privacy::scrub_diagnostic(&message));
+        } else {
+            eprintln!("{message}");
+        }
+        std::process::exit(2);
+    };
+    if logo_file_explicit && let Some(path) = cfg.logo_file.as_deref() {
+        match crate::ui::logos::load_logo_file(std::path::Path::new(path)) {
+            Ok(logo) => cli_custom_logo = Some(logo),
+            Err(err) => fail_explicit_file(logo_file_flag, err),
+        }
+    }
+    if let Some(path) = image_arg.as_deref()
+        && let Err(err) = crate::ui::image::validate_image_file(path, cfg.image_protocol)
+    {
+        fail_explicit_file("--image", err.to_string());
     }
 
     // Size rendering ([units]) is process-wide: modules and the
@@ -2769,24 +2812,30 @@ fn main() {
     let render_started = clock();
     let mut renderer = Renderer::new(&cfg, theme_arg.as_deref(), gradient_arg.as_deref());
     renderer.logo_top = logo_top;
-    // Custom ASCII logo: read once, only when configured. A bad file
-    // warns and falls back to the distro art instead of failing the
-    // run. `logo = none` from the config still hides it (a CLI
-    // `--logo-file` already reset that above); an image logo, when
-    // prepared below, takes the same slot and wins on a colour tty.
-    let reads_custom_logo = cfg.show_errors
-        || if cfg!(target_os = "linux") {
-            !json_mode || export_target.is_some()
-        } else {
-            !json_mode && export_target.is_none()
-        };
-    if reads_custom_logo
-        && cfg.logo != "none"
-        && let Some(path) = cfg.logo_file.as_deref()
-    {
-        match crate::ui::logos::load_logo_file(std::path::Path::new(path)) {
-            Ok(logo) => renderer.custom_logo = Some(logo),
-            Err(err) => notices.push(format!("{err}; using the distro logo")),
+    // Custom ASCII logo: read once, only when configured. An
+    // explicit CLI file was already loaded (and validated) above;
+    // a config-sourced bad file warns and falls back to the distro
+    // art instead of failing the run. `logo = none` from the config
+    // still hides it (a CLI `--logo-file` already reset that
+    // above); an image logo, when prepared below, takes the same
+    // slot and wins on a colour tty.
+    if cli_custom_logo.is_some() {
+        renderer.custom_logo = cli_custom_logo;
+    } else {
+        let reads_custom_logo = cfg.show_errors
+            || if cfg!(target_os = "linux") {
+                !json_mode || export_target.is_some()
+            } else {
+                !json_mode && export_target.is_none()
+            };
+        if reads_custom_logo
+            && cfg.logo != "none"
+            && let Some(path) = cfg.logo_file.as_deref()
+        {
+            match crate::ui::logos::load_logo_file(std::path::Path::new(path)) {
+                Ok(logo) => renderer.custom_logo = Some(logo),
+                Err(err) => notices.push(format!("{err}; using the distro logo")),
+            }
         }
     }
     renderer.nerd_only = nerd_only;

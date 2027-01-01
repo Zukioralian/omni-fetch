@@ -108,6 +108,9 @@ pub enum ImageError {
     /// Terminal cannot decode this format without our help (e.g. a
     /// JPEG on the kitty protocol, which only takes PNG directly).
     UnsupportedFormat(PathBuf, Protocol),
+    /// Not a PNG, JPEG or GIF at all (empty file, text renamed to
+    /// `.png`, truncated header), whatever the protocol.
+    InvalidFormat(PathBuf),
 }
 
 impl std::fmt::Display for ImageError {
@@ -149,6 +152,9 @@ impl std::fmt::Display for ImageError {
                     "image {} is not a PNG, GIF or APNG the built-in decoders accept",
                     path.display()
                 )
+            }
+            Self::InvalidFormat(path) => {
+                write!(f, "image {} is not a PNG, JPEG or GIF", path.display())
             }
         }
     }
@@ -600,6 +606,59 @@ fn wrap_tmux(escape: &str) -> String {
         out.esc(span);
     }
     out.finish()
+}
+
+/// Check an explicitly requested (`--image`) file before the run:
+/// readable, regular, within the size cap, and really a PNG, JPEG
+/// or GIF (header checked, so an empty file or text renamed to
+/// `.png` fails). An explicit protocol narrows the formats the
+/// same way [`prepare`] does. This runs regardless of tty/JSON/
+/// export, where `prepare` itself is skipped or suppressed: a typo
+/// in an explicit path is an error, not a silent ASCII fallback.
+/// A config-sourced image keeps the soft fallback and never comes
+/// through here.
+pub fn validate_image_file(path: &Path, choice: ProtocolChoice) -> Result<(), ImageError> {
+    let path = expand_home(path);
+    let data = match crate::utils::read_regular_file_capped(&path, MAX_IMAGE_BYTES) {
+        Ok(data) => data,
+        Err(crate::utils::CappedReadError::TooLarge) => {
+            return Err(ImageError::TooLarge(path));
+        }
+        Err(crate::utils::CappedReadError::NotRegular) => {
+            return Err(ImageError::Unreadable(
+                path,
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"),
+            ));
+        }
+        Err(crate::utils::CappedReadError::Io(err)) => {
+            return Err(ImageError::Unreadable(path, err));
+        }
+    };
+    // Header sanity beyond the magic bytes: a PNG needs its IHDR
+    // dimensions, a GIF its logical screen size.
+    let format_ok = if is_png(&data) {
+        png_dimensions(&data).is_some()
+    } else if super::animation::is_gif(&data) {
+        super::animation::gif_dimensions(&data).is_some()
+    } else {
+        data.starts_with(&[0xFF, 0xD8, 0xFF]) // JPEG
+    };
+    if !format_ok {
+        return Err(ImageError::InvalidFormat(path));
+    }
+    let protocol = match choice {
+        ProtocolChoice::Kitty => Some(Protocol::Kitty),
+        ProtocolChoice::Sixel => Some(Protocol::Sixel),
+        ProtocolChoice::Chafa => Some(Protocol::Chafa),
+        ProtocolChoice::Auto | ProtocolChoice::Iterm2 | ProtocolChoice::None => None,
+    };
+    if let Some(protocol) = protocol
+        && !is_png(&data)
+        && !super::animation::is_gif(&data)
+    {
+        return Err(ImageError::UnsupportedFormat(path, protocol));
+    }
+    Ok(())
 }
 
 /// Prepare an image logo, or decide to fall back to ASCII.
@@ -1058,6 +1117,47 @@ mod tests {
         .expect("image");
         assert!(logo.escape.starts_with("\x1b]1337;"));
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn validate_image_file_rejects_missing_empty_and_fake() {
+        // Explicit `--image` is checked even where `prepare` would
+        // be suppressed (pipe, JSON, export).
+        assert!(matches!(
+            validate_image_file(
+                Path::new("/nonexistent/omni-fetch-logo.png"),
+                ProtocolChoice::Auto
+            ),
+            Err(ImageError::Unreadable(..))
+        ));
+        let dir = std::env::temp_dir().join(format!("omni-fetch-validate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let empty = dir.join("empty.png");
+        std::fs::write(&empty, b"").unwrap();
+        assert!(matches!(
+            validate_image_file(&empty, ProtocolChoice::Auto),
+            Err(ImageError::InvalidFormat(_))
+        ));
+        let fake = dir.join("fake.png");
+        std::fs::write(&fake, b"not a png").unwrap();
+        assert!(matches!(
+            validate_image_file(&fake, ProtocolChoice::Auto),
+            Err(ImageError::InvalidFormat(_))
+        ));
+        // A JPEG is a real image for auto/iTerm2, but not for an
+        // explicit kitty/sixel/chafa protocol.
+        let jpeg = dir.join("photo.jpg");
+        std::fs::write(&jpeg, [0xFF, 0xD8, 0xFF, 0xE0, 0, 0]).unwrap();
+        assert!(validate_image_file(&jpeg, ProtocolChoice::Auto).is_ok());
+        assert!(validate_image_file(&jpeg, ProtocolChoice::Iterm2).is_ok());
+        assert!(matches!(
+            validate_image_file(&jpeg, ProtocolChoice::Kitty),
+            Err(ImageError::UnsupportedFormat(_, Protocol::Kitty))
+        ));
+        let png = dir.join("pixel.png");
+        std::fs::write(&png, PNG_1X1).unwrap();
+        assert!(validate_image_file(&png, ProtocolChoice::Auto).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
