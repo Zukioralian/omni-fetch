@@ -3834,4 +3834,81 @@ mod tests {
         assert!(compact[0].contains("(and 1 more)"), "{compact:?}");
         assert!(config_notices(&[], Some(path), true).is_empty());
     }
+    #[test]
+    fn module_ids_split_on_commas_and_whitespace() {
+        let ids: Vec<&[u8]> = module_ids(b"os,cpu memory\tdisk,,gpu ").collect();
+        assert_eq!(
+            ids,
+            vec![b"os".as_slice(), b"cpu", b"memory", b"disk", b"gpu"]
+        );
+        assert_eq!(module_ids(b"").count(), 0);
+        assert_eq!(module_ids(b",,,   ").count(), 0);
+        assert_eq!(module_ids(b"os").count(), 1);
+        // Non-UTF-8 bytes pass through untouched.
+        assert_eq!(module_ids(b"\xff\xfe,os").count(), 2);
+    }
+
+    #[test]
+    fn validate_cli_value_enumerations_are_case_insensitive() {
+        use std::ffi::OsStr;
+        for (flag, value) in [
+            ("--completion", "BASH"),
+            ("--completion", "pwsh"),
+            ("--border-title", "Center"),
+            ("--theme", "NORD"),
+            ("--gradient", "Rainbow"),
+            ("--logo", "AUTO"),
+            ("--logo", "some/path.txt"),
+            ("--modules", "os,cpu"),
+            ("--config", "anything.toml"),
+        ] {
+            assert!(
+                validate_cli_value(flag, OsStr::new(value)).is_ok(),
+                "{flag} {value}"
+            );
+        }
+        for (flag, value) in [
+            ("--completion", "tcsh"),
+            ("--border-title", "middle"),
+            ("--theme", "nope"),
+            ("--gradient", "nope"),
+            ("--modules", ",,"),
+            ("--exclude", "  "),
+            ("--theme", ""),
+        ] {
+            let err = validate_cli_value(flag, OsStr::new(value)).unwrap_err();
+            assert!(err.starts_with("omni-fetch: "), "{err}");
+            assert!(!err.contains("nope"), "value echoed: {err}");
+        }
+    }
+
+    #[test]
+    fn network_modules_insert_after_netio_once() {
+        let mut mods = vec!["os".to_string(), "netio".to_string(), "disk".to_string()];
+        add_network_modules(&mut mods, true, true);
+        assert_eq!(mods, vec!["os", "netio", "publicip", "weather", "disk"]);
+        // Second call adds nothing twice.
+        add_network_modules(&mut mods, true, true);
+        assert_eq!(mods.len(), 5);
+        // Disabled network or non-preset selection: untouched.
+        let mut mods = vec!["os".to_string()];
+        add_network_modules(&mut mods, false, true);
+        add_network_modules(&mut mods, true, false);
+        assert_eq!(mods, vec!["os"]);
+        // No netio anchor: appended at the end.
+        let mut mods = vec!["os".to_string(), "weather".to_string()];
+        add_network_modules(&mut mods, true, true);
+        assert_eq!(mods, vec!["os", "weather", "publicip"]);
+    }
+
+    #[test]
+    fn builtin_presets_resolve_and_reject_unknown() {
+        let all = builtin_preset_modules("all").unwrap();
+        assert!(all.len() > 50);
+        assert!(all.iter().any(|id| id == "os"));
+        let minimal = builtin_preset_modules("minimal").unwrap();
+        assert!(!minimal.is_empty());
+        assert!(minimal.len() < all.len());
+        assert!(builtin_preset_modules("no-such-preset").is_none());
+    }
 }
