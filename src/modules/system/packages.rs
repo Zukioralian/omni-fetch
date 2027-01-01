@@ -1600,6 +1600,7 @@ impl<'a> SqliteDb<'a> {
     /// carries a multi-kilobyte description on overflow pages;
     /// reassembling and parsing every record just to count them
     /// was most of the module's time on pkg's local.sqlite.
+    #[cfg(any(target_os = "freebsd", test))]
     fn count_rows(&self, root: u32) -> Option<usize> {
         if root == 0 {
             return None;
@@ -1610,6 +1611,7 @@ impl<'a> SqliteDb<'a> {
         self.count_page(root, &mut budget, 0, deadline)
     }
 
+    #[cfg(any(target_os = "freebsd", test))]
     fn count_page(
         &self,
         pgno: u32,
