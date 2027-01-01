@@ -22,6 +22,8 @@ pub mod linux;
 pub mod macos;
 #[cfg(target_os = "windows")]
 pub mod windows;
+#[cfg(target_os = "freebsd")]
+pub mod freebsd;
 
 use crate::modules::CollectContext;
 use crate::utils::FastMap;
@@ -46,7 +48,16 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
     {
         linux::collect(id, ctx)
     }
-    #[cfg(not(any(linux_like, darwin_like, target_os = "windows")))]
+    #[cfg(target_os = "freebsd")]
+    {
+        freebsd::collect(id, ctx)
+    }
+    #[cfg(not(any(
+        linux_like,
+        darwin_like,
+        target_os = "windows",
+        target_os = "freebsd"
+    )))]
     {
         let _ = (id, ctx);
         None
@@ -70,6 +81,8 @@ pub const LINUX_ONLY_REASON: &str = if cfg!(target_os = "macos") {
     "not available on Windows (Linux only)"
 } else if cfg!(target_os = "android") {
     "not available on Android (Linux only)"
+} else if cfg!(target_os = "freebsd") {
+    "not available on FreeBSD (Linux only)"
 } else {
     "not available on this OS (Linux only)"
 };
@@ -94,7 +107,16 @@ pub fn known_unavailable(id: &str) -> bool {
     {
         crate::modules::ios_unavailable(id)
     }
-    #[cfg(not(any(target_os = "android", target_os = "ios", target_os = "tvos")))]
+    #[cfg(target_os = "freebsd")]
+    {
+        crate::modules::freebsd_unavailable(id)
+    }
+    #[cfg(not(any(
+        target_os = "android",
+        target_os = "ios",
+        target_os = "tvos",
+        target_os = "freebsd"
+    )))]
     {
         let _ = id;
         false
@@ -106,6 +128,8 @@ pub const KNOWN_UNAVAILABLE_REASON: &str = if cfg!(target_os = "android") {
     "not available on Android: no readable data source for an unprivileged app"
 } else if cfg!(any(target_os = "ios", target_os = "tvos")) {
     "not available on iOS/tvOS: no readable data source on this device"
+} else if cfg!(target_os = "freebsd") {
+    "not available on FreeBSD: no readable data source"
 } else {
     "not available on this OS"
 };
@@ -156,7 +180,16 @@ pub fn packages() -> Collected {
     {
         crate::modules::system::packages::collect()
     }
-    #[cfg(not(any(linux_like, darwin_like, target_os = "windows")))]
+    #[cfg(target_os = "freebsd")]
+    {
+        freebsd::packages()
+    }
+    #[cfg(not(any(
+        linux_like,
+        darwin_like,
+        target_os = "windows",
+        target_os = "freebsd"
+    )))]
     {
         None
     }
@@ -186,7 +219,17 @@ pub fn top(workers: usize) -> Collected {
     {
         crate::modules::detail::top::collect_with_budget(workers)
     }
-    #[cfg(not(any(linux_like, darwin_like, target_os = "windows")))]
+    #[cfg(not(any(
+        linux_like,
+        darwin_like,
+        target_os = "windows",
+        target_os = "freebsd"
+    )))]
+    {
+        let _ = workers;
+        None
+    }
+    #[cfg(target_os = "freebsd")]
     {
         let _ = workers;
         None

@@ -4,23 +4,23 @@ pub mod collectors;
 pub mod command;
 pub mod content;
 #[cfg(unix)]
-#[cfg_attr(any(darwin_like, target_os = "android"), allow(dead_code))]
+#[cfg_attr(any(darwin_like, target_os = "android", target_os = "freebsd"), allow(dead_code))]
 pub mod detail;
 #[cfg(unix)]
-#[cfg_attr(any(darwin_like, target_os = "android"), allow(dead_code))]
+#[cfg_attr(any(darwin_like, target_os = "android", target_os = "freebsd"), allow(dead_code))]
 pub mod hardware;
 pub mod key_labels;
 #[cfg(unix)]
-#[cfg_attr(any(darwin_like, target_os = "android"), allow(dead_code))]
+#[cfg_attr(any(darwin_like, target_os = "android", target_os = "freebsd"), allow(dead_code))]
 pub mod network;
 #[cfg(unix)]
-#[cfg_attr(any(darwin_like, target_os = "android"), allow(dead_code))]
+#[cfg_attr(any(darwin_like, target_os = "android", target_os = "freebsd"), allow(dead_code))]
 pub mod peripherals;
 #[cfg(unix)]
-#[cfg_attr(any(darwin_like, target_os = "android"), allow(dead_code))]
+#[cfg_attr(any(darwin_like, target_os = "android", target_os = "freebsd"), allow(dead_code))]
 pub mod system;
 #[cfg(unix)]
-#[cfg_attr(any(darwin_like, target_os = "android"), allow(dead_code))]
+#[cfg_attr(any(darwin_like, target_os = "android", target_os = "freebsd"), allow(dead_code))]
 pub mod visual;
 pub use collectors::*;
 
@@ -1206,6 +1206,70 @@ pub fn ios_unavailable(id: &str) -> bool {
     )
 }
 
+/// Modules with no readable FreeBSD source in this backend:
+/// hardware detail behind kvm/ACPI/devfs nodes that are not
+/// present on typical installs, desktop and peripheral data
+/// with no base-system interface, and Linux-specific sources.
+/// They stay in the registry; the list only keeps preset runs
+/// (`--all`) from warning about every known absence, like
+/// `android_unavailable`. An explicit `-m` selection and
+/// `--show-errors` still report them.
+#[cfg(any(target_os = "freebsd", test))]
+pub fn freebsd_unavailable(id: &str) -> bool {
+    matches!(
+        id,
+        "board"
+            | "bios"
+            | "chassis"
+            | "tpm"
+            | "bootmgr"
+            | "host"
+            | "packages"
+            | "terminalfont"
+            | "terminaltheme"
+            | "wmtheme"
+            | "cpucache"
+            | "cputemp"
+            | "gpu"
+            | "gpudriver"
+            | "npu"
+            | "vulkan"
+            | "opengl"
+            | "opencl"
+            | "swap"
+            | "physicaldisk"
+            | "physicalmemory"
+            | "diskio"
+            | "brightness"
+            | "battery"
+            | "poweradapter"
+            | "powerprofile"
+            | "display"
+            | "resolution"
+            | "keyboard"
+            | "mouse"
+            | "touchpad"
+            | "camera"
+            | "gamepad"
+            | "bluetooth"
+            | "bluetoothradio"
+            | "monitor"
+            | "audioserver"
+            | "sound"
+            | "netadapter"
+            | "wifi"
+            | "netio"
+            | "btrfs"
+            | "zpool"
+            | "codec"
+            | "lm"
+            | "containers"
+            | "top"
+            | "media"
+            | "player"
+    )
+}
+
 pub fn find_module(id: &str) -> Option<&'static ModuleInfo> {
     // Fast path: IDs reaching here are normally already lowercase
     // (normalised in CLI/config parsing), so a match on the string
@@ -1355,6 +1419,12 @@ mod tests {
         assert!(!unix_only("os"));
         assert!(!unix_only("initsystem"));
         assert!(!unix_only("codec"));
+        for id in ["gpu", "wifi", "media", "top", "packages"] {
+            assert!(freebsd_unavailable(id), "{id}");
+        }
+        for id in ["os", "cpu", "memory", "disk", "kernel", "uptime"] {
+            assert!(!freebsd_unavailable(id), "{id}");
+        }
         assert_eq!(available_on_host("btrfs"), cfg!(target_os = "linux"));
         assert_eq!(available_on_host("loadavg"), cfg!(unix));
         assert!(available_on_host("os"));
