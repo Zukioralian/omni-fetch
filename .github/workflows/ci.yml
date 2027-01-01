@@ -4,6 +4,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to upload assets into
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -111,9 +116,10 @@ jobs:
           artifact="omni-fetch-macos-${{ matrix.arch }}.tar.gz"
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/omni-fetch" dist/omni-fetch
-          tar -C dist -czf "$artifact" omni-fetch
+          sh tools/stage-extras.sh dist
+          tar -C dist -czf "$artifact" omni-fetch man completions examples LICENSE
           shasum -a 256 "$artifact" | awk '{print $1"  "$2}' > "$artifact.sha256"
-          rm dist/omni-fetch
+          rm -rf dist/*
           ls -lh "$artifact" "$artifact.sha256"
 
       - name: Upload artifact
@@ -130,11 +136,11 @@ jobs:
       # soon as the archive exists, creating the release if the
       # release job has not run yet.
       - name: Upload to release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           artifact="omni-fetch-macos-${{ matrix.arch }}.tar.gz"
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -203,11 +209,11 @@ jobs:
           $artifact = "omni-fetch-windows-${{ matrix.arch }}-msvc.zip"
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/omni-fetch.exe" dist/omni-fetch.exe
+          bash tools/stage-extras.sh dist
           if (Test-Path $artifact) { Remove-Item $artifact }
-          Compress-Archive -Path dist/omni-fetch.exe -DestinationPath $artifact -Force
+          Compress-Archive -Path dist/* -DestinationPath $artifact -Force
           $hash = (Get-FileHash -Algorithm SHA256 $artifact).Hash.ToLower()
           [IO.File]::WriteAllText("$PWD\$artifact.sha256", "$hash  $artifact`n")
-          Remove-Item dist/omni-fetch.exe
           Get-Item $artifact, "$artifact.sha256" | Format-Table Name, Length
 
       # Separate -upx artifact, not the main binary: UPX unpacks at
@@ -227,7 +233,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "upx failed with $LASTEXITCODE" }
           if ("${{ matrix.arch }}" -ne "aarch64") { & dist/omni-fetch-upx.exe --version }
           if (Test-Path $artifact) { Remove-Item $artifact }
-          Compress-Archive -Path dist/omni-fetch-upx.exe -DestinationPath $artifact -Force
+          Compress-Archive -Path dist/* -DestinationPath $artifact -Force
           $hash = (Get-FileHash -Algorithm SHA256 $artifact).Hash.ToLower()
           [IO.File]::WriteAllText("$PWD\$artifact.sha256", "$hash  $artifact`n")
           Remove-Item dist/omni-fetch-upx.exe
@@ -301,9 +307,10 @@ jobs:
           artifact="omni-fetch-android-${{ matrix.arch }}.tar.gz"
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/omni-fetch" dist/omni-fetch
-          tar -C dist -czf "$artifact" omni-fetch
+          sh tools/stage-extras.sh dist
+          tar -C dist -czf "$artifact" omni-fetch man completions examples LICENSE
           sha256sum "$artifact" > "$artifact.sha256"
-          rm dist/omni-fetch
+          rm -rf dist/*
           ls -lh "$artifact" "$artifact.sha256"
 
       - name: Upload artifact
@@ -319,11 +326,11 @@ jobs:
       # straight into the release as soon as the archive exists,
       # creating the release if the release job has not run yet.
       - name: Upload to release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           artifact="omni-fetch-android-${{ matrix.arch }}.tar.gz"
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -379,9 +386,10 @@ jobs:
           artifact="${{ matrix.artifact }}"
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/omni-fetch" dist/omni-fetch
-          tar -C dist -czf "$artifact" omni-fetch
+          sh tools/stage-extras.sh dist
+          tar -C dist -czf "$artifact" omni-fetch man completions examples LICENSE
           shasum -a 256 "$artifact" > "$artifact.sha256"
-          rm dist/omni-fetch
+          rm -rf dist/*
           ls -lh "$artifact" "$artifact.sha256"
 
       - name: Upload artifact
@@ -394,11 +402,11 @@ jobs:
           if-no-files-found: error
 
       - name: Upload to release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           artifact="${{ matrix.artifact }}"
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -464,9 +472,10 @@ jobs:
           artifact="omni-fetch-freebsd-x86_64.tar.gz"
           mkdir -p dist
           cp "target/x86_64-unknown-freebsd/release/omni-fetch" dist/omni-fetch
-          tar -C dist -czf "$artifact" omni-fetch
+          sh tools/stage-extras.sh dist
+          tar -C dist -czf "$artifact" omni-fetch man completions examples LICENSE
           sha256sum "$artifact" > "$artifact.sha256"
-          rm dist/omni-fetch
+          rm -rf dist/*
           ls -lh "$artifact" "$artifact.sha256"
 
       - name: Upload artifact
@@ -482,11 +491,11 @@ jobs:
       # straight into the release as soon as the archive exists,
       # creating the release if the release job has not run yet.
       - name: Upload to release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           artifact="omni-fetch-freebsd-x86_64.tar.gz"
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -622,9 +631,10 @@ jobs:
               dist/omni-fetch --version
             fi
           fi
-          tar -C dist -czf "$artifact" omni-fetch
+          sh tools/stage-extras.sh dist
+          tar -C dist -czf "$artifact" omni-fetch man completions examples LICENSE
           sha256sum "$artifact" > "$artifact.sha256"
-          rm dist/omni-fetch
+          rm -rf dist/*
           ls -lh "$artifact" "$artifact.sha256"
 
       # Separate -upx artifact, not the main binary: UPX unpacks at
@@ -638,9 +648,10 @@ jobs:
           cp "target/${{ matrix.target }}/release/omni-fetch" dist/omni-fetch-upx
           upx --best --lzma dist/omni-fetch-upx
           dist/omni-fetch-upx --version
-          tar -C dist -czf "$artifact" omni-fetch-upx
+          sh tools/stage-extras.sh dist
+          tar -C dist -czf "$artifact" omni-fetch-upx man completions examples LICENSE
           sha256sum "$artifact" > "$artifact.sha256"
-          rm dist/omni-fetch-upx
+          rm -rf dist/*
           ls -lh "$artifact" "$artifact.sha256"
 
       - name: Upload artifact
@@ -654,7 +665,7 @@ jobs:
 
   release:
     name: Publish GitHub release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
     needs: [build, windows]
     runs-on: ubuntu-latest
     permissions:
@@ -672,7 +683,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           ls -lh dist
           if gh release view "$TAG" >/dev/null 2>&1; then
