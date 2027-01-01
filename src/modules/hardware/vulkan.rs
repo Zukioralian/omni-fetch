@@ -119,3 +119,26 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
     }
     Some((display, vars))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::vendor_from_name;
+
+    #[test]
+    fn vendor_from_icd_names() {
+        assert_eq!(vendor_from_name(b"nvidia_icd.json"), Some("NVIDIA"));
+        assert_eq!(vendor_from_name(b"intel_icd.x86_64.json"), Some("Intel"));
+        assert_eq!(vendor_from_name(b"radeon_icd.json"), Some("AMD"));
+        assert_eq!(vendor_from_name(b"amd_icd.json"), Some("AMD"));
+        assert_eq!(
+            vendor_from_name(b"lvp_icd.json"),
+            Some("Lavapipe (Software)")
+        );
+        assert_eq!(vendor_from_name(b"mesa_icd.json"), Some("Mesa"));
+        assert_eq!(vendor_from_name(b"virtio_icd.json"), Some("Virtio"));
+        assert_eq!(vendor_from_name(b"unknown.json"), None);
+        assert_eq!(vendor_from_name(b""), None);
+        // Case-insensitive.
+        assert_eq!(vendor_from_name(b"NVIDIA_ICD.JSON"), Some("NVIDIA"));
+    }
+}
