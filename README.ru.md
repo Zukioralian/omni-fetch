@@ -80,6 +80,8 @@ scoop install omni/omni-fetch
 
 GNU- и musl-сборки Linux и суммы лежат там же.
 
+На странице релиза есть и пакеты. Для Linux лежат `.deb`, `.rpm` и `.apk` под amd64 и arm64. Для FreeBSD есть `.pkg` для `pkg add`. Для macOS есть установщик `.pkg` и образ `.dmg`. Для Windows есть установщик `.msi`. Установщики macOS и Windows без подписи кода, система на них ругается. Архивы остаются обычным способом скачать программу. В каждом архиве и пакете рядом с бинарником лежат man-страница, дополнения для шеллов и примеры пресетов. У файлов релиза есть provenance с подписью Sigstore. Проверка: `gh attestation verify <файл> --repo Zukioralian/omni-fetch`. SBOM в формате SPDX лежит на странице релиза как `omni-fetch-sbom.spdx.json`.
+
 Из исходников:
 
 ```sh
