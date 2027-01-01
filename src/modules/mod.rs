@@ -10,7 +10,8 @@ pub mod content;
         target_os = "android",
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     ),
     allow(dead_code)
 )]
@@ -22,7 +23,8 @@ pub mod detail;
         target_os = "android",
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     ),
     allow(dead_code)
 )]
@@ -35,7 +37,8 @@ pub mod key_labels;
         target_os = "android",
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     ),
     allow(dead_code)
 )]
@@ -47,7 +50,8 @@ pub mod network;
         target_os = "android",
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     ),
     allow(dead_code)
 )]
@@ -59,7 +63,8 @@ pub mod peripherals;
         target_os = "android",
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     ),
     allow(dead_code)
 )]
@@ -71,7 +76,8 @@ pub mod system;
         target_os = "android",
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     ),
     allow(dead_code)
 )]

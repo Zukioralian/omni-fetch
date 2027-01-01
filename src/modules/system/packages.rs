@@ -1600,7 +1600,7 @@ impl<'a> SqliteDb<'a> {
     /// carries a multi-kilobyte description on overflow pages;
     /// reassembling and parsing every record just to count them
     /// was most of the module's time on pkg's local.sqlite.
-    #[cfg(any(target_os = "freebsd", test))]
+    #[cfg(any(target_os = "freebsd", target_os = "dragonfly", test))]
     fn count_rows(&self, root: u32) -> Option<usize> {
         if root == 0 {
             return None;
@@ -1611,7 +1611,7 @@ impl<'a> SqliteDb<'a> {
         self.count_page(root, &mut budget, 0, deadline)
     }
 
-    #[cfg(any(target_os = "freebsd", test))]
+    #[cfg(any(target_os = "freebsd", target_os = "dragonfly", test))]
     fn count_page(
         &self,
         pgno: u32,
@@ -1964,17 +1964,17 @@ fn count_rpm_db(path: &[u8]) -> Option<usize> {
 }
 
 /// All rows of table `table` in an already parsed database.
-#[cfg(any(target_os = "freebsd", test))]
+#[cfg(any(target_os = "freebsd", target_os = "dragonfly", test))]
 fn count_sqlite_rows(db: &SqliteDb<'_>, table: &str) -> Option<usize> {
     let (root, _) = db.table(table)?;
     db.count_rows(root)
 }
 
 /// Rows of table `table` in the SQLite database at `path`, WAL
-/// sidecar included. Used by the FreeBSD backend for pkg's
+/// sidecar included. Used by the FreeBSD and DragonFly backends for pkg's
 /// `local.sqlite`, whose `packages` table holds one row per
 /// installed package.
-#[cfg(target_os = "freebsd")]
+#[cfg(any(target_os = "freebsd", target_os = "dragonfly"))]
 pub(crate) fn count_sqlite_table_rows(path: &[u8], table: &str) -> Option<usize> {
     with_sqlite_db(path, |db| count_sqlite_rows(db, table))
 }
