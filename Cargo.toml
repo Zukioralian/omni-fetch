@@ -1,6 +1,6 @@
 [package]
 name = "omni-fetch-rs"
-version = "0.2.7"
+version = "0.2.8"
 edition = "2024"
 description = "System information in the terminal, fast, for Linux, macOS, Windows, Android, FreeBSD, NetBSD, OpenBSD, DragonFly and jailbroken iOS/tvOS"
 license = "MIT"
