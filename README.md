@@ -4,23 +4,33 @@
 
 [Русский](README.ru.md)
 
-The module registry has 89 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows.
+omni-fetch prints system information in the terminal: the OS, kernel, uptime, shell, desktop, CPU, memory, disks and more, next to a logo. Run it to check a machine at a glance, put the result in a screenshot, or see what a system looks like after an update.
 
-Platforms:
+No config file is needed for the first run. Themes, presets and logos are built in, and the rows can be changed later in a config file. The same data is available as JSON for scripts, or as an exported image or text file.
 
-- Linux, macOS, Windows: first-class targets, each behind its own `cfg(target_os)`.
-- Android (aarch64, Termux): Linux collectors where the kernel interfaces match. Device name, SoC, GPU family, and Android version come from system properties.
-- iOS, iPadOS, tvOS (aarch64, jailbroken devices only, experimental, untested on real hardware): macOS Darwin collectors, sysctl and IOKit where the device exposes them, empty rows where it does not. The split follows fastfetch's iOS port, adapted under the MIT license with attribution in the code.
-- FreeBSD (x86_64): own backend in `src/platform/freebsd/`. sysctl, SMBIOS kenv variables, statfs, and the pkg SQLite database.
-- NetBSD (x86_64): own backend in `src/platform/netbsd/`. sysctl, `machdep.dmi` nodes, statvfs, and the pkgsrc package database. Battery, CPU temperature, and chassis type stay empty.
-- OpenBSD (x86_64): own backend in `src/platform/openbsd/`. sysctl by numeric MIB, statvfs, and the pkg_add package database. Battery, CPU temperature, board, BIOS, and chassis stay empty.
-- DragonFly (x86_64): own backend in `src/platform/dragonfly/`. sysctl, SMBIOS kenv variables, statvfs, and the pkg SQLite database.
+It runs on Linux, macOS, Windows, Android in Termux and the BSD systems. The per-system details are [further down](#platforms-and-modules).
 
-The BSD backends share the POSIX collectors for shell, terminal, locale, DNS, and local IP. Rows without a readable source stay empty. The session cache honours `XDG_CACHE_HOME`.
+## Quick start
 
-omni-fetch prints a compact table in the terminal. JSON is an extra output mode, and `--export` writes SVG, HTML, PNG, JPG, GIF, BMP, PPM, or plain text. The code is Rust. The crate graph has one dependency, `libc`.
+Install it with the install script:
 
-[Releases](https://github.com/Zukioralian/omni-fetch/releases) ship Linux tarballs (x86-64 and aarch64), `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), `omni-fetch-macos-x86_64.tar.gz` (Intel Mac), `omni-fetch-windows-x86_64-msvc.zip`, `omni-fetch-android-aarch64.tar.gz` (Android arm64, for Termux), iOS and tvOS tarballs for jailbroken devices, and `omni-fetch-freebsd-x86_64.tar.gz`. NetBSD, OpenBSD, and DragonFly build from source. The v0.1.1 archives still used the old `omnifetch-*` filenames.
+```sh
+curl -fsSL https://raw.githubusercontent.com/Zukioralian/omni-fetch/main/install.sh | sh
+```
+
+On Windows:
+
+```powershell
+irm https://raw.githubusercontent.com/Zukioralian/omni-fetch/main/install.ps1 | iex
+```
+
+Then run:
+
+```sh
+omni-fetch
+```
+
+Cargo, Homebrew, Scoop, mise, ready-made archives and packages are covered under [Install](#install).
 
 ## Features
 
@@ -180,6 +190,28 @@ A bad value prints a warning and the default wins. `--check-config` validates a 
 | [Benchmarking](docs/en/benchmarking.md) | C spawn harness, stdout checks, and `--timing` |
 
 Russian pages live under [docs/ru/](docs/ru/configuration.md).
+
+## Platforms and modules
+
+The module registry has 89 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows.
+
+Platforms:
+
+- Linux, macOS, Windows: first-class targets, each behind its own `cfg(target_os)`.
+- Android (aarch64, Termux): Linux collectors where the kernel interfaces match. Device name, SoC, GPU family, and Android version come from system properties.
+- iOS, iPadOS, tvOS (aarch64, jailbroken devices only, experimental, untested on real hardware): macOS Darwin collectors, sysctl and IOKit where the device exposes them, empty rows where it does not. The split follows fastfetch's iOS port, adapted under the MIT license with attribution in the code.
+- FreeBSD (x86_64): own backend in `src/platform/freebsd/`. sysctl, SMBIOS kenv variables, statfs, and the pkg SQLite database.
+- NetBSD (x86_64): own backend in `src/platform/netbsd/`. sysctl, `machdep.dmi` nodes, statvfs, and the pkgsrc package database. Battery, CPU temperature, and chassis type stay empty.
+- OpenBSD (x86_64): own backend in `src/platform/openbsd/`. sysctl by numeric MIB, statvfs, and the pkg_add package database. Battery, CPU temperature, board, BIOS, and chassis stay empty.
+- DragonFly (x86_64): own backend in `src/platform/dragonfly/`. sysctl, SMBIOS kenv variables, statvfs, and the pkg SQLite database.
+
+The BSD backends share the POSIX collectors for shell, terminal, locale, DNS, and local IP. Rows without a readable source stay empty. The session cache honours `XDG_CACHE_HOME`.
+
+omni-fetch prints a compact table in the terminal. JSON is an extra output mode, and `--export` writes SVG, HTML, PNG, JPG, GIF, BMP, PPM, or plain text. The code is Rust. The crate graph has one dependency, `libc`.
+
+### Release archives
+
+[Releases](https://github.com/Zukioralian/omni-fetch/releases) ship Linux tarballs (x86-64 and aarch64), `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), `omni-fetch-macos-x86_64.tar.gz` (Intel Mac), `omni-fetch-windows-x86_64-msvc.zip`, `omni-fetch-android-aarch64.tar.gz` (Android arm64, for Termux), iOS and tvOS tarballs for jailbroken devices, and `omni-fetch-freebsd-x86_64.tar.gz`. NetBSD, OpenBSD, and DragonFly build from source. The v0.1.1 archives still used the old `omnifetch-*` filenames.
 
 ## Roadmap
 
