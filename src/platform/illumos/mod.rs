@@ -56,32 +56,33 @@ fn sysconf_u64(name: libc::c_int) -> Option<u64> {
 
 /// Distribution name and version from the first line of
 /// `/etc/release`, for example "OpenIndiana Hipster 2025.10"
-/// or "OmniOS r151054". The line is free-form, so the split is
-/// the last space before a token that starts with a digit or
-/// with `r` followed by digits (the OmniOS release shape).
+/// or "OmniOS r151054". The line is free-form, so the version
+/// starts at the first token that starts with a digit or with
+/// `r` followed by digits (the OmniOS release shape).
 fn parse_release_line(line: &str) -> Option<(String, String)> {
     let line = line.trim();
     if line.is_empty() {
         return None;
     }
-    let mut split = None;
-    for (index, token) in line.split(' ').enumerate() {
+    // The version starts at the first version-like token after
+    // the name and runs to the end of the line, so a suffix
+    // after the version stays in the output instead of being
+    // cut off or repeated inside the name.
+    let mut offset = 0usize;
+    for (index, token) in line.split_whitespace().enumerate() {
+        let at = line[offset..].find(token).map(|found| offset + found)?;
+        offset = at + token.len();
         let version_like = token.chars().next().is_some_and(|c| c.is_ascii_digit())
             || (token.len() > 1
                 && token.starts_with('r')
                 && token[1..].chars().all(|c| c.is_ascii_digit()));
         if index > 0 && version_like {
-            split = Some(token);
-            break;
+            let name = line[..at].trim_end().to_string();
+            let version = line[at..].trim_end().to_string();
+            return Some((name, version));
         }
     }
-    match split {
-        Some(version) => {
-            let name = line[..line.len() - version.len()].trim_end().to_string();
-            Some((name, version.to_string()))
-        }
-        None => Some((line.to_string(), String::new())),
-    }
+    Some((line.to_string(), String::new()))
 }
 
 fn os() -> Collected {
@@ -622,6 +623,18 @@ mod tests {
         assert_eq!(
             parse_release_line("OmniOS r151054"),
             Some(("OmniOS".into(), "r151054".into()))
+        );
+        assert_eq!(
+            parse_release_line("OmniOS v11 r151060"),
+            Some(("OmniOS v11".into(), "r151060".into()))
+        );
+        assert_eq!(
+            parse_release_line("OmniOS r151060 TESTING"),
+            Some(("OmniOS".into(), "r151060 TESTING".into()))
+        );
+        assert_eq!(
+            parse_release_line("illumos 5.11 custom build"),
+            Some(("illumos".into(), "5.11 custom build".into()))
         );
         assert_eq!(
             parse_release_line("illumos"),
