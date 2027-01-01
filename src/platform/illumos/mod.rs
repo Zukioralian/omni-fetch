@@ -489,6 +489,16 @@ fn disk_usage(
     Some((used, total, avail, pct))
 }
 
+/// The whole percentage df prints for a usage fraction. df
+/// rounds up, so 14.22 percent reads as 15, not 14.
+fn df_pct_ceil(pct: f64) -> u64 {
+    if pct <= 0.0 {
+        0
+    } else {
+        pct.ceil().min(100.0) as u64
+    }
+}
+
 fn disk(ctx: &CollectContext<'_>) -> Collected {
     // Root filesystem through statvfs; extra folders from the
     // config are statvfs'ed the same way and appended.
@@ -519,7 +529,10 @@ fn disk(ctx: &CollectContext<'_>) -> Collected {
         };
         let used_fmt = utils::format_bytes(used);
         let total_fmt = utils::format_bytes(total);
-        parts.push(format!("{used_fmt} / {total_fmt} ({pct:.0}%) - {folder}"));
+        parts.push(format!(
+            "{used_fmt} / {total_fmt} ({}%) - {folder}",
+            df_pct_ceil(pct)
+        ));
         if folder == "/" && needs_vars() {
             vars.insert("used".into(), used_fmt);
             vars.insert("total".into(), total_fmt);
@@ -612,7 +625,7 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
 
 #[cfg(test)]
 mod tests {
-    use super::{disk_usage, is_pkgsrc_package_name, parse_release_line, swap_pages};
+    use super::{df_pct_ceil, disk_usage, is_pkgsrc_package_name, parse_release_line, swap_pages};
 
     #[test]
     fn release_line_shapes() {
@@ -657,6 +670,15 @@ mod tests {
         let (_, total, _, _) = disk_usage(10, 5, 5, 0, 512).expect("nonzero fs");
         assert_eq!(total, 5120);
         assert!(disk_usage(0, 0, 0, 4096, 4096).is_none());
+    }
+
+    #[test]
+    fn disk_percent_rounds_up_like_df() {
+        assert_eq!(df_pct_ceil(0.0), 0);
+        assert_eq!(df_pct_ceil(0.01), 1);
+        assert_eq!(df_pct_ceil(14.22119140625), 15);
+        assert_eq!(df_pct_ceil(50.0), 50);
+        assert_eq!(df_pct_ceil(99.99), 100);
     }
 
     #[test]
