@@ -3013,10 +3013,23 @@ fn main() {
             }
         };
 
+        // Like --gen-config, create the parent directories of a
+        // file target instead of failing on a missing folder.
+        let write_result = if bare {
+            Ok(())
+        } else {
+            match target.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => {
+                    std::fs::create_dir_all(parent)
+                        .and_then(|()| std::fs::write(&target, &content))
+                }
+                _ => std::fs::write(&target, &content),
+            }
+        };
         if bare {
             use std::io::Write as _;
             let _ = std::io::stdout().write_all(&content);
-        } else if let Err(e) = std::fs::write(&target, content) {
+        } else if let Err(e) = write_result {
             let message = format!("Failed to write export to {}: {}", target.display(), e);
             if cfg.privacy {
                 eprintln!("{}", privacy::scrub_diagnostic(&message));
