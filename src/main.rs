@@ -315,6 +315,50 @@ fn empty_module_reason(
     })
 }
 
+/// `--show-errors` reason for a module skipped on a fresh
+/// negative-cache entry: the actual absence reason first (on
+/// FreeBSD, "not available on FreeBSD" for the known-absence
+/// list), with the cache note after it. The cache fact alone
+/// hid why the module has no value.
+fn negative_cache_reason(
+    mod_id: &str,
+    mod_info: Option<&ModuleInfo>,
+    network_enabled: bool,
+    media_enabled: bool,
+    ttl_secs: u64,
+) -> std::borrow::Cow<'static, str> {
+    let reason = empty_module_reason(mod_id, mod_info, network_enabled, media_enabled);
+    std::borrow::Cow::Owned(format!(
+        "{reason} (negative cache, TTL {ttl_secs}s; --no-cache rechecks now)"
+    ))
+}
+
+/// The `colors` row value: ANSI blocks only when colour output
+/// is actually on. JSON, `--no-color`, `NO_COLOR` and
+/// `TERM=dumb` get plain blocks, so no escape leaks into data
+/// or a terminal that cannot show it.
+fn colors_value(no_color: bool) -> &'static str {
+    if no_color {
+        "████████████████"
+    } else {
+        "\x1b[30m██\x1b[31m██\x1b[32m██\x1b[33m██\x1b[34m██\x1b[35m██\x1b[36m██\x1b[37m██\x1b[0m"
+    }
+}
+
+/// Title user name: the environment first (`USER` and friends),
+/// then the passwd entry for the real uid, so an empty
+/// environment (`env -i`) still titles `root@host`, not
+/// `user@host`. Both sources are external text and sanitised.
+fn title_user(env_user: Option<&str>, passwd_name: Option<&str>) -> String {
+    for candidate in [env_user, passwd_name].into_iter().flatten() {
+        let clean = utils::sanitize_external_text(candidate);
+        if !clean.is_empty() {
+            return clean;
+        }
+    }
+    "user".to_string()
+}
+
 /// Short host name: the part before the first dot.
 fn short_host(host: &str) -> &str {
     host.split('.').next().unwrap_or(host)
@@ -1143,6 +1187,29 @@ fn summary_rows(
     rows
 }
 
+/// Add the flag-gated network modules to a preset/config
+/// selection (`--network --all` and friends). They belong with
+/// the other network rows, after `netio` when the selection has
+/// it, not appended past the trailing `break`/`colors` layout
+/// rows where they fall off the end of the table. An explicit
+/// `-m` list is taken exactly as named and gains nothing.
+fn add_network_modules(modules: &mut Vec<String>, network_enabled: bool, preset_or_config: bool) {
+    if !network_enabled || !preset_or_config {
+        return;
+    }
+    let mut at = modules
+        .iter()
+        .position(|id| id == "netio")
+        .map_or(modules.len(), |pos| pos + 1);
+    for id in ["publicip", "weather"] {
+        if modules.iter().any(|module| module == id) {
+            continue;
+        }
+        modules.insert(at, id.to_string());
+        at += 1;
+    }
+}
+
 /// Module selection priority: `-m` > preset modules (CLI `-p`,
 /// `--all`/`--fast`, or config `preset`/`fast`, already resolved by
 /// the caller) > config `modules`. A settings-only user preset
@@ -1300,6 +1367,18 @@ fn validate_cli_value(flag: &str, value: &std::ffi::OsStr) -> Result<(), String>
         "--gradient" => crate::ui::themes::find_gradient(&text)
             .is_none()
             .then_some("unknown gradient"),
+        // A path is a logo file (loaded and checked after the
+        // config, so privacy scrubbing applies to the error); a
+        // bare name must resolve to a real logo or a keyword, not
+        // silently draw the generic art.
+        "--logo" => (!matches!(
+            text.to_ascii_lowercase().as_str(),
+            "auto" | "none" | "mini" | "top"
+        ) && !text.contains('/')
+            && !text.contains('\\')
+            && !text.ends_with(".txt")
+            && !crate::ui::logos::logo_exists(&text))
+        .then_some("unknown logo (see --list-logos)"),
         "--modules" | "--exclude" => module_ids(text.as_bytes())
             .next()
             .is_none()
@@ -1307,6 +1386,9 @@ fn validate_cli_value(flag: &str, value: &std::ffi::OsStr) -> Result<(), String>
         _ => None,
     };
     match invalid {
+        // A reason with its own pointer (`--list-themes`) does not
+        // get the generic `(see --help)` on top of it.
+        Some(why) if why.contains("(see ") => Err(format!("omni-fetch: {flag}: {why}")),
         Some(why) => Err(cli_error(format!("{flag}: {why}"))),
         None => Ok(()),
     }
@@ -1454,6 +1536,13 @@ fn normalize_cli_args(
         }
         return Err(cli_error(
             "unexpected positional argument (omni-fetch takes no positional arguments)".to_string(),
+        ));
+    }
+    // The force flag only modifies the generator; on its own it
+    // would be silently ignored by a normal run.
+    if !gen_config_seen && out.iter().any(|seen| seen == "--gen-config-force") {
+        return Err(cli_error(
+            "--gen-config-force requires --gen-config".to_string(),
         ));
     }
     Ok(out)
@@ -1651,8 +1740,7 @@ fn main() {
                         target = PathBuf::from(arg);
                     }
                 }
-                tui::run_generator(&target, force);
-                return;
+                std::process::exit(tui::run_generator(&target, force));
             }
             b"--logo" => {
                 custom_logo = Some(
@@ -1980,8 +2068,30 @@ fn main() {
     }
 
     // Apply CLI overrides (after any preset overlay, so flags win)
+    // A logo file named on the command line (`--logo-file`, or
+    // `--logo <path>`) is validated hard below; one from the config
+    // or a preset keeps the soft warn-and-fallback at render time.
+    let custom_logo_is_path = custom_logo
+        .as_deref()
+        .is_some_and(|logo| logo.contains('/') || logo.contains('\\') || logo.ends_with(".txt"));
+    let logo_file_flag = if logo_file_arg.is_some() {
+        "--logo-file"
+    } else {
+        "--logo"
+    };
+    let logo_file_explicit = logo_file_arg.is_some() || custom_logo_is_path;
+    let mut cli_custom_logo: Option<crate::ui::logos::Logo> = None;
     if let Some(l) = custom_logo {
-        cfg.logo = l;
+        // Keywords are matched exactly downstream; distro IDs are
+        // normalised by the logo loader itself.
+        cfg.logo = if matches!(
+            l.to_ascii_lowercase().as_str(),
+            "auto" | "none" | "mini" | "top"
+        ) {
+            l.to_ascii_lowercase()
+        } else {
+            l
+        };
     }
     if logo_mini {
         cfg.logo = "mini".to_string();
@@ -2012,6 +2122,35 @@ fn main() {
     }
     if let Some(privacy) = privacy_arg {
         cfg.privacy = privacy;
+    }
+
+    // Explicit `--logo-file` / `--logo <path>` / `--image` files are
+    // checked now, before collecting anything, and a bad one is an
+    // error (exit 2, like an unknown `--logo` name) in every output
+    // mode. Rendering alone cannot be trusted with this: a pipe,
+    // JSON or an export skips or suppresses the image, and a bad
+    // logo file only became a notice row, so a typo'd path used to
+    // exit 0 with an empty stderr. Config-sourced files keep the
+    // soft fallback at render time.
+    let fail_explicit_file = |flag: &str, message: String| -> ! {
+        let message = format!("omni-fetch: {flag}: {message}");
+        if cfg.privacy {
+            eprintln!("{}", privacy::scrub_diagnostic(&message));
+        } else {
+            eprintln!("{message}");
+        }
+        std::process::exit(2);
+    };
+    if logo_file_explicit && let Some(path) = cfg.logo_file.as_deref() {
+        match crate::ui::logos::load_logo_file(std::path::Path::new(path)) {
+            Ok(logo) => cli_custom_logo = Some(logo),
+            Err(err) => fail_explicit_file(logo_file_flag, err),
+        }
+    }
+    if let Some(path) = image_arg.as_deref()
+        && let Err(err) = crate::ui::image::validate_image_file(path, cfg.image_protocol)
+    {
+        fail_explicit_file("--image", err.to_string());
     }
 
     // Size rendering ([units]) is process-wide: modules and the
@@ -2049,13 +2188,7 @@ fn main() {
         git_enabled,
         &mut cfg,
     );
-    if network_enabled && use_config_or_preset {
-        for id in ["publicip", "weather"] {
-            if !modules_to_run.iter().any(|module| module == id) {
-                modules_to_run.push(id.to_string());
-            }
-        }
-    }
+    add_network_modules(&mut modules_to_run, network_enabled, use_config_or_preset);
     if media_enabled && use_config_or_preset {
         for id in ["media", "player"] {
             if !modules_to_run.iter().any(|module| module == id) {
@@ -2271,7 +2404,12 @@ fn main() {
             );
             continue;
         } else if mod_id == "colors" {
-            let color_blocks = "\x1b[30m██\x1b[31m██\x1b[32m██\x1b[33m██\x1b[34m██\x1b[35m██\x1b[36m██\x1b[37m██\x1b[0m";
+            let color_blocks = colors_value(
+                json_mode
+                    || !cfg.color
+                    || utils::env_present(c"NO_COLOR")
+                    || utils::env_trimmed_str(c"TERM") == Some("dumb"),
+            );
             collection.place(
                 index,
                 Slot::output(ModuleOutput {
@@ -2285,18 +2423,26 @@ fn main() {
             );
             continue;
         } else if mod_id == "title" {
-            let user = utils::env_string(c"USER")
-                .or_else(|| utils::env_string(c"USERNAME"))
-                .unwrap_or_else(|| "user".to_string());
+            let env_user = utils::env_trimmed_str(c"USER")
+                .or_else(|| utils::env_trimmed_str(c"USERNAME"))
+                .or_else(|| utils::env_trimmed_str(c"LOGNAME"));
+            let user = title_user(
+                env_user,
+                env_user
+                    .is_none()
+                    .then(|| utils::passwd_entry().name.as_deref())
+                    .flatten(),
+            );
             let host = utils::uname_nodename()
                 .map(str::to_owned)
                 .or_else(|| utils::read_first_line("/etc/hostname"))
                 .unwrap_or_else(|| "localhost".to_string());
             let fmt = cfg.format.get("title");
-            // The FQDN lookup (/etc/hosts) and the GECOS lookup
-            // (getpwuid) run only when actually requested: by
-            // `title_fqdn`, or by a template naming the variable.
-            // The default title pays neither.
+            // The FQDN lookup (/etc/hosts) runs only when actually
+            // requested: by `title_fqdn`, or by a template naming
+            // the variable. The passwd snapshot above is shared
+            // with users/shell and only paid when the environment
+            // names no user.
             let fqdn = if cfg.title_fqdn || fmt.is_some_and(|fmt| fmt.contains("fqdn")) {
                 resolve_fqdn(&host)
             } else {
@@ -2384,6 +2530,29 @@ fn main() {
                 )
                 .unwrap_or_default()
             };
+            if value.trim().is_empty() {
+                // Configured, but produced nothing (whitespace-only
+                // output, non-zero exit with no stdout, timeout):
+                // no empty `Command:` row, same empty slot as an
+                // unconfigured placeholder.
+                let mut slot = Slot::empty();
+                if explicit_modules {
+                    slot.unavailable = Some(mod_id);
+                }
+                if cfg.show_errors {
+                    slot.error = Some((
+                        mod_id,
+                        std::borrow::Cow::Borrowed(if mod_id == "command" {
+                            "no value: command produced no output"
+                        } else {
+                            "no value: custom text is empty"
+                        }),
+                    ));
+                }
+                slot.timing = start_time.map(|st| (mod_id, st.elapsed()));
+                collection.place(index, slot, &mut cache, cache_enabled);
+                continue;
+            }
             vars.insert("val".to_string(), value.clone());
             vars.insert("value".to_string(), value.clone());
             let mut slot = Slot::output(ModuleOutput {
@@ -2578,10 +2747,13 @@ fn main() {
                         }) =>
                     {
                         let reason = cfg.show_errors.then(|| {
-                            std::borrow::Cow::Owned(format!(
-                                "skipped: negative cache entry is still fresh (TTL {}s); --no-cache rechecks now",
-                                negative_cache_ttl(mod_id).unwrap_or(0)
-                            ))
+                            negative_cache_reason(
+                                mod_id,
+                                mod_info,
+                                network_enabled,
+                                media_enabled,
+                                negative_cache_ttl(mod_id).unwrap_or(0),
+                            )
                         });
                         (None, None, false, None, reason)
                     }
@@ -2683,24 +2855,30 @@ fn main() {
     let render_started = clock();
     let mut renderer = Renderer::new(&cfg, theme_arg.as_deref(), gradient_arg.as_deref());
     renderer.logo_top = logo_top;
-    // Custom ASCII logo: read once, only when configured. A bad file
-    // warns and falls back to the distro art instead of failing the
-    // run. `logo = none` from the config still hides it (a CLI
-    // `--logo-file` already reset that above); an image logo, when
-    // prepared below, takes the same slot and wins on a colour tty.
-    let reads_custom_logo = cfg.show_errors
-        || if cfg!(target_os = "linux") {
-            !json_mode || export_target.is_some()
-        } else {
-            !json_mode && export_target.is_none()
-        };
-    if reads_custom_logo
-        && cfg.logo != "none"
-        && let Some(path) = cfg.logo_file.as_deref()
-    {
-        match crate::ui::logos::load_logo_file(std::path::Path::new(path)) {
-            Ok(logo) => renderer.custom_logo = Some(logo),
-            Err(err) => notices.push(format!("{err}; using the distro logo")),
+    // Custom ASCII logo: read once, only when configured. An
+    // explicit CLI file was already loaded (and validated) above;
+    // a config-sourced bad file warns and falls back to the distro
+    // art instead of failing the run. `logo = none` from the config
+    // still hides it (a CLI `--logo-file` already reset that
+    // above); an image logo, when prepared below, takes the same
+    // slot and wins on a colour tty.
+    if cli_custom_logo.is_some() {
+        renderer.custom_logo = cli_custom_logo;
+    } else {
+        let reads_custom_logo = cfg.show_errors
+            || if cfg!(target_os = "linux") {
+                !json_mode || export_target.is_some()
+            } else {
+                !json_mode && export_target.is_none()
+            };
+        if reads_custom_logo
+            && cfg.logo != "none"
+            && let Some(path) = cfg.logo_file.as_deref()
+        {
+            match crate::ui::logos::load_logo_file(std::path::Path::new(path)) {
+                Ok(logo) => renderer.custom_logo = Some(logo),
+                Err(err) => notices.push(format!("{err}; using the distro logo")),
+            }
         }
     }
     renderer.nerd_only = nerd_only;
@@ -2835,10 +3013,22 @@ fn main() {
             }
         };
 
+        // Like --gen-config, create the parent directories of a
+        // file target instead of failing on a missing folder.
+        let write_result = if bare {
+            Ok(())
+        } else {
+            match target.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => {
+                    std::fs::create_dir_all(parent).and_then(|()| std::fs::write(&target, &content))
+                }
+                _ => std::fs::write(&target, &content),
+            }
+        };
         if bare {
             use std::io::Write as _;
             let _ = std::io::stdout().write_all(&content);
-        } else if let Err(e) = std::fs::write(&target, content) {
+        } else if let Err(e) = write_result {
             let message = format!("Failed to write export to {}: {}", target.display(), e);
             if cfg.privacy {
                 eprintln!("{}", privacy::scrub_diagnostic(&message));
@@ -3369,6 +3559,16 @@ mod tests {
     }
 
     #[test]
+    fn negative_cache_reason_leads_with_absence_reason() {
+        // `--all --show-errors` on a repeat run: the reason is why
+        // the module is absent, the cache note only follows it.
+        let info = find_module("gpu");
+        let reason = negative_cache_reason("gpu", info, false, false, 60);
+        assert!(reason.starts_with("no value: no GPU found"), "{reason}");
+        assert!(reason.contains("negative cache, TTL 60s"), "{reason}");
+    }
+
+    #[test]
     fn resolve_slot_only_explains_when_show_errors() {
         let engine = TemplateEngine::new(16, "#", " ");
         let resolve = |cfg: &Config| {
@@ -3408,6 +3608,21 @@ mod tests {
             Some("skipped: negative cache".into()),
         );
         assert_eq!(slot.error.unwrap().1, "skipped: negative cache");
+    }
+
+    #[test]
+    fn colors_value_plain_without_colour() {
+        assert!(!colors_value(true).contains('\x1b'));
+        assert_eq!(colors_value(true).chars().count(), 16);
+        assert!(colors_value(false).contains("\x1b[30m"));
+    }
+
+    #[test]
+    fn title_user_falls_back_to_passwd() {
+        assert_eq!(title_user(Some("ryan"), Some("root")), "ryan");
+        assert_eq!(title_user(None, Some("root")), "root");
+        assert_eq!(title_user(Some("  "), Some("root")), "root");
+        assert_eq!(title_user(None, None), "user");
     }
 
     #[test]
@@ -3479,7 +3694,12 @@ mod tests {
             (vec!["-tnord"], vec!["--theme", "nord"]),
             (vec!["-t=nord"], vec!["--theme", "nord"]),
             (vec!["-jm", "os,cpu"], vec!["--json", "--modules", "os,cpu"]),
-            (vec!["--logo=-odd"], vec!["--logo", "-odd"]),
+            (vec!["--logo=arch"], vec!["--logo", "arch"]),
+            (vec!["--logo", "none"], vec!["--logo", "none"]),
+            (
+                vec!["--logo", "art/logo.txt"],
+                vec!["--logo", "art/logo.txt"],
+            ),
             (vec!["--export=out.svg"], vec!["--export", "out.svg"]),
             (vec!["--config-schema"], vec!["--config-schema"]),
             (
@@ -3517,6 +3737,8 @@ mod tests {
             (vec!["-"], "unexpected positional"),
             (vec!["--theme="], "non-empty"),
             (vec!["--theme", "nope"], "unknown theme"),
+            (vec!["--logo", "nope"], "unknown logo"),
+            (vec!["--logo=-odd"], "unknown logo"),
             (vec!["--gradient", "nope"], "unknown gradient"),
             (vec!["--border-title", "middle"], "left, center, or right"),
             (vec!["--completion", "tcsh"], "bash, zsh, fish"),
@@ -3524,11 +3746,22 @@ mod tests {
             (vec!["--exclude", ""], "non-empty"),
             (vec!["--gen-config", "--json"], "cannot be combined"),
             (vec!["--json", "--gen-config"], "cannot be combined"),
+            (vec!["--gen-config-force"], "requires --gen-config"),
+            (
+                vec!["--json", "--gen-config-force"],
+                "requires --gen-config",
+            ),
         ] {
             let error = norm(&args).expect_err(&format!("{args:?} must fail"));
             assert!(error.contains(needle), "{args:?}: {error}");
             assert!(!error.contains("secret"), "value echoed: {error}");
         }
+        // One hint only: --list-themes, not that plus --help.
+        let error = norm(&["--theme", "nope"]).unwrap_err();
+        assert_eq!(
+            error,
+            "omni-fetch: --theme: unknown theme (see --list-themes)"
+        );
     }
 
     #[test]
@@ -3558,6 +3791,29 @@ mod tests {
         let mut cfg = config("");
         let (mods, _) = select_modules(Some(vec!["os".into()]), None, false, true, &mut cfg);
         assert_eq!(mods, ["os"]);
+    }
+
+    #[test]
+    fn network_modules_join_all_preset() {
+        let mut cfg = config("");
+        let (mut mods, _) =
+            select_modules(None, builtin_preset_modules("all"), true, false, &mut cfg);
+        assert!(!mods.iter().any(|id| id == "publicip"));
+        add_network_modules(&mut mods, true, true);
+        let pos = |id: &str| mods.iter().position(|m| m == id).unwrap();
+        assert_eq!(pos("publicip"), pos("netio") + 1, "{mods:?}");
+        assert_eq!(pos("weather"), pos("publicip") + 1, "{mods:?}");
+        assert!(pos("weather") < pos("colors"), "{mods:?}");
+        // No duplicates on a second call, nothing without the flag,
+        // and an explicit -m selection gains nothing.
+        add_network_modules(&mut mods, true, true);
+        assert_eq!(mods.iter().filter(|id| *id == "publicip").count(), 1);
+        let mut explicit = vec!["os".to_string()];
+        add_network_modules(&mut explicit, true, false);
+        assert_eq!(explicit, ["os"]);
+        let mut plain = vec!["os".to_string()];
+        add_network_modules(&mut plain, false, true);
+        assert_eq!(plain, ["os"]);
     }
 
     #[test]

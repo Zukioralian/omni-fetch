@@ -92,6 +92,8 @@ fn ip_score(ip: IpAddr) -> Option<u8> {
                 || (ip.segments()[0] & 0xffc0) == 0xfe80
             {
                 None // link-local fe80::/10 rejected too, as before
+            } else if (ip.segments()[0] & 0xffc0) == 0xfec0 {
+                Some(3) // deprecated site-local fec0::/10, below private IPv4
             } else if (ip.segments()[0] & 0xfe00) == 0xfc00 {
                 Some(1) // ULA
             } else if ip.segments()[0] == 0x2001 && ip.segments()[1] == 0x0db8 {
@@ -250,6 +252,22 @@ mod tests {
         );
         assert_eq!(default_route_iface_v4(&content).as_deref(), Some("eth0"));
         assert_eq!(default_route_iface_v4(""), None);
+    }
+
+    #[test]
+    fn site_local_ipv6_loses_to_private_ipv4() {
+        // FreeBSD QEMU guest: vtnet0 has 10.0.2.15 and a
+        // deprecated site-local fec0:: address; the IPv4 wins.
+        let v4 = Candidate {
+            ip: "10.0.2.15".parse().unwrap(),
+            iface: "vtnet0".into(),
+        };
+        let v6 = Candidate {
+            ip: "fec0::5054:ff:fe12:3456".parse().unwrap(),
+            iface: "vtnet0".into(),
+        };
+        assert!(candidate_rank(&v4, None) < candidate_rank(&v6, None));
+        assert_eq!(ip_score(v6.ip), Some(3));
     }
 
     #[test]

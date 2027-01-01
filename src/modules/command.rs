@@ -69,10 +69,12 @@ pub fn collect_with(spec: &str, timeout: Duration) -> Option<(String, FastMap<St
 ///   [`MAX_OUTPUT_BYTES`] are kept; the rest is discarded as it arrives,
 ///   so arbitrarily large output neither deadlocks nor grows memory.
 /// - On timeout the command is killed — on unix its whole process group
-///   (the shell is started in its own group), on Windows just the `cmd`
-///   process, so grandchildren there may survive — and `None` is
-///   returned, discarding any partial output. A command that daemonizes
-///   itself into a new session/group escapes the unix group kill too.
+///   (the shell is started in its own session via `setsid`, so the
+///   group id is the shell pid on every unix, FreeBSD included), on
+///   Windows just the `cmd` process, so grandchildren there may
+///   survive — and `None` is returned, discarding any partial output.
+///   A command that daemonizes itself into a new session escapes the
+///   unix group kill too.
 /// - Exit status is ignored: a command that prints something and then
 ///   exits non-zero (or dies by signal) still yields its output, since
 ///   plenty of useful one-liners do exactly that (`grep -c` finding
@@ -83,7 +85,14 @@ pub fn collect_with(spec: &str, timeout: Duration) -> Option<(String, FastMap<St
 ///   `hi` early). The one shortcut: once the shell has exited and a
 ///   complete non-empty line is in hand, leftover pipe data is not
 ///   waited for, so `echo hi; sleep 5 &` returns `hi` promptly instead
-///   of blocking on the background job's inherited stdout.
+///   of blocking on the background job's inherited stdout. Whatever
+///   is left in the process group after the shell exits is killed
+///   and waited out (group empty, pipe at EOF) before returning, so
+///   a background job cannot hold the run's own output pipe open
+///   after printing — on FreeBSD it did exactly that, and the
+///   capturing caller hung until its own timeout despite the result
+///   already being printed. A background job that wants to outlive
+///   the fetch must daemonize into its own session.
 pub fn run_command(spec: &str, timeout: Duration) -> Option<String> {
     if spec.trim().is_empty() || timeout.is_zero() {
         return None;
@@ -96,9 +105,27 @@ pub fn run_command(spec: &str, timeout: Duration) -> Option<String> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        // Own process group (pgid == child pid) so a timeout can kill
-        // the shell's children too, not just the shell.
-        cmd.process_group(0);
+        // Own session (pgid == child pid) so a timeout, or the
+        // leftover-group cleanup after exit, can kill the shell's
+        // children too, not just the shell. `setsid` in pre_exec
+        // instead of `process_group(0)`: the latter goes through
+        // posix_spawn's SETPGROUP attribute where available, whose
+        // pgroup-0 semantics are not portable (on FreeBSD the
+        // background grandchild survived the group kill and held
+        // the run's output pipe). setsid is async-signal-safe and
+        // behaves the same everywhere; the shell also loses the
+        // controlling terminal, which a fetch module with nulled
+        // stdin does not need.
+        // SAFETY: setsid(2) touches no memory and is safe to call
+        // in the forked child before exec.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
     }
     #[cfg(windows)]
     {
@@ -182,18 +209,34 @@ pub fn run_command(spec: &str, timeout: Duration) -> Option<String> {
                 if !stdout_eof {
                     drain_after_exit(&rx, &mut buf);
                 }
+                // Kill whatever is left in the group, whether or
+                // not stdout reached EOF: a background grandchild
+                // (`echo hi; sleep 5 &`) may have closed the command
+                // pipe yet still hold inherited descriptors, and a
+                // surviving one keeps the caller's capture pipe (and
+                // with it the whole run) open long after the output
+                // printed. Then wait until the group is actually
+                // empty and the reader sees EOF, so returning means
+                // no grandchild is left holding anything.
+                kill_tree(&mut child);
+                wait_group_empty(&child);
+                if !stdout_eof {
+                    drain_until_eof(&rx, &mut buf);
+                }
                 break;
             }
             Ok(None) => {
                 if deadline.is_some_and(|d| Instant::now() >= d) {
                     kill_tree(&mut child);
                     let _ = child.wait();
+                    wait_group_empty(&child);
                     return None;
                 }
             }
             Err(_) => {
                 kill_tree(&mut child);
                 let _ = child.wait();
+                wait_group_empty(&child);
                 return None;
             }
         }
@@ -229,12 +272,18 @@ fn shell_command(spec: &str) -> Command {
     cmd
 }
 
+/// How long to wait for a killed process group to empty out, and for
+/// the stdout reader to reach EOF afterwards. SIGKILL is not
+/// instantaneous, but a group that is still populated after this is
+/// stuck in uninterruptible sleep and not worth blocking a fetch on.
+const GROUP_EMPTY_GRACE: Duration = Duration::from_millis(200);
+
 /// Kill the child and, on unix, everything left in its process group.
 /// Best effort: races with a just-exited child are expected and ignored.
 fn kill_tree(child: &mut Child) {
     #[cfg(unix)]
     {
-        // Negative pid targets the group created via process_group(0).
+        // Negative pid targets the session/group created via setsid.
         // If the shell already exited but grandchildren remain in the
         // group, this still reaches them; child.kill() below then just
         // fails harmlessly on the reaped-or-zombie shell.
@@ -248,6 +297,49 @@ fn kill_tree(child: &mut Child) {
         }
     }
     let _ = child.kill();
+}
+
+/// Wait until no process remains in the child's group (unix), so a
+/// killed grandchild is provably gone — descriptors closed — before
+/// the caller returns. Bounded by [`GROUP_EMPTY_GRACE`]; a no-op on
+/// Windows, where there is no group to poll.
+fn wait_group_empty(child: &Child) {
+    #[cfg(unix)]
+    {
+        let pgid = child.id() as libc::pid_t;
+        if pgid <= 0 {
+            return;
+        }
+        let grace_end = Instant::now() + GROUP_EMPTY_GRACE;
+        loop {
+            // SAFETY: signal 0 only probes existence of the group.
+            let alive = unsafe { libc::kill(-pgid, 0) } == 0
+                || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+            if !alive || Instant::now() >= grace_end {
+                return;
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = child;
+}
+
+/// After the leftover group is killed, collect stdout until the
+/// reader reports EOF, bounded by [`GROUP_EMPTY_GRACE`] in case a
+/// grandchild escaped into its own session while holding the pipe.
+fn drain_until_eof(rx: &Receiver<Vec<u8>>, buf: &mut Vec<u8>) {
+    let grace_end = Instant::now() + GROUP_EMPTY_GRACE;
+    loop {
+        let remaining = grace_end.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return;
+        }
+        match rx.recv_timeout(remaining) {
+            Ok(chunk) => push_capped(buf, &chunk),
+            Err(_) => return,
+        }
+    }
 }
 
 fn push_capped(buf: &mut Vec<u8>, chunk: &[u8]) {
@@ -438,6 +530,35 @@ mod tests {
             start.elapsed() < Duration::from_secs(2),
             "background grandchild blocked for {:?}",
             start.elapsed()
+        );
+        // The leftover group is killed, not left holding inherited
+        // descriptors: a grandchild that would write a file after
+        // a delay never gets to.
+        let marker =
+            std::env::temp_dir().join(format!("omni-fetch-grandchild-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let spec = format!("echo hi; (sleep 0.3; touch {}) &", marker.display());
+        assert_eq!(run_command(&spec, GENEROUS).as_deref(), Some("hi"));
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(!marker.exists(), "background grandchild survived");
+
+        // Same when the grandchild closes stdout, so the pipe
+        // reaches EOF while it lives: the leftover group is killed
+        // unconditionally, not only when the pipe stays open. This
+        // is the FreeBSD hang: result printed, caller still blocked
+        // on descriptors the grandchild inherited.
+        let _ = std::fs::remove_file(&marker);
+        let spec = format!(
+            "echo hi; (sleep 0.3; touch {}) >/dev/null 2>&1 &",
+            marker.display()
+        );
+        let start = Instant::now();
+        assert_eq!(run_command(&spec, GENEROUS).as_deref(), Some("hi"));
+        assert!(start.elapsed() < Duration::from_secs(2));
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(
+            !marker.exists(),
+            "stdout-closing background grandchild survived"
         );
     }
 

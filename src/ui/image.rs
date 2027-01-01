@@ -108,6 +108,9 @@ pub enum ImageError {
     /// Terminal cannot decode this format without our help (e.g. a
     /// JPEG on the kitty protocol, which only takes PNG directly).
     UnsupportedFormat(PathBuf, Protocol),
+    /// Not a PNG, JPEG or GIF at all (empty file, text renamed to
+    /// `.png`, truncated header), whatever the protocol.
+    InvalidFormat(PathBuf),
 }
 
 impl std::fmt::Display for ImageError {
@@ -149,6 +152,9 @@ impl std::fmt::Display for ImageError {
                     "image {} is not a PNG, GIF or APNG the built-in decoders accept",
                     path.display()
                 )
+            }
+            Self::InvalidFormat(path) => {
+                write!(f, "image {} is not a PNG, JPEG or GIF", path.display())
             }
         }
     }
@@ -254,6 +260,134 @@ fn png_dimensions(data: &[u8]) -> Option<(u32, u32)> {
 
 fn is_png(data: &[u8]) -> bool {
     data.starts_with(b"\x89PNG\r\n\x1a\n")
+}
+
+/// Structural PNG check for explicit `--image`: signature, a first
+/// IHDR with non-zero dimensions, every chunk fully present, at
+/// least one IDAT, and IEND exactly at the end. A truncated file
+/// (header only, cut IDAT, missing IEND) fails. Chunk CRCs are not
+/// verified, matching the built-in decoder's leniency, and pixel
+/// data is not inflated: interlaced or otherwise decoder-foreign
+/// PNGs a terminal can still show stay valid.
+fn png_structure_ok(data: &[u8]) -> bool {
+    if !is_png(data) || png_dimensions(data).is_none() {
+        return false;
+    }
+    let mut pos = 8usize;
+    let mut seen_idat = false;
+    let mut first = true;
+    loop {
+        let Some(header) = data.get(pos..pos + 8) else {
+            return false;
+        };
+        let len = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
+        let kind = &header[4..8];
+        if !kind.iter().all(u8::is_ascii_alphabetic) {
+            return false;
+        }
+        let Some(end) = pos
+            .checked_add(8)
+            .and_then(|p| p.checked_add(len))
+            .and_then(|p| p.checked_add(4))
+        else {
+            return false;
+        };
+        if end > data.len() {
+            return false;
+        }
+        if first && (kind != b"IHDR" || len != 13) {
+            return false;
+        }
+        first = false;
+        match kind {
+            b"IDAT" => seen_idat = true,
+            b"IEND" => return seen_idat && len == 0 && end == data.len(),
+            _ => {}
+        }
+        pos = end;
+    }
+}
+
+/// Structural JPEG check for explicit `--image`: SOI, well-formed
+/// marker segments that fit the file, a start-of-frame with
+/// non-zero dimensions, at least one scan, and EOI ending the
+/// entropy data. `FF D8 FF` followed by garbage fails, as does a
+/// file cut before EOI. Entropy bytes are walked, not decoded:
+/// `FF 00` is a stuffed byte, `FF D0..D7` restart markers, any
+/// other marker ends the scan (progressive JPEGs scan again).
+fn jpeg_structure_ok(data: &[u8]) -> bool {
+    if !data.starts_with(&[0xFF, 0xD8]) {
+        return false;
+    }
+    let mut pos = 2usize;
+    let mut seen_sof = false;
+    let mut seen_scan = false;
+    loop {
+        // Markers are FF-prefixed; padding FFs may repeat.
+        if data.get(pos) != Some(&0xFF) {
+            return false;
+        }
+        while data.get(pos) == Some(&0xFF) {
+            pos += 1;
+        }
+        let Some(&marker) = data.get(pos) else {
+            return false;
+        };
+        pos += 1;
+        match marker {
+            // Stuffed byte or a second SOI outside entropy data.
+            0x00 | 0xD8 => return false,
+            0xD9 => return seen_sof && seen_scan,
+            // Standalone markers carry no length (TEM, RSTn).
+            0x01 | 0xD0..=0xD7 => continue,
+            _ => {}
+        }
+        let Some(len_bytes) = data.get(pos..pos + 2) else {
+            return false;
+        };
+        let len = u16::from_be_bytes(len_bytes.try_into().unwrap()) as usize;
+        if len < 2 || pos + len > data.len() {
+            return false;
+        }
+        let segment = &data[pos + 2..pos + len];
+        // Start of frame (all SOFn except DHT/JPG/DAC): precision,
+        // height, width.
+        if matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
+            if segment.len() < 5 {
+                return false;
+            }
+            let height = u16::from_be_bytes(segment[1..3].try_into().unwrap());
+            let width = u16::from_be_bytes(segment[3..5].try_into().unwrap());
+            if width == 0 || height == 0 {
+                return false;
+            }
+            seen_sof = true;
+        }
+        pos += len;
+        if marker == 0xDA {
+            // Start of scan: entropy data until the next real marker.
+            if !seen_sof {
+                return false;
+            }
+            seen_scan = true;
+            loop {
+                let Some(&byte) = data.get(pos) else {
+                    return false;
+                };
+                if byte != 0xFF {
+                    pos += 1;
+                    continue;
+                }
+                match data.get(pos + 1) {
+                    Some(0x00) => pos += 2,
+                    Some(0xD0..=0xD7) => pos += 2,
+                    Some(0xFF) => pos += 1,
+                    Some(_) => break,
+                    None => return false,
+                }
+            }
+        }
+    }
 }
 
 fn is_iterm2_decodable(data: &[u8]) -> bool {
@@ -602,6 +736,62 @@ fn wrap_tmux(escape: &str) -> String {
     out.finish()
 }
 
+/// Check an explicitly requested (`--image`) file before the run:
+/// readable, regular, within the size cap, and really a PNG, JPEG
+/// or GIF (structure checked, so an empty file, text renamed to
+/// `.png`, header-plus-garbage and truncated files fail). An
+/// explicit protocol narrows the formats the
+/// same way [`prepare`] does. This runs regardless of tty/JSON/
+/// export, where `prepare` itself is skipped or suppressed: a typo
+/// in an explicit path is an error, not a silent ASCII fallback.
+/// A config-sourced image keeps the soft fallback and never comes
+/// through here.
+pub fn validate_image_file(path: &Path, choice: ProtocolChoice) -> Result<(), ImageError> {
+    let path = expand_home(path);
+    let data = match crate::utils::read_regular_file_capped(&path, MAX_IMAGE_BYTES) {
+        Ok(data) => data,
+        Err(crate::utils::CappedReadError::TooLarge) => {
+            return Err(ImageError::TooLarge(path));
+        }
+        Err(crate::utils::CappedReadError::NotRegular) => {
+            return Err(ImageError::Unreadable(
+                path,
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"),
+            ));
+        }
+        Err(crate::utils::CappedReadError::Io(err)) => {
+            return Err(ImageError::Unreadable(path, err));
+        }
+    };
+    // Beyond the magic bytes: a PNG needs its full chunk structure
+    // through IEND, a GIF a decodable first frame, a JPEG its
+    // marker segments, a frame, a scan and EOI. Header-plus-garbage
+    // and truncated files are errors, not silent fallbacks.
+    let format_ok = if is_png(&data) {
+        png_structure_ok(&data)
+    } else if super::animation::is_gif(&data) {
+        super::animation::decode_first_frame(&data).is_some()
+    } else {
+        jpeg_structure_ok(&data)
+    };
+    if !format_ok {
+        return Err(ImageError::InvalidFormat(path));
+    }
+    let protocol = match choice {
+        ProtocolChoice::Kitty => Some(Protocol::Kitty),
+        ProtocolChoice::Sixel => Some(Protocol::Sixel),
+        ProtocolChoice::Chafa => Some(Protocol::Chafa),
+        ProtocolChoice::Auto | ProtocolChoice::Iterm2 | ProtocolChoice::None => None,
+    };
+    if let Some(protocol) = protocol
+        && !is_png(&data)
+        && !super::animation::is_gif(&data)
+    {
+        return Err(ImageError::UnsupportedFormat(path, protocol));
+    }
+    Ok(())
+}
+
 /// Prepare an image logo, or decide to fall back to ASCII.
 ///
 /// `tty` and `no_color` are passed in (rather than probed here) so
@@ -741,6 +931,14 @@ mod tests {
 
     /// A real 1x1 transparent PNG.
     const PNG_1X1: &[u8] = include_bytes!("../../tests/fixtures/pixel.png");
+
+    /// A structurally complete 1x1 JPEG: SOI, JFIF APP0, SOF0,
+    /// SOS, entropy bytes with a stuffed FF, EOI.
+    const JPEG_1X1: &[u8] = &[
+        0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F', b'I', b'F', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF,
+        0xC0, 0, 17, 8, 0, 1, 0, 1, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xDA, 0, 12, 3, 1,
+        0, 2, 0x11, 3, 0x11, 0, 0x3F, 0, 0x00, 0xFF, 0x00, 0x7F, 0xFF, 0xD9,
+    ];
 
     fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let map: FastMap<String, String> = pairs
@@ -1038,7 +1236,7 @@ mod tests {
     fn prepare_rejects_non_png_for_kitty() {
         let path =
             std::env::temp_dir().join(format!("omni-fetch-image-test-{}.jpg", std::process::id()));
-        std::fs::write(&path, [0xFF, 0xD8, 0xFF, 0xE0, 0, 0]).unwrap();
+        std::fs::write(&path, JPEG_1X1).unwrap();
         let kitty = env(&[("TERM", "xterm-kitty")]);
         assert!(matches!(
             prepare_with_env(&path, None, None, ProtocolChoice::Auto, true, false, &kitty),
@@ -1058,6 +1256,70 @@ mod tests {
         .expect("image");
         assert!(logo.escape.starts_with("\x1b]1337;"));
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn validate_image_file_rejects_missing_empty_and_fake() {
+        // Explicit `--image` is checked even where `prepare` would
+        // be suppressed (pipe, JSON, export).
+        assert!(matches!(
+            validate_image_file(
+                Path::new("/nonexistent/omni-fetch-logo.png"),
+                ProtocolChoice::Auto
+            ),
+            Err(ImageError::Unreadable(..))
+        ));
+        let dir = std::env::temp_dir().join(format!("omni-fetch-validate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let empty = dir.join("empty.png");
+        std::fs::write(&empty, b"").unwrap();
+        assert!(matches!(
+            validate_image_file(&empty, ProtocolChoice::Auto),
+            Err(ImageError::InvalidFormat(_))
+        ));
+        let fake = dir.join("fake.png");
+        std::fs::write(&fake, b"not a png").unwrap();
+        assert!(matches!(
+            validate_image_file(&fake, ProtocolChoice::Auto),
+            Err(ImageError::InvalidFormat(_))
+        ));
+        // A JPEG is a real image for auto/iTerm2, but not for an
+        // explicit kitty/sixel/chafa protocol.
+        let jpeg = dir.join("photo.jpg");
+        std::fs::write(&jpeg, JPEG_1X1).unwrap();
+        assert!(validate_image_file(&jpeg, ProtocolChoice::Auto).is_ok());
+        assert!(validate_image_file(&jpeg, ProtocolChoice::Iterm2).is_ok());
+        assert!(matches!(
+            validate_image_file(&jpeg, ProtocolChoice::Kitty),
+            Err(ImageError::UnsupportedFormat(_, Protocol::Kitty))
+        ));
+        let png = dir.join("pixel.png");
+        std::fs::write(&png, PNG_1X1).unwrap();
+        assert!(validate_image_file(&png, ProtocolChoice::Auto).is_ok());
+        // Magic bytes plus garbage, and truncated files, fail too:
+        // the header alone used to pass all of these.
+        for (name, bytes) in [
+            ("garbage.gif", b"GIF89a...garbage".as_slice()),
+            ("garbage.jpg", b"\xFF\xD8\xFF...garbage".as_slice()),
+            ("cut.jpg", &JPEG_1X1[..JPEG_1X1.len() - 4]),
+            ("cut.png", &PNG_1X1[..PNG_1X1.len() - 10]),
+            ("header.png", &PNG_1X1[..33]),
+        ] {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            assert!(
+                matches!(
+                    validate_image_file(&path, ProtocolChoice::Auto),
+                    Err(ImageError::InvalidFormat(_))
+                ),
+                "{name} must be rejected"
+            );
+        }
+        // A real GIF passes through the first-frame decode.
+        let gif = dir.join("anim.gif");
+        std::fs::write(&gif, include_bytes!("../../tests/fixtures/anim.gif")).unwrap();
+        assert!(validate_image_file(&gif, ProtocolChoice::Auto).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.2.3 - 2027-01-01
+
+### English
+
+- FreeBSD port (x86_64). A dedicated backend in `src/platform/freebsd/` reads `os` from `kern.osrelease`, `cpu` from `hw.model` and `hw.ncpu`, `memory` from `hw.physmem` and the `vm.stats.vm` page counters, `processes` from the `vm.vmtotal` thread queues, `host` from the SMBIOS kenv variables, `battery` and `cputemp` from the ACPI and CPU temperature sysctl nodes when present, `security` from `kern.securelevel`, and `disk` through statfs. Shell, terminal, editor, locale, users, datetime, load average, uptime, DNS, local IP, git, quote and devenv reuse the shared POSIX collectors. `packages` counts rows in the `packages` table of `/var/db/pkg/local.sqlite` through the built-in read-only SQLite parser, WAL sidecar included, and falls back to counting package directories in `/var/db/pkg` on layouts without that file. Rows without a readable source stay empty and join the `Unavailable` row. CI gained a FreeBSD job that cross-checks `x86_64-unknown-freebsd`.
+
+- Fixes from the FreeBSD live test, most of them cross-platform: the border frame's bottom edge matches the top, `colors` prints plain blocks under `--no-color`, `NO_COLOR`, `TERM=dumb` and in JSON, `--gen-config-force` without `--gen-config` is an error, an unknown theme prints one hint, an unknown `--logo` name is an error instead of the generic art, the title falls back to the passwd user name under an empty environment, and `--network` puts `publicip` and `weather` with the network rows of `--all`. Counting SQLite rows no longer parses every record, so the pkg count skips the description overflow pages.
+
+- More fixes from the same test series: an explicit `--image` file must be structurally valid, so header-plus-garbage GIF and JPEG files and truncated PNG files are errors; escape sequences in `$EDITOR` are stripped before display; a `command` that produces only whitespace prints no row; `--list-presets` marks an empty user preset invalid; a background grandchild left by `command` is killed with its process group instead of holding the run open; terminal names from the environment are capped at 64 characters.
+
+- Linux test fixes: logo colour placeholders are only `$0` to `$7`, so `$99` in a custom logo stays literal; the `wm` row recognizes a MangoWC session instead of reporting a background compositor process; a pointing stick is not a touchpad, an accelerometer is not a gamepad, and one keyboard registering several input devices prints once; font names lose the doubled space after a comma; the `btrfs` percentage uses the same df formula as `disk`.
+
+- The `command` shell now starts in its own session through `setsid` instead of a spawn-time process group, and whatever is left in that group after the shell exits is killed and waited out before the run returns. A background grandchild on FreeBSD no longer holds the output pipe open after the result has printed.
+
+- Last fixes before the merge: plain custom logo art no longer ends with a stray colour reset after its raw escapes are stripped; `bios` and `chassis` read the SMBIOS kenv variables on FreeBSD; the FreeBSD session cache honours `XDG_CACHE_HOME`; `--show-errors` on a repeat `--all` run prints the absence reason first and the negative-cache note after it; the `shell` row follows the parent shell, so a run inside `csh` or `tcsh` reports that shell instead of the login shell; `--export` creates missing parent directories, like `--gen-config` already did. The FreeBSD CI job now cross-checks the tests as well.
+
+### Русский
+
+- Порт на FreeBSD (x86_64). Отдельный бэкенд в `src/platform/freebsd/` читает `os` из `kern.osrelease`, `cpu` из `hw.model` и `hw.ncpu`, `memory` из `hw.physmem` и счётчиков страниц `vm.stats.vm`, `processes` из очередей потоков `vm.vmtotal`, `host` из SMBIOS-переменных kenv, `battery` и `cputemp` из sysctl-узлов ACPI и температуры CPU, когда они есть, `security` из `kern.securelevel`, а `disk` через statfs. Shell, терминал, редактор, локаль, пользователи, дата и время, load average, uptime, DNS, локальный IP, git, quote и devenv берут общие POSIX-коллекторы. `packages` считает строки таблицы `packages` в `/var/db/pkg/local.sqlite` встроенным read-only парсером SQLite, включая WAL-файл рядом, а на раскладках без этого файла считает каталоги пакетов в `/var/db/pkg`. Строки без читаемого источника остаются пустыми и попадают в строку `Unavailable`. В CI появилась FreeBSD-джоба с кросс-проверкой `x86_64-unknown-freebsd`.
+
+- Исправления по живому тесту на FreeBSD, большинство кроссплатформенные: нижний край рамки совпадает с верхним, `colors` печатает обычные блоки при `--no-color`, `NO_COLOR`, `TERM=dumb` и в JSON, `--gen-config-force` без `--gen-config` теперь ошибка, неизвестная тема печатает одну подсказку, неизвестное имя `--logo` ошибка вместо общего арта, заголовок берёт имя пользователя из passwd при пустом окружении, а `--network` ставит `publicip` и `weather` к сетевым строкам `--all`. Подсчёт строк SQLite больше не парсит каждую запись, поэтому подсчёт pkg пропускает overflow-страницы описаний.
+
+- Ещё исправления из той же серии тестов: явный файл `--image` должен быть структурно валидным, поэтому GIF и JPEG из заголовка с мусором и обрезанные PNG теперь ошибки; escape-последовательности в `$EDITOR` вырезаются перед выводом; `command`, давший только пробелы, не печатает строку; `--list-presets` помечает пустой пользовательский пресет как invalid; фоновый внук от `command` убивается вместе с группой процессов и не держит запуск открытым; имена терминала из окружения ограничены 64 символами.
+
+- Исправления по тесту на Linux: плейсхолдеры цвета в логотипе только от `$0` до `$7`, поэтому `$99` в пользовательском логотипе остаётся как есть; строка `wm` узнаёт сессию MangoWC и не показывает фоновый процесс другого композитора; pointing stick не тачпад, акселерометр не геймпад, а одна клавиатура с несколькими input-устройствами печатается один раз; в именах шрифтов нет двойного пробела после запятой; процент `btrfs` считается по той же формуле df, что и `disk`.
+
+- Shell модуля `command` теперь запускается в своей сессии через `setsid`, а не в группе процессов при спавне, и остаток этой группы после выхода shell убивается и дожидается перед завершением запуска. Фоновый внук на FreeBSD больше не держит выходной pipe открытым после печати результата.
+
+- Последние исправления перед мержем: обычный пользовательский логотип больше не заканчивается лишним сбросом цвета после вырезания сырых escape-последовательностей; `bios` и `chassis` читают SMBIOS-переменные kenv на FreeBSD; кэш сессии на FreeBSD учитывает `XDG_CACHE_HOME`; `--show-errors` при повторном `--all` печатает сначала причину отсутствия, а пометку про negative cache после неё; строка `shell` следует за родительским shell, поэтому запуск внутри `csh` или `tcsh` показывает этот shell, а не логин-shell; `--export` создаёт недостающие родительские каталоги, как это уже делал `--gen-config`. FreeBSD-джоба в CI теперь кросс-проверяет и тесты.
+
 ## 0.2.2 - 2026-12-30
 
 ### English

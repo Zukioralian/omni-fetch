@@ -353,6 +353,18 @@ fn push_spaces(out: &mut String, mut n: usize) {
 }
 
 #[inline]
+/// Append the colour reset after a logo line that actually
+/// emitted colour (the segment from `line_start` holds an ESC),
+/// unless it already ends with one (`$0` in the art, or the
+/// trailing reset `push_colorized` adds): one reset per coloured
+/// line, never a duplicate, and none after plain art whose raw
+/// escapes were stripped at load.
+fn push_logo_reset(out: &mut String, reset: &str, line_start: usize) {
+    if !reset.is_empty() && out[line_start..].contains('\x1b') && !out.ends_with(reset) {
+        out.push_str(reset);
+    }
+}
+
 fn push_dashes(out: &mut String, mut n: usize) {
     // 32 box-drawing dashes (3 bytes each), pushed in chunks instead of
     // one `push(char)` per cell.
@@ -386,7 +398,9 @@ impl<'a> Renderer<'a> {
 
         let gradient = gradient_arg.and_then(find_gradient);
 
-        let no_color = !cfg.color || crate::utils::env_present(c"NO_COLOR");
+        let no_color = !cfg.color
+            || crate::utils::env_present(c"NO_COLOR")
+            || crate::utils::env_trimmed_str(c"TERM") == Some("dumb");
 
         // [style] colors: explicit key_color/title_color win over the
         // theme, the theme wins over the built-in default. Invalid specs
@@ -637,6 +651,7 @@ impl<'a> Renderer<'a> {
             let item = rows.next();
             if max_logo_width > 0 {
                 push_spaces(out, self.logo_padding_left);
+                let line_start = out.len();
                 let width = match raw {
                     Some(raw) => {
                         let art_idx = line_idx - self.logo_padding_top;
@@ -651,7 +666,7 @@ impl<'a> Renderer<'a> {
                     }
                     None => 0,
                 };
-                out.push_str(reset);
+                push_logo_reset(out, reset, line_start);
                 push_spaces(
                     out,
                     max_logo_width.saturating_sub(width) + self.logo_padding_right,
@@ -789,8 +804,9 @@ impl<'a> Renderer<'a> {
         }
         for (line_idx, raw) in logo.lines().enumerate() {
             push_spaces(out, self.logo_padding_left);
+            let line_start = out.len();
             self.write_logo_line(out, raw, line_idx, logo.line_count, color, logo.has_dollar);
-            out.push_str(reset);
+            push_logo_reset(out, reset, line_start);
             out.push('\n');
         }
         // `logo_padding_right` is the side-layout gap and has no top
@@ -926,7 +942,7 @@ impl<'a> Renderer<'a> {
 
         out.push_str(border_color);
         out.push_str("╰─");
-        push_dashes(out, max_width + 2);
+        push_dashes(out, max_width + 1);
         out.push('╯');
         out.push_str(reset);
         out.push('\n');
@@ -1208,6 +1224,34 @@ mod tests {
     }
 
     #[test]
+    fn custom_logo_line_ends_with_one_reset() {
+        // $0 in the art, the colouriser's trailing reset and the
+        // renderer's own reset must collapse to a single reset,
+        // with and without an explicit $0.
+        let cfg = Config::parse("");
+        let mut renderer = Renderer::new(&cfg, None, None);
+        renderer.custom_logo = Some(Logo::from_static_text("$1abc$0\n$2def"));
+        let items = vec![ModuleOutput {
+            id: "os",
+            key: "OS".into(),
+            value: "TestOS".into(),
+            raw_data: FastMap::new(),
+        }];
+        let mut out = String::new();
+        renderer.write_table(&mut out, "ubuntu", &items);
+        assert!(out.contains("\x1b[31mabc\x1b[0m"), "{out:?}");
+        assert!(out.contains("\x1b[32mdef\x1b[0m"), "{out:?}");
+        assert!(!out.contains("\x1b[0m\x1b[0m"), "{out:?}");
+        // Plain art with only literal $ signs emits no colour, so
+        // no reset tail either.
+        renderer.custom_logo = Some(Logo::from_static_text("$99 lone $ $$ INJ"));
+        let mut out = String::new();
+        renderer.write_table(&mut out, "ubuntu", &items);
+        assert!(out.contains("$99 lone $ $$ INJ"), "{out:?}");
+        assert!(!out.contains("INJ\x1b[0m"), "{out:?}");
+    }
+
+    #[test]
     fn dollar_logo_alignment_uses_visible_width() {
         // alt_atomic art is full of $N placeholders: the info column must
         // start after the *visible* logo width, not the raw char count.
@@ -1246,13 +1290,8 @@ mod tests {
         let mut out = String::new();
         renderer.write_table(&mut out, "ubuntu", &items);
         let widths: Vec<usize> = out.lines().map(string_cell_width).collect();
-        // Top edge and rows align; the bottom edge is one cell wider in
-        // the original renderer too (preserved byte-for-byte).
-        assert!(
-            widths[..3].iter().all(|&w| w == widths[0]),
-            "{out:?} {widths:?}"
-        );
-        assert_eq!(widths[3], widths[0] + 1, "{out:?} {widths:?}");
+        // Every edge and row of the frame has the same width.
+        assert!(widths.iter().all(|&w| w == widths[0]), "{out:?} {widths:?}");
     }
 
     fn render_with_image(config: &str, cols: usize, rows: usize, item_count: usize) -> String {

@@ -1,5 +1,15 @@
 use crate::utils::{FastMap, FastMapExt as _};
 
+/// js* nodes also appear for accelerometers and multi-axis
+/// receiver endpoints that are not gamepads.
+fn is_gamepad_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    !lower.contains("accelerometer")
+        && !lower.contains("multi axis")
+        && !lower.contains("multiaxis")
+        && !lower.contains("lis3lv")
+}
+
 pub fn collect() -> Option<(String, FastMap<String, String>)> {
     let mut gamepads = Vec::new();
     let mut serials = Vec::new();
@@ -21,6 +31,9 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
                 .map(|n| String::from_utf8_lossy(&line[..n]).trim().to_string())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "Connected Gamepad".to_string());
+        if !is_gamepad_name(&name) || gamepads.iter().any(|g| g == &name) {
+            continue;
+        }
         gamepads.push(name);
 
         if let Some(n) =
@@ -82,4 +95,16 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
         vars.insert("battery".into(), batteries.join(", "));
     }
     Some((display, vars))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accelerometer_and_axis_endpoints_are_not_gamepads() {
+        assert!(!is_gamepad_name("ST LIS3LV02DL Accelerometer"));
+        assert!(!is_gamepad_name("Rockfall 3 Wireless System Multi Axis"));
+        assert!(is_gamepad_name("Xbox Wireless Controller"));
+    }
 }

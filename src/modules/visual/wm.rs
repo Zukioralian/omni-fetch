@@ -135,6 +135,7 @@ fn wm_for_token(token: &str) -> Option<Wm> {
         "awesome" => wm("awesome"),
         "qtile" => dual("Qtile"),
         "labwc" => wm("labwc"),
+        "mango" | "mangowc" => wm("MangoWC"),
         "river" => wm("river"),
         "wayfire" => wm("Wayfire"),
         "niri" => wm("niri"),
@@ -208,6 +209,7 @@ fn wm_from_comm(comm: &str) -> Option<(Wm, Option<Session>)> {
         "marco" => (wm("Marco"), None),
         "muffin" => (wm("Muffin"), None),
         "labwc" => (wm("labwc"), None),
+        "mango" => (wm("MangoWC"), None),
         "river" => (wm("river"), None),
         "wayfire" => (wm("Wayfire"), None),
         "niri" => (wm("niri"), None),
@@ -380,6 +382,9 @@ mod tests {
             ("COSMIC", "wayland", "cosmic-comp"),
             ("Hyprland", "wayland", "Hyprland"),
             ("i3", "x11", "i3"),
+            // MangoWC session: env must answer, a background
+            // headless sway in /proc is not the session WM.
+            ("mango", "wayland", "MangoWC"),
         ];
         for (desktop, kind, expected) in cases {
             let env = EnvHints {

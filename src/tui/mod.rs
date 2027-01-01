@@ -5,8 +5,12 @@
 //! dependencies. It only runs when stdin *and* stdout are terminals,
 //! the target is a real file (not `-`) and `--gen-config-force` was not
 //! given; in every other case the historical behaviour is preserved
-//! byte-for-byte (template to stdout / file, line prompt before
-//! overwriting), so scripts keep working.
+//! (template to stdout / file, line prompt before overwriting), so
+//! scripts keep working. The one exception: the overwrite prompt
+//! needs a terminal stdout. With stdout redirected the prompt would
+//! land in the file or pipe while the run waits on stdin, so an
+//! existing target is refused instead (exit 1, pointing at
+//! `--gen-config-force`), and a failed write exits 1 too.
 //!
 //! The state machine ([`Wizard::handle_key`]), config rendering
 //! ([`render_config`]) and frame rendering are pure and unit-tested;
@@ -1326,35 +1330,55 @@ fn resolve_target(target_path: &Path) -> Option<PathBuf> {
     }
 }
 
-fn write_config(path: &Path, content: &str) {
+/// Write the generated config; `false` on failure (the caller turns
+/// that into a nonzero exit code instead of reporting success).
+fn write_config(path: &Path, content: &str) -> bool {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    if fs::write(path, content).is_ok() {
-        println!("Configuration saved to {}", path.display());
-    } else {
-        eprintln!("Failed to write configuration to {}", path.display());
+    match fs::write(path, content) {
+        Ok(()) => {
+            println!("Configuration saved to {}", path.display());
+            true
+        }
+        Err(err) => {
+            eprintln!("Failed to write configuration to {}: {err}", path.display());
+            false
+        }
     }
 }
 
 /// Historical non-interactive behaviour: write/print the fixed sample,
 /// asking (line prompt) only before overwriting without `force`.
-fn run_template(path: Option<&Path>, force: bool) {
+/// The prompt goes to stdout, so it is only asked when stdout is a
+/// terminal: with stdout redirected nobody sees the question, yet
+/// the run would still wait on stdin. Refuse instead and point at
+/// `--gen-config-force`. Returns the process exit code.
+fn run_template(path: Option<&Path>, force: bool, stdout_is_tty: bool) -> i32 {
     let Some(path) = path else {
         print!("{}", sample_config());
-        return;
+        return 0;
     };
     if path.exists() && !force {
+        if !stdout_is_tty {
+            eprintln!(
+                "File {} already exists. Not prompting for overwrite \
+                 because stdout is not a terminal; use \
+                 --gen-config-force to overwrite.",
+                path.display()
+            );
+            return 1;
+        }
         print!("File {} already exists. Overwrite? (y/N): ", path.display());
         let _ = io::stdout().flush();
         let mut line = String::new();
         let _ = io::stdin().read_line(&mut line);
         if !line.trim().eq_ignore_ascii_case("y") {
             println!("Cancelled.");
-            return;
+            return 0;
         }
     }
-    write_config(path, &sample_config());
+    i32::from(!write_config(path, &sample_config()))
 }
 
 fn interactive_possible() -> bool {
@@ -1374,20 +1398,24 @@ fn interactive_possible() -> bool {
     }
 }
 
-pub fn run_generator(target_path: &Path, force: bool) {
+/// Run `--gen-config`; returns the process exit code (0 on success
+/// or a user cancellation, 1 on a refused overwrite or a failed
+/// write).
+pub fn run_generator(target_path: &Path, force: bool) -> i32 {
     let resolved = resolve_target(target_path);
     // Wizard only for a real file on a real terminal without force.
     // `--gen-config -`, `--gen-config-force` and any non-TTY run keep
-    // the exact historical template behaviour.
+    // the historical template behaviour.
     if !force
         && interactive_possible()
         && let Some(path) = resolved.as_deref()
     {
         let existed = path.exists();
-        match run_wizard(path) {
+        return match run_wizard(path) {
             Some(choices) => {
                 // If the file appeared while the wizard was open, it
                 // was not part of the confirmation: ask the old way.
+                // Stdout is a terminal here, so the prompt is seen.
                 if !existed && path.exists() {
                     print!("File {} already exists. Overwrite? (y/N): ", path.display());
                     let _ = io::stdout().flush();
@@ -1395,16 +1423,22 @@ pub fn run_generator(target_path: &Path, force: bool) {
                     let _ = io::stdin().read_line(&mut line);
                     if !line.trim().eq_ignore_ascii_case("y") {
                         println!("Cancelled.");
-                        return;
+                        return 0;
                     }
                 }
-                write_config(path, &render_config(&choices));
+                i32::from(!write_config(path, &render_config(&choices)))
             }
-            None => println!("Cancelled."),
-        }
-        return;
+            None => {
+                println!("Cancelled.");
+                0
+            }
+        };
     }
-    run_template(resolved.as_deref(), force);
+    run_template(
+        resolved.as_deref(),
+        force,
+        crate::ui::image::stdout_is_tty(),
+    )
 }
 
 #[cfg(test)]
@@ -1421,6 +1455,31 @@ mod tests {
             action = w.handle_key(*key);
         }
         action
+    }
+
+    #[test]
+    fn template_overwrite_needs_a_terminal_stdout() {
+        let dir = std::env::temp_dir().join(format!("omni-fetch-gen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("config.toml");
+        std::fs::write(&target, "keep me\n").unwrap();
+        // Redirected stdout: refuse without prompting (and without
+        // reading stdin), leave the file alone, exit nonzero.
+        assert_eq!(run_template(Some(&target), false, false), 1);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep me\n");
+        // Force overwrites regardless of stdout.
+        assert_eq!(run_template(Some(&target), true, false), 0);
+        assert_ne!(std::fs::read_to_string(&target).unwrap(), "keep me\n");
+        // A failed write is reported, not swallowed: the parent is
+        // a regular file, so the target cannot be created.
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, "x").unwrap();
+        assert!(!write_config(&blocker.join("config.toml"), "x"));
+        assert_eq!(
+            run_template(Some(&blocker.join("config.toml")), true, false),
+            1
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -16,7 +16,10 @@ pub fn terminal() -> Option<(String, FastMap<String, String>)> {
         return Some(("Termux".to_string(), FastMap::new()));
     }
     if let Some(program) = crate::utils::env_trimmed_str(c"TERM_PROGRAM") {
-        return Some((program.to_string(), FastMap::new()));
+        let program = crate::modules::visual::terminal::terminal_name(program);
+        if !program.is_empty() {
+            return Some((program, FastMap::new()));
+        }
     }
     // $TERM (xterm-256color) is a terminfo name, not a terminal
     // emulator; showing it as the terminal was a false value.

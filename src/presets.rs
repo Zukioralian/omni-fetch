@@ -460,7 +460,20 @@ pub fn list_user_presets(dirs: &[PathBuf]) -> Vec<UserPresetInfo> {
                             .and_then(find_preset)
                             .map(|base| base.module_count())
                     };
-                    (cfg.description, count, cfg.diagnostics.into_iter().next())
+                    // Same validity as applying the preset: parse
+                    // diagnostics, or a file that sets nothing.
+                    let error = cfg.diagnostics.into_iter().next().or_else(|| {
+                        (cfg.explicit == 0
+                            && cfg.keys.is_empty()
+                            && cfg.format.is_empty()
+                            && cfg.values.is_empty())
+                        .then(|| {
+                            "preset file sets nothing (expected at least \
+                             `modules = [...]` or another setting)"
+                                .to_string()
+                        })
+                    });
+                    (cfg.description, count, error)
                 }
                 None => (None, None, Some("could not read".to_string())),
             };
@@ -659,15 +672,25 @@ mod user_preset_tests {
             ),
             ("alpha.toml", "preset = neofetch\ntheme = nord\n"),
             ("broken.toml", "fast = maybe\n"),
+            ("empty.toml", "# nothing here\n"),
             ("notes.txt", "modules = [os]\n"),
         ]);
         let listed = list_user_presets(&presets.dirs());
         let names: Vec<&str> = listed.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["alpha", "broken", "zeta"]);
+        assert_eq!(names, ["alpha", "broken", "empty", "zeta"]);
         assert_eq!(listed[0].module_count, Some(17)); // neofetch base
         assert!(listed[1].error.is_some());
-        assert_eq!(listed[2].description.as_deref(), Some("Zed"));
-        assert_eq!(listed[2].module_count, Some(2));
+        // An empty preset is invalid to apply, so it lists invalid.
+        assert!(
+            listed[2]
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("sets nothing")),
+            "{:?}",
+            listed[2].error
+        );
+        assert_eq!(listed[3].description.as_deref(), Some("Zed"));
+        assert_eq!(listed[3].module_count, Some(2));
     }
 
     #[test]
