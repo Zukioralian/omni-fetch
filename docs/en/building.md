@@ -2,9 +2,9 @@
 
 [Русский](../ru/building.md) | [README](../../README.md)
 
-Cargo builds omni-fetch. The targets are Linux, macOS, and Windows (`cfg(target_os = "linux")` / `cfg(target_os = "macos")` / `cfg(target_os = "windows")`). The crate graph is `libc` plus the Rust standard library. On macOS the collectors talk to sysctl, IOKit, and POSIX APIs instead of procfs and sysfs. On Windows they talk to Win32 (RtlGetVersion, the registry, SMBIOS, GlobalMemoryStatusEx, Toolhelp32, drive letters), not procfs. DXGI, SetupAPI, and similar libraries are loaded only when those modules are selected.
+Cargo builds omni-fetch. Backends live in `src/platform/`: Linux, macOS, Windows, Android, FreeBSD, NetBSD, OpenBSD, and DragonFly. iOS, iPadOS, and tvOS reuse the macOS Darwin collectors. The crate graph is `libc` plus the Rust standard library. On macOS the collectors talk to sysctl, IOKit, and POSIX APIs instead of procfs and sysfs. On Windows they talk to Win32 (RtlGetVersion, the registry, SMBIOS, GlobalMemoryStatusEx, Toolhelp32, drive letters), not procfs. DXGI, SetupAPI, and similar libraries are loaded only when those modules are selected. The BSD backends read sysctl nodes, statvfs or statfs, and the system package database. Rows without a readable source stay empty.
 
-If you don't want to compile, [GitHub Releases](https://github.com/Zukioralian/omni-fetch/releases) has Linux tarballs, `omni-fetch-macos-aarch64.tar.gz` for Apple Silicon, and `omni-fetch-windows-x86_64-msvc.zip`. Intel Macs need a local `cargo build --release`. Tagged `v*` builds attach those names from CI. The v0.1.1 archives still used the old `omnifetch-*` filenames.
+If you don't want to compile, [GitHub Releases](https://github.com/Zukioralian/omni-fetch/releases) has Linux tarballs, macOS tarballs for Apple Silicon and Intel, `omni-fetch-windows-x86_64-msvc.zip`, `omni-fetch-android-aarch64.tar.gz`, iOS and tvOS tarballs for jailbroken devices, and `omni-fetch-freebsd-x86_64.tar.gz`. NetBSD, OpenBSD, and DragonFly have no release archive yet. Build those from source on the system itself, or cross-check them the way CI does. Tagged `v*` builds attach the archive names from CI. The v0.1.1 archives still used the old `omnifetch-*` filenames.
 
 ## Prerequisites
 
@@ -55,7 +55,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-The suite covers the library and the binary. Format and lint checks don't replace looking at real output, config diagnostics, JSON, privacy masking, and cache behavior. Linux CI stays on Ubuntu. A `macos-latest` job compiles the Darwin `target_os` collectors, runs a short smoke test, then packs `omni-fetch-macos-aarch64.tar.gz`. A `windows-latest` job does the same for the Windows backend, then packs `omni-fetch-windows-x86_64-msvc.zip` with `target-cpu=x86-64-v2`. A tagged `v*` GitHub release attaches the Linux matrix tarballs, the macOS tarball, and that Windows zip.
+The suite covers the library and the binary. Format and lint checks don't replace looking at real output, config diagnostics, JSON, privacy masking, and cache behavior. Linux CI stays on Ubuntu. macOS and Windows jobs compile their backends, run the tests, and pack the release archives. Android and iOS jobs cross-build their tarballs. The FreeBSD job cross-checks `x86_64-unknown-freebsd` with tests, then builds the release binary with clang and lld against a FreeBSD 15.2 sysroot. NetBSD, OpenBSD, and DragonFly jobs cross-check their targets with tests and build no archive. OpenBSD and DragonFly are low-tier targets, so CI checks them with nightly `-Z build-std=std,panic_abort`.
 
 A quick local smoke test:
 
