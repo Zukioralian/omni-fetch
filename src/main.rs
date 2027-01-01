@@ -3625,7 +3625,11 @@ mod tests {
         // the command line or the config file. The Unavailable
         // row escapes them the same way the Warnings row does.
         let rows = summary_rows(&["bad_\x1b]0;title\x07"], &[], &[], false);
-        assert!(!rows[0].value.chars().any(char::is_control), "{}", rows[0].value);
+        assert!(
+            !rows[0].value.chars().any(char::is_control),
+            "{}",
+            rows[0].value
+        );
         assert!(rows[0].value.contains("\\u{1b}"), "{}", rows[0].value);
         assert!(summary_rows(&[], &[], &[], false).is_empty());
         let rows = summary_rows(&["battery"], &[], &[], true);
