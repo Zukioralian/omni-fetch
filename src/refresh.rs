@@ -169,7 +169,7 @@ pub fn spawn_detached(
         let mut argv: Vec<*const libc::c_char> = args.iter().map(|arg| arg.as_ptr()).collect();
         argv.push(std::ptr::null());
         // Fallback if /proc is unavailable; prepared in the parent.
-        let fallback = std::env::current_exe().ok().and_then(|path| {
+        let fallback = crate::utils::exe_path().and_then(|path| {
             use std::os::unix::ffi::OsStrExt;
             CString::new(path.as_os_str().as_bytes()).ok()
         });

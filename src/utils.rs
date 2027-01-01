@@ -1565,6 +1565,34 @@ unsafe extern "system" {
     fn GetTickCount64() -> u64;
 }
 
+/// Path of the running executable. On OpenBSD this avoids
+/// std::env::current_exe: the std implementation unwraps a
+/// division of the KERN_PROC_ARGV buffer size and aborts the
+/// process when that size is not a multiple of the pointer
+/// size. argv[0] plus a PATH search covers the same uses.
+pub fn exe_path() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "openbsd")]
+    {
+        let argv0 = std::env::args_os().next()?;
+        let path = std::path::PathBuf::from(&argv0);
+        if path.components().count() > 1 {
+            return Some(path);
+        }
+        let dirs = std::env::var_os("PATH")?;
+        for dir in std::env::split_paths(&dirs) {
+            let candidate = dir.join(&path);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+    #[cfg(not(target_os = "openbsd"))]
+    {
+        std::env::current_exe().ok()
+    }
+}
+
 /// Unix time at which this boot started, in nanoseconds. 0 when unknown.
 pub fn boot_epoch_ns() -> i64 {
     #[cfg(linux_like)]
@@ -1615,7 +1643,7 @@ pub fn boot_epoch_ns() -> i64 {
         }
         ts.tv_sec * 1_000_000_000 + ts.tv_nsec
     }
-    #[cfg(any(darwin_like, target_os = "freebsd", target_os = "openbsd"))]
+    #[cfg(any(darwin_like, target_os = "freebsd"))]
     {
         let mut tv = libc::timeval {
             tv_sec: 0,
@@ -1670,12 +1698,7 @@ pub fn get_uptime() -> Option<u64> {
             None
         }
     }
-    #[cfg(any(
-        darwin_like,
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd"
-    ))]
+    #[cfg(any(darwin_like, target_os = "freebsd", target_os = "netbsd"))]
     {
         let boot = boot_epoch_ns();
         if boot == 0 {
@@ -2135,12 +2158,7 @@ pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> boo
             }
         }
     }
-    #[cfg(any(
-        darwin_like,
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd"
-    ))]
+    #[cfg(any(darwin_like, target_os = "freebsd", target_os = "netbsd"))]
     {
         let dup = unsafe { libc::dup(fd) };
         if dup < 0 {
@@ -2152,11 +2170,11 @@ pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> boo
             return;
         }
         loop {
-            #[cfg(not(any(target_os = "netbsd", target_os = "openbsd")))]
+            #[cfg(not(target_os = "netbsd"))]
             unsafe {
                 *libc::__error() = 0;
             }
-            #[cfg(any(target_os = "netbsd", target_os = "openbsd"))]
+            #[cfg(target_os = "netbsd")]
             unsafe {
                 *libc::__errno() = 0;
             }
@@ -3333,12 +3351,7 @@ pub fn mounts_bytes() -> Option<&'static [u8]> {
                     _ => read_to_string("/proc/mounts").map(|s| s.into_bytes().into_boxed_slice()),
                 }
             }
-            #[cfg(any(
-                windows,
-                target_os = "freebsd",
-                target_os = "netbsd",
-                target_os = "openbsd"
-            ))]
+            #[cfg(any(windows, target_os = "freebsd", target_os = "netbsd"))]
             {
                 None
             }
@@ -3516,12 +3529,7 @@ pub fn meminfo() -> Option<&'static MemInfo> {
                 }
                 Some(info)
             }
-            #[cfg(any(
-                windows,
-                target_os = "freebsd",
-                target_os = "netbsd",
-                target_os = "openbsd"
-            ))]
+            #[cfg(any(windows, target_os = "freebsd", target_os = "netbsd"))]
             {
                 None
             }
@@ -3620,12 +3628,7 @@ pub fn loadavg_bytes() -> Option<&'static [u8]> {
     static CACHE: std::sync::OnceLock<Option<Box<[u8]>>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            #[cfg(any(
-                darwin_like,
-                target_os = "freebsd",
-                target_os = "netbsd",
-                target_os = "openbsd"
-            ))]
+            #[cfg(any(darwin_like, target_os = "freebsd", target_os = "netbsd"))]
             {
                 let mut avg = [0f64; 3];
                 let n = unsafe { libc::getloadavg(avg.as_mut_ptr(), 3) };
@@ -3662,12 +3665,7 @@ pub fn cpu_online_bytes() -> Option<&'static [u8]> {
     static CACHE: std::sync::OnceLock<Option<Box<[u8]>>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            #[cfg(any(
-                darwin_like,
-                target_os = "freebsd",
-                target_os = "netbsd",
-                target_os = "openbsd"
-            ))]
+            #[cfg(any(darwin_like, target_os = "freebsd", target_os = "netbsd"))]
             {
                 let n = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
                 if n <= 0 {
