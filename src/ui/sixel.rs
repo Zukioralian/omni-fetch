@@ -17,7 +17,8 @@
 //!   to 0..=255);
 //! * `PLTE` and `tRNS` (palette alpha, gray and RGB transparent
 //!   sample), all five scanline filters, multiple `IDAT` chunks;
-//! * non-interlaced only — Adam7 is rejected, not half-decoded.
+//! * interlaced (Adam7) and non-interlaced images; each Adam7
+//!   pass is unfiltered on its own and scattered into place.
 //!
 //! Deliberate leniency: chunk CRCs and the zlib Adler-32 are not
 //! verified. Real-world tiny PNGs (including this repo's own
@@ -176,14 +177,39 @@ pub fn decode_png(png: &[u8]) -> Option<RgbaImage> {
         }
     }
 
-    let row_bytes = ihdr.row_bytes()?;
-    let expected = (row_bytes + 1).checked_mul(ihdr.height as usize)?;
+    let passes = ihdr.passes();
+    let mut expected = 0usize;
+    for &(_, _, _, _, pass_width, pass_height) in &passes {
+        expected =
+            expected.checked_add((ihdr.row_bytes(pass_width)? + 1).checked_mul(pass_height)?)?;
+    }
     let raw = zlib_inflate(&idat, expected)?;
     if raw.len() != expected {
         return None;
     }
-    let rows = unfilter(&raw, row_bytes, ihdr.filter_bpp(), ihdr.height as usize)?;
-    let pixels = expand(&ihdr, &rows, palette.as_deref(), trns.as_deref())?;
+    // Each pass filters against its own previous row, never
+    // against the pass before it.
+    let mut pixels = vec![0u8; ihdr.width as usize * ihdr.height as usize * 4];
+    let mut offset = 0usize;
+    for &(x0, y0, xs, ys, pass_width, pass_height) in &passes {
+        let row_bytes = ihdr.row_bytes(pass_width)?;
+        let span = (row_bytes + 1) * pass_height;
+        let rows = unfilter(
+            &raw[offset..offset + span],
+            row_bytes,
+            ihdr.filter_bpp(),
+            pass_height,
+        )?;
+        expand(
+            &ihdr,
+            &rows,
+            palette.as_deref(),
+            trns.as_deref(),
+            (x0, y0, xs, ys, pass_width, pass_height),
+            &mut pixels,
+        )?;
+        offset += span;
+    }
     Some(RgbaImage {
         width: ihdr.width,
         height: ihdr.height,
@@ -468,6 +494,25 @@ struct Ihdr {
     height: u32,
     bit_depth: u8,
     color_type: u8,
+    interlace: bool,
+}
+
+/// Adam7 pass origins and steps: (x start, y start, x step, y step).
+const ADAM7_PASSES: [(usize, usize, usize, usize); 7] = [
+    (0, 0, 8, 8),
+    (4, 0, 8, 8),
+    (0, 4, 4, 8),
+    (2, 0, 4, 4),
+    (0, 2, 2, 4),
+    (1, 0, 2, 2),
+    (0, 1, 1, 2),
+];
+
+/// Pixels one Adam7 pass carries along an axis of `full` pixels.
+/// A pass whose start lies past the edge carries none and has no
+/// scanlines in the stream at all.
+fn pass_len(full: usize, start: usize, step: usize) -> usize {
+    full.saturating_sub(start).div_ceil(step)
 }
 
 impl Ihdr {
@@ -485,9 +530,7 @@ impl Ihdr {
         if width as u64 * height as u64 > MAX_SOURCE_PIXELS {
             return None;
         }
-        if compression != 0 || filter != 0 || interlace != 0 {
-            // Interlaced (Adam7) images are rejected, not decoded
-            // wrong; the caller falls back to the ASCII logo.
+        if compression != 0 || filter != 0 || interlace > 1 {
             return None;
         }
         let depth_ok = match color_type {
@@ -505,6 +548,7 @@ impl Ihdr {
             height,
             bit_depth,
             color_type,
+            interlace: interlace == 1,
         })
     }
 
@@ -521,12 +565,31 @@ impl Ihdr {
         self.channels() * self.bit_depth as usize
     }
 
-    /// Bytes per scanline, excluding the filter-type byte.
-    fn row_bytes(&self) -> Option<usize> {
-        (self.width as usize)
+    /// Bytes per scanline of `width` pixels, excluding the
+    /// filter-type byte. Adam7 passes are narrower than the
+    /// image, so the width is a parameter.
+    fn row_bytes(&self, width: usize) -> Option<usize> {
+        width
             .checked_mul(self.bits_per_pixel())?
             .checked_add(7)
             .map(|bits| bits / 8)
+    }
+
+    /// Scanline passes as (x start, y start, x step, y step,
+    /// pass width, pass height). A non-interlaced image is one
+    /// full-size pass; empty Adam7 passes are dropped.
+    fn passes(&self) -> Vec<(usize, usize, usize, usize, usize, usize)> {
+        let (w, h) = (self.width as usize, self.height as usize);
+        if !self.interlace {
+            return vec![(0, 0, 1, 1, w, h)];
+        }
+        ADAM7_PASSES
+            .iter()
+            .filter_map(|&(x0, y0, xs, ys)| {
+                let (pw, ph) = (pass_len(w, x0, xs), pass_len(h, y0, ys));
+                (pw > 0 && ph > 0).then_some((x0, y0, xs, ys, pw, ph))
+            })
+            .collect()
     }
 
     /// Bytes per pixel for filtering purposes (rounded up, min 1).
@@ -596,15 +659,20 @@ fn paeth(a: u8, b: u8, c: u8) -> u8 {
     }
 }
 
-/// Expand unfiltered scanlines to RGBA8, applying `PLTE` / `tRNS`.
+/// Expand one pass of unfiltered scanlines to RGBA8 in the full
+/// image buffer, applying `PLTE` / `tRNS`. The pass tuple is
+/// (x start, y start, x step, y step, pass width, pass height);
+/// a non-interlaced image is a single full-size pass.
 fn expand(
     ihdr: &Ihdr,
     rows: &[u8],
     palette: Option<&[[u8; 3]]>,
     trns: Option<&[u8]>,
-) -> Option<Vec<u8>> {
-    let (w, h) = (ihdr.width as usize, ihdr.height as usize);
-    let row_bytes = ihdr.row_bytes()?;
+    pass: (usize, usize, usize, usize, usize, usize),
+    out: &mut [u8],
+) -> Option<()> {
+    let (x0, y0, xs, ys, w, h) = pass;
+    let row_bytes = ihdr.row_bytes(w)?;
     let depth = ihdr.bit_depth;
 
     // Transparent sample(s) from tRNS, at native bit depth. For
@@ -666,7 +734,6 @@ fn expand(
     };
 
     let channels = ihdr.channels();
-    let mut out = Vec::with_capacity(w * h * 4);
     for y in 0..h {
         let row = &rows[y * row_bytes..(y + 1) * row_bytes];
         for x in 0..w {
@@ -717,10 +784,11 @@ fn expand(
                     sample8(row, base + 3),
                 ],
             };
-            out.extend_from_slice(&rgba);
+            let at = ((y0 + y * ys) * ihdr.width as usize + x0 + x * xs) * 4;
+            out[at..at + 4].copy_from_slice(&rgba);
         }
     }
-    Some(out)
+    Some(())
 }
 
 #[cfg(test)]
@@ -1024,15 +1092,44 @@ mod tests {
     }
 
     #[test]
+    fn adam7_interlaced_decodes_like_plain() {
+        // Odd size, so several passes are narrower than the image
+        // and some rows land in late passes only.
+        let (w, h) = (13usize, 11usize);
+        let pixel = |x: usize, y: usize| [(x * 19) as u8, (y * 23) as u8, (x + y * 7) as u8];
+        let mut plain = Vec::new();
+        for y in 0..h {
+            plain.push(0);
+            for x in 0..w {
+                plain.extend_from_slice(&pixel(x, y));
+            }
+        }
+        let mut interlaced = Vec::new();
+        for &(x0, y0, xs, ys) in &ADAM7_PASSES {
+            for py in 0..pass_len(h, y0, ys) {
+                interlaced.push(0);
+                for px in 0..pass_len(w, x0, xs) {
+                    interlaced.extend_from_slice(&pixel(x0 + px * xs, y0 + py * ys));
+                }
+            }
+        }
+        let plain_png = make_png(w as u32, h as u32, 8, 2, &[], &plain);
+        let adam7_png = make_png_idat(w as u32, h as u32, 8, 2, 1, &[], &stored_zlib(&interlaced));
+        let plain_img = decode_png(&plain_png).expect("plain decodes");
+        let adam7_img = decode_png(&adam7_png).expect("adam7 decodes");
+        assert_eq!(adam7_img.pixels, plain_img.pixels);
+        assert_eq!(adam7_img.pixel(12, 10), Some([228, 230, 82, 255]));
+        // An interlace byte past 1 is not a PNG method at all.
+        let bad = make_png_idat(1, 1, 8, 2, 2, &[], &stored_zlib(&[0, 1, 2, 3]));
+        assert!(decode_png(&bad).is_none());
+    }
+
+    #[test]
     fn rejects_unsupported_and_corrupt() {
         assert!(!is_png(b"GIF89a......"));
         assert!(decode_png(b"not a png at all").is_none());
         assert!(sixel_escape(PIXEL_PNG, 0, 1).is_none());
         assert!(sixel_escape(PIXEL_PNG, 1, 0).is_none());
-
-        // Interlaced: honestly rejected.
-        let png = make_png_idat(1, 1, 8, 2, 1, &[], &stored_zlib(&[0, 1, 2, 3]));
-        assert!(decode_png(&png).is_none());
 
         // Truncated inside IDAT.
         let png = make_png(
