@@ -4,7 +4,7 @@
 
 [Русский](README.ru.md)
 
-The module registry has 89 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows. Linux, macOS, and Windows are first-class targets (`cfg(target_os)`), not a Linux build with extra ifdefs. Android (aarch64, Termux) reuses the Linux collectors where the kernel interfaces match. iOS, iPadOS and tvOS (aarch64, jailbroken devices only, experimental and untested on real hardware) reuse the macOS Darwin collectors: sysctl and IOKit where the device exposes them, empty rows where it does not. The iOS split of what works and what stays empty follows fastfetch's iOS port, adapted under the MIT license with attribution in the code. Device name, SoC, GPU family and Android version come from system properties, because Android does not expose the desktop files those rows read on Linux. omni-fetch prints a compact table in the terminal. JSON is an extra output mode, and `--export` writes SVG, HTML, PNG, JPG, GIF, BMP, PPM or plain text. The code is Rust. The crate graph has one dependency, `libc`.
+The module registry has 89 entries: OS and boot, desktop and terminal, hardware, peripherals, network, storage, and custom rows. Linux, macOS, and Windows are first-class targets (`cfg(target_os)`), not a Linux build with extra ifdefs. Android (aarch64, Termux) reuses the Linux collectors where the kernel interfaces match. iOS, iPadOS and tvOS (aarch64, jailbroken devices only, experimental and untested on real hardware) reuse the macOS Darwin collectors: sysctl and IOKit where the device exposes them, empty rows where it does not. FreeBSD (x86_64) has its own backend in `src/platform/freebsd/`: sysctl for OS, CPU, memory, processes, battery and temperature, statfs for disks, and the shared POSIX collectors for shell, terminal, locale, DNS and local IP. Rows without a readable source stay empty. The iOS split of what works and what stays empty follows fastfetch's iOS port, adapted under the MIT license with attribution in the code. Device name, SoC, GPU family and Android version come from system properties, because Android does not expose the desktop files those rows read on Linux. omni-fetch prints a compact table in the terminal. JSON is an extra output mode, and `--export` writes SVG, HTML, PNG, JPG, GIF, BMP, PPM or plain text. The code is Rust. The crate graph has one dependency, `libc`.
 
 [Releases](https://github.com/Zukioralian/omni-fetch/releases) ship Linux tarballs (x86-64 and aarch64), `omni-fetch-macos-aarch64.tar.gz` (Apple Silicon), `omni-fetch-macos-x86_64.tar.gz` (Intel Mac), `omni-fetch-windows-x86_64-msvc.zip`, and `omni-fetch-android-aarch64.tar.gz` (Android arm64, for Termux). The v0.1.1 archives still used the old `omnifetch-*` filenames.
 
@@ -150,7 +150,7 @@ Ports are planned one operating system per patch release. This is a plan, not a 
 | --- | --- | --- |
 | 0.2.1 | Android | Done |
 | 0.2.2 | iOS, iPadOS, and tvOS, jailbroken devices only. Experimental and untested on real hardware. Platform logic adapted from fastfetch under the MIT license, with attribution. Support is not guaranteed | Done |
-| 0.2.3 | FreeBSD | Not done |
+| 0.2.3 | FreeBSD | Done |
 | 0.2.4 | NetBSD | Not done |
 | 0.2.5 | OpenBSD | Not done |
 | 0.2.6 | DragonFly BSD | Not done |

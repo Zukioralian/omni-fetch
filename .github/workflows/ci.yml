@@ -408,6 +408,20 @@ jobs:
               gh release upload "$TAG" "$artifact" "$artifact.sha256" --clobber
           fi
 
+  freebsd:
+    name: FreeBSD x86_64 (cross check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup target add x86_64-unknown-freebsd --toolchain stable
+
+      - name: Check
+        run: cargo +stable check --locked --target x86_64-unknown-freebsd
+
   build:
     name: ${{ matrix.name }}
     needs: checks

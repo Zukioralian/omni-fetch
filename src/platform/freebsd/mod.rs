@@ -92,14 +92,10 @@ fn os() -> Collected {
     // /etc/os-release exists on newer releases and carries the
     // same fields the Linux parser reads, but sysctl is the
     // source that is always there.
-    let release = sysctl_str(c"kern.osrelease")
-        .or_else(|| utils::uname_release().map(str::to_string))?;
+    let release =
+        sysctl_str(c"kern.osrelease").or_else(|| utils::uname_release().map(str::to_string))?;
     let arch = utils::uname_machine().unwrap_or("unknown").to_string();
-    let version_id = release
-        .split('-')
-        .next()
-        .unwrap_or(&release)
-        .to_string();
+    let version_id = release.split('-').next().unwrap_or(&release).to_string();
     let mut display = format!("FreeBSD {release}");
     if arch != "unknown" {
         display.push_str(" [");
@@ -137,8 +133,14 @@ fn host() -> Collected {
         &[
             ("name", product),
             ("vendor", maker),
-            ("version", read_kenv("smbios.system.version").unwrap_or_default()),
-            ("family", read_kenv("smbios.system.family").unwrap_or_default()),
+            (
+                "version",
+                read_kenv("smbios.system.version").unwrap_or_default(),
+            ),
+            (
+                "family",
+                read_kenv("smbios.system.family").unwrap_or_default(),
+            ),
         ],
     )
 }
@@ -221,10 +223,7 @@ fn security() -> Collected {
         2 => "securelevel 2 (highly secure)",
         _ => "securelevel 3 (network secure)",
     };
-    with_vars(
-        label.into(),
-        &[("securelevel", level.to_string())],
-    )
+    with_vars(label.into(), &[("securelevel", level.to_string())])
 }
 
 // ---------------------------------------------------------------------------

@@ -16,14 +16,14 @@
 // module is compiled for its parser tests.
 #[allow(dead_code)]
 pub mod android;
+#[cfg(target_os = "freebsd")]
+pub mod freebsd;
 #[cfg(linux_like)]
 pub mod linux;
 #[cfg(darwin_like)]
 pub mod macos;
 #[cfg(target_os = "windows")]
 pub mod windows;
-#[cfg(target_os = "freebsd")]
-pub mod freebsd;
 
 use crate::modules::CollectContext;
 use crate::utils::FastMap;
@@ -52,12 +52,7 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
     {
         freebsd::collect(id, ctx)
     }
-    #[cfg(not(any(
-        linux_like,
-        darwin_like,
-        target_os = "windows",
-        target_os = "freebsd"
-    )))]
+    #[cfg(not(any(linux_like, darwin_like, target_os = "windows", target_os = "freebsd")))]
     {
         let _ = (id, ctx);
         None
@@ -184,12 +179,7 @@ pub fn packages() -> Collected {
     {
         freebsd::packages()
     }
-    #[cfg(not(any(
-        linux_like,
-        darwin_like,
-        target_os = "windows",
-        target_os = "freebsd"
-    )))]
+    #[cfg(not(any(linux_like, darwin_like, target_os = "windows", target_os = "freebsd")))]
     {
         None
     }
@@ -219,12 +209,7 @@ pub fn top(workers: usize) -> Collected {
     {
         crate::modules::detail::top::collect_with_budget(workers)
     }
-    #[cfg(not(any(
-        linux_like,
-        darwin_like,
-        target_os = "windows",
-        target_os = "freebsd"
-    )))]
+    #[cfg(not(any(linux_like, darwin_like, target_os = "windows", target_os = "freebsd")))]
     {
         let _ = workers;
         None

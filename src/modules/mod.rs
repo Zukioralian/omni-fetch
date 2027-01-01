@@ -4,23 +4,41 @@ pub mod collectors;
 pub mod command;
 pub mod content;
 #[cfg(unix)]
-#[cfg_attr(any(darwin_like, target_os = "android", target_os = "freebsd"), allow(dead_code))]
+#[cfg_attr(
+    any(darwin_like, target_os = "android", target_os = "freebsd"),
+    allow(dead_code)
+)]
 pub mod detail;
 #[cfg(unix)]
-#[cfg_attr(any(darwin_like, target_os = "android", target_os = "freebsd"), allow(dead_code))]
+#[cfg_attr(
+    any(darwin_like, target_os = "android", target_os = "freebsd"),
+    allow(dead_code)
+)]
 pub mod hardware;
 pub mod key_labels;
 #[cfg(unix)]
-#[cfg_attr(any(darwin_like, target_os = "android", target_os = "freebsd"), allow(dead_code))]
+#[cfg_attr(
+    any(darwin_like, target_os = "android", target_os = "freebsd"),
+    allow(dead_code)
+)]
 pub mod network;
 #[cfg(unix)]
-#[cfg_attr(any(darwin_like, target_os = "android", target_os = "freebsd"), allow(dead_code))]
+#[cfg_attr(
+    any(darwin_like, target_os = "android", target_os = "freebsd"),
+    allow(dead_code)
+)]
 pub mod peripherals;
 #[cfg(unix)]
-#[cfg_attr(any(darwin_like, target_os = "android", target_os = "freebsd"), allow(dead_code))]
+#[cfg_attr(
+    any(darwin_like, target_os = "android", target_os = "freebsd"),
+    allow(dead_code)
+)]
 pub mod system;
 #[cfg(unix)]
-#[cfg_attr(any(darwin_like, target_os = "android", target_os = "freebsd"), allow(dead_code))]
+#[cfg_attr(
+    any(darwin_like, target_os = "android", target_os = "freebsd"),
+    allow(dead_code)
+)]
 pub mod visual;
 pub use collectors::*;
 
