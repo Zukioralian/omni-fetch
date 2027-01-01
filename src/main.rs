@@ -1722,8 +1722,7 @@ fn main() {
                         target = PathBuf::from(arg);
                     }
                 }
-                tui::run_generator(&target, force);
-                return;
+                std::process::exit(tui::run_generator(&target, force));
             }
             b"--logo" => {
                 custom_logo = Some(
