@@ -237,7 +237,10 @@ fn bios_date_display(raw: &str) -> String {
 fn bios_display(vendor: &str, version: &str, date: &str) -> String {
     let mut display = format!("{vendor} {version}").trim().to_string();
     if !date.is_empty() {
-        display.push_str(&format!(" ({date})"));
+        if !display.is_empty() {
+            display.push(' ');
+        }
+        display.push_str(&format!("({date})"));
     }
     display
 }
@@ -807,5 +810,36 @@ mod tests {
         assert!(parse_uvmexp(&fields[..10]).is_none());
         assert!(parse_uvmexp(&[0i64; 24]).is_none());
         assert_eq!(pages_to_bytes(-5, 4096), 0);
+    }
+    #[test]
+    fn pages_to_bytes_clamps_and_saturates() {
+        assert_eq!(pages_to_bytes(0, 4096), 0);
+        assert_eq!(pages_to_bytes(10, 0), 0);
+        assert_eq!(pages_to_bytes(10, -4096), 0);
+        assert_eq!(pages_to_bytes(i64::MAX, i64::MAX), u64::MAX);
+    }
+
+    #[test]
+    fn disk_usage_edge_cases() {
+        // Fully used: 100 percent, nothing available.
+        let (used, total, avail, pct) = disk_usage(100, 0, 0, 512, 512).unwrap();
+        assert_eq!((used, total, avail), (100 * 512, 100 * 512, 0));
+        assert!((pct - 100.0).abs() < 0.01);
+        // Empty: 0 percent.
+        let (_, _, _, pct) = disk_usage(100, 100, 100, 512, 512).unwrap();
+        assert!(pct.abs() < 0.01);
+        // Both sizes zero: no row instead of dividing by zero.
+        assert!(disk_usage(100, 50, 50, 0, 0).is_none());
+    }
+
+    #[test]
+    fn bios_display_skips_empty_parts() {
+        assert_eq!(bios_display("", "", ""), "");
+        assert_eq!(bios_display("ACME", "", ""), "ACME");
+        assert_eq!(bios_display("", "", "01/01/2020"), "(01/01/2020)");
+        assert_eq!(bios_date_display("20240229"), "02/29/2024");
+        assert_eq!(bios_date_display("20240010"), "20240010");
+        assert_eq!(bios_date_display("20240100"), "20240100");
+        assert_eq!(bios_date_display("2024011"), "2024011");
     }
 }
