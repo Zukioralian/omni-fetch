@@ -153,3 +153,22 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
     vars.insert("slots".into(), "0".into());
     Some((freed, vars))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{u16_at, u32_at};
+
+    #[test]
+    fn little_endian_reads_are_bounds_checked() {
+        let dmi = [0x34, 0x12, 0x78, 0x56, 0xBC, 0x9A];
+        assert_eq!(u16_at(&dmi, 0), Some(0x1234));
+        assert_eq!(u16_at(&dmi, 4), Some(0x9ABC));
+        assert_eq!(u16_at(&dmi, 5), None);
+        assert_eq!(u16_at(&dmi, 100), None);
+        assert_eq!(u16_at(&[], 0), None);
+        assert_eq!(u32_at(&dmi, 0), Some(0x5678_1234));
+        assert_eq!(u32_at(&dmi, 2), Some(0x9ABC_5678));
+        assert_eq!(u32_at(&dmi, 3), None);
+        assert_eq!(u32_at(&[], 0), None);
+    }
+}

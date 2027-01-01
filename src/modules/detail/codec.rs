@@ -118,3 +118,20 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
     }
     Some((display, vars))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::number_after;
+
+    #[test]
+    fn number_after_card_and_codec_names() {
+        assert_eq!(number_after(b"card0", b"card"), Some(b"0".as_slice()));
+        assert_eq!(number_after(b"card12", b"card"), Some(b"12".as_slice()));
+        assert_eq!(number_after(b"codec#3", b"codec#"), Some(b"3".as_slice()));
+        assert_eq!(number_after(b"card", b"card"), None);
+        assert_eq!(number_after(b"card0p", b"card"), None);
+        assert_eq!(number_after(b"cards", b"card"), None);
+        assert_eq!(number_after(b"codec#", b"codec#"), None);
+        assert_eq!(number_after(b"", b"card"), None);
+    }
+}
