@@ -224,12 +224,16 @@ pub fn packages() -> Collected {
 }
 
 /// Installed package count: one directory per package in
-/// /var/db/pkg, the pkg_add database. Hidden entries are not
-/// packages.
+/// /var/db/pkg, the pkg_add database. Hidden entries and the
+/// repos and triggers directories are not packages.
 fn count_pkg_database() -> Option<u64> {
     let mut count = 0u64;
     let opened = utils::scan_dir_typed(c"/var/db/pkg", |name, dirfd, d_type| {
-        if !name.starts_with(b".") && utils::entry_is_dir(dirfd, name, d_type) {
+        if !name.starts_with(b".")
+            && name != b"repos"
+            && name != b"triggers"
+            && utils::entry_is_dir(dirfd, name, d_type)
+        {
             count += 1;
         }
     });
