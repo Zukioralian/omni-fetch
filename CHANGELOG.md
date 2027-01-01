@@ -11,6 +11,11 @@
 - Release files carry Sigstore build provenance. The release page holds an SPDX SBOM.
 - FreeBSD `disk` percentage follows df. FreeBSD `swap` reports used space from `vm.swap_info`. Hidden directories no longer count as FreeBSD packages in the fallback layout.
 - OpenBSD runs no longer abort in `current_exe` when an unknown logo is requested.
+- FreeBSD `swap` reads used space through the `vm.swap_info` MIB with the device index appended, and the 64-bit `xswdev` record layout.
+- External text stripping removes APC, DCS, PM and SOS string sequences and the 8-bit C1 forms of CSI, OSC, DCS, SOS, PM and APC, payloads included.
+- An explicit `--image` with declared dimensions past 16,777,216 pixels is an error. The same cap applies before an image reaches a terminal protocol.
+- A character cut in half by the `command` output cap no longer prints as U+FFFD.
+- An explicit `--quotes-file` must be a readable regular file. `--json` cannot be combined with `--border`, `--border-title` or `--export`. Control characters in the `Warnings` row are escaped.
 
 ### Русский
 
@@ -21,6 +26,11 @@
 - У файлов релиза есть provenance с подписью Sigstore. На странице релиза лежит SBOM в формате SPDX.
 - Процент `disk` на FreeBSD считается по формуле df. `swap` на FreeBSD показывает занятое место из `vm.swap_info`. Скрытые каталоги больше не считаются пакетами FreeBSD в запасной раскладке.
 - Запуск на OpenBSD больше не падает в `current_exe` при запросе неизвестного логотипа.
+- `swap` на FreeBSD читает занятое место через MIB `vm.swap_info` с добавленным индексом устройства и 64-битной раскладкой записи `xswdev`.
+- Очистка внешнего текста убирает строковые последовательности APC, DCS, PM и SOS и 8-битные C1-формы CSI, OSC, DCS, SOS, PM и APC вместе с payload.
+- Явный `--image` с заявленными размерами больше 16 777 216 пикселей теперь ошибка. Тот же предел действует до передачи картинки протоколу терминала.
+- Символ, разрезанный пределом вывода `command`, больше не печатается как U+FFFD.
+- Явный `--quotes-file` должен быть читаемым обычным файлом. `--json` нельзя сочетать с `--border`, `--border-title` и `--export`. Управляющие символы в строке `Warnings` экранируются.
 
 ## 0.2.3 - 2027-01-01
 
