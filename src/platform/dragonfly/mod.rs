@@ -173,7 +173,10 @@ fn host() -> Collected {
 fn bios_display(vendor: &str, version: &str, date: &str) -> String {
     let mut display = format!("{vendor} {version}").trim().to_string();
     if !date.is_empty() {
-        display.push_str(&format!(" ({date})"));
+        if !display.is_empty() {
+            display.push(' ');
+        }
+        display.push_str(&format!("({date})"));
     }
     display
 }
@@ -668,5 +671,28 @@ mod tests {
         for level in [-1i64, 0, 1, 2, 3] {
             assert!(level >= -1);
         }
+    }
+    #[test]
+    fn bios_display_skips_empty_parts() {
+        assert_eq!(bios_display("", "", ""), "");
+        assert_eq!(bios_display("ACME", "", ""), "ACME");
+        assert_eq!(bios_display("", "", "01/01/2020"), "(01/01/2020)");
+    }
+
+    #[test]
+    fn chassis_type_name_edge_cases() {
+        assert_eq!(chassis_type_name(""), "");
+        assert_eq!(chassis_type_name("  "), "");
+        assert_eq!(chassis_type_name("0"), "Unknown");
+        assert_eq!(chassis_type_name("999"), "Unknown");
+        assert_eq!(chassis_type_name(" Tower "), "Tower");
+    }
+
+    #[test]
+    fn disk_usage_edge_cases() {
+        let (used, total, avail, pct) = disk_usage(100, 0, 0, 512, 512).unwrap();
+        assert_eq!((used, total, avail), (100 * 512, 100 * 512, 0));
+        assert!((pct - 100.0).abs() < 0.01);
+        assert!(disk_usage(100, 50, 50, 0, 0).is_none());
     }
 }
