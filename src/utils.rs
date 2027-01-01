@@ -853,7 +853,7 @@ pub mod raw_sys {
     /// `path` must be NUL-terminated; `buf` must point to a writable `statfs`.
     #[cfg(all(
         not(all(linux_like, target_arch = "x86_64")),
-        not(any(target_os = "netbsd", target_os = "illumos"))
+        not(any(target_os = "netbsd", target_os = "illumos", target_os = "haiku"))
     ))]
     #[inline(always)]
     #[cfg(unix)]
@@ -861,12 +861,12 @@ pub mod raw_sys {
         unsafe { libc::statfs(path as *const libc::c_char, buf) }
     }
 
-    /// NetBSD and illumos have no `statfs` in libc; `statvfs`
+    /// NetBSD, illumos and Haiku have no `statfs` in libc; `statvfs`
     /// carries the same block counters under the same field names.
     ///
     /// # Safety
     /// `path` must be NUL-terminated; `buf` must point to a writable `statvfs`.
-    #[cfg(any(target_os = "netbsd", target_os = "illumos"))]
+    #[cfg(any(target_os = "netbsd", target_os = "illumos", target_os = "haiku"))]
     #[inline(always)]
     pub unsafe fn sys_statfs(path: *const u8, buf: *mut libc::statvfs) -> i32 {
         unsafe { libc::statvfs(path as *const libc::c_char, buf) }
@@ -1739,9 +1739,9 @@ pub fn boot_epoch_ns() -> i64 {
         let boot_ns = tv.tv_sec * 1_000_000_000 + i64::from(tv.tv_usec) * 1000;
         boot_ns
     }
-    #[cfg(target_os = "illumos")]
+    #[cfg(any(target_os = "illumos", target_os = "haiku"))]
     {
-        // CLOCK_MONOTONIC on illumos counts from boot, so the
+        // CLOCK_MONOTONIC on illumos and Haiku counts from boot, so the
         // boot epoch is realtime minus monotonic.
         let mut realtime = libc::timespec {
             tv_sec: 0,
@@ -1798,7 +1798,8 @@ pub fn get_uptime() -> Option<u64> {
         target_os = "netbsd",
         target_os = "openbsd",
         target_os = "dragonfly",
-        target_os = "illumos"
+        target_os = "illumos",
+        target_os = "haiku"
     ))]
     {
         let boot = boot_epoch_ns();
@@ -2265,7 +2266,8 @@ pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> boo
         target_os = "netbsd",
         target_os = "openbsd",
         target_os = "dragonfly",
-        target_os = "illumos"
+        target_os = "illumos",
+        target_os = "haiku"
     ))]
     {
         let dup = unsafe { libc::dup(fd) };
@@ -2282,7 +2284,8 @@ pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> boo
                 target_os = "netbsd",
                 target_os = "openbsd",
                 target_os = "dragonfly",
-                target_os = "illumos"
+                target_os = "illumos",
+                target_os = "haiku"
             )))]
             unsafe {
                 *libc::__error() = 0;
@@ -2290,6 +2293,10 @@ pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> boo
             #[cfg(target_os = "illumos")]
             unsafe {
                 *libc::___errno() = 0;
+            }
+            #[cfg(target_os = "haiku")]
+            unsafe {
+                *libc::_errnop() = 0;
             }
             #[cfg(target_os = "netbsd")]
             unsafe {
@@ -2305,11 +2312,11 @@ pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> boo
             }
             let ent = unsafe { &*ent };
             let name = unsafe { CStr::from_ptr(ent.d_name.as_ptr()) }.to_bytes();
-            // illumos dirent has no d_type; DT_UNKNOWN makes
+            // illumos and Haiku dirent has no d_type; DT_UNKNOWN makes
             // entry_is_dir fall back to fstatat.
-            #[cfg(not(target_os = "illumos"))]
+            #[cfg(not(any(target_os = "illumos", target_os = "haiku")))]
             let d_type = ent.d_type;
-            #[cfg(target_os = "illumos")]
+            #[cfg(any(target_os = "illumos", target_os = "haiku"))]
             let d_type = libc::DT_UNKNOWN;
             if name != b"." && name != b".." && !f(name, fd, d_type) {
                 break;
@@ -3484,7 +3491,8 @@ pub fn mounts_bytes() -> Option<&'static [u8]> {
                 target_os = "netbsd",
                 target_os = "openbsd",
                 target_os = "dragonfly",
-                target_os = "illumos"
+                target_os = "illumos",
+                target_os = "haiku"
             ))]
             {
                 None
@@ -3669,7 +3677,8 @@ pub fn meminfo() -> Option<&'static MemInfo> {
                 target_os = "netbsd",
                 target_os = "openbsd",
                 target_os = "dragonfly",
-                target_os = "illumos"
+                target_os = "illumos",
+                target_os = "haiku"
             ))]
             {
                 None
@@ -3797,8 +3806,11 @@ pub fn loadavg_bytes() -> Option<&'static [u8]> {
                     _ => read_to_string("/proc/loadavg").map(|s| s.into_bytes().into_boxed_slice()),
                 }
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "haiku"))]
             {
+                // Haiku getloadavg lives in libbsd, not libroot;
+                // the row stays empty instead of linking a second
+                // system library for one module.
                 None
             }
         })
@@ -3819,7 +3831,8 @@ pub fn cpu_online_bytes() -> Option<&'static [u8]> {
                 target_os = "netbsd",
                 target_os = "openbsd",
                 target_os = "dragonfly",
-                target_os = "illumos"
+                target_os = "illumos",
+                target_os = "haiku"
             ))]
             {
                 let n = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
