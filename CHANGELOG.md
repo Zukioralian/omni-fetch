@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### English
+
+- Release packages: deb, rpm and apk for Linux amd64 and arm64.
+- Release package: pkg for FreeBSD x86-64.
+- Release installers: pkg and dmg for macOS, msi for Windows. Both installers are unsigned.
+- Archives and packages carry the man page, shell completions and example presets.
+- Release files carry Sigstore build provenance. The release page holds an SPDX SBOM.
+
+### Русский
+
+- Пакеты релиза: deb, rpm и apk для Linux amd64 и arm64.
+- Пакет релиза: pkg для FreeBSD x86-64.
+- Установщики релиза: pkg и dmg для macOS, msi для Windows. Оба установщика без подписи.
+- В архивах и пакетах лежат man-страница, дополнения для шеллов и примеры пресетов.
+- У файлов релиза есть provenance с подписью Sigstore. На странице релиза лежит SBOM в формате SPDX.
+
 ## 0.2.3 - 2027-01-01
 
 ### English
