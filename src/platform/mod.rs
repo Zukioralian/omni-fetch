@@ -16,6 +16,8 @@
 // module is compiled for its parser tests.
 #[allow(dead_code)]
 pub mod android;
+#[cfg(target_os = "dragonfly")]
+pub mod dragonfly;
 #[cfg(target_os = "freebsd")]
 pub mod freebsd;
 #[cfg(linux_like)]
@@ -64,13 +66,18 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
     {
         openbsd::collect(id, ctx)
     }
+    #[cfg(target_os = "dragonfly")]
+    {
+        dragonfly::collect(id, ctx)
+    }
     #[cfg(not(any(
         linux_like,
         darwin_like,
         target_os = "windows",
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     )))]
     {
         let _ = (id, ctx);
@@ -101,6 +108,8 @@ pub const LINUX_ONLY_REASON: &str = if cfg!(target_os = "macos") {
     "not available on NetBSD (Linux only)"
 } else if cfg!(target_os = "openbsd") {
     "not available on OpenBSD (Linux only)"
+} else if cfg!(target_os = "dragonfly") {
+    "not available on DragonFly (Linux only)"
 } else {
     "not available on this OS (Linux only)"
 };
@@ -137,13 +146,18 @@ pub fn known_unavailable(id: &str) -> bool {
     {
         crate::modules::openbsd_unavailable(id)
     }
+    #[cfg(target_os = "dragonfly")]
+    {
+        crate::modules::dragonfly_unavailable(id)
+    }
     #[cfg(not(any(
         target_os = "android",
         target_os = "ios",
         target_os = "tvos",
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     )))]
     {
         let _ = id;
@@ -162,6 +176,8 @@ pub const KNOWN_UNAVAILABLE_REASON: &str = if cfg!(target_os = "android") {
     "not available on NetBSD: no readable data source"
 } else if cfg!(target_os = "openbsd") {
     "not available on OpenBSD: no readable data source"
+} else if cfg!(target_os = "dragonfly") {
+    "not available on DragonFly: no readable data source"
 } else {
     "not available on this OS"
 };
@@ -224,13 +240,18 @@ pub fn packages() -> Collected {
     {
         openbsd::packages()
     }
+    #[cfg(target_os = "dragonfly")]
+    {
+        dragonfly::packages()
+    }
     #[cfg(not(any(
         linux_like,
         darwin_like,
         target_os = "windows",
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     )))]
     {
         None
@@ -267,13 +288,19 @@ pub fn top(workers: usize) -> Collected {
         target_os = "windows",
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     )))]
     {
         let _ = workers;
         None
     }
-    #[cfg(any(target_os = "freebsd", target_os = "netbsd", target_os = "openbsd"))]
+    #[cfg(any(
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
     {
         let _ = workers;
         None
