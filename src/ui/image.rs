@@ -329,7 +329,7 @@ fn dimensions_over_cap(dimensions: Option<(u32, u32)>) -> bool {
 
 /// Structural PNG check for explicit `--image`, matching what the
 /// built-in decoder accepts: one IHDR first with a valid bit
-/// depth / colour type pair and no interlace, a PLTE before IDAT
+/// depth / colour type pair, a PLTE before IDAT
 /// for palette images, consecutive IDAT chunks, IEND exactly at
 /// the end, and IDAT that inflates to exactly the scanline bytes
 /// the header declares. The inflate is capped at that expected
@@ -343,7 +343,7 @@ fn png_structure_ok(data: &[u8]) -> bool {
     }
     let mut pos = 8usize;
     let mut first = true;
-    let mut ihdr: Option<(u32, u32, u8, u8)> = None;
+    let mut ihdr: Option<(u32, u32, u8, u8, bool)> = None;
     let mut seen_plte = false;
     let mut seen_trns = false;
     let mut idat: Vec<u8> = Vec::new();
@@ -386,22 +386,23 @@ fn png_structure_ok(data: &[u8]) -> bool {
                     2 | 4 | 6 => matches!(bit_depth, 8 | 16),
                     _ => false,
                 };
-                // Compression and filter methods are defined as 0;
-                // interlaced (Adam7) is outside the built-in
-                // decoder, so an explicit image must not use it.
+                // Compression and filter methods are defined as
+                // 0. Interlace is 0 (none) or 1 (Adam7); the
+                // built-in decoder handles both, and kitty and
+                // iTerm2 decode the file in the terminal anyway.
                 if width == 0
                     || height == 0
                     || !depth_ok
                     || chunk[10] != 0
                     || chunk[11] != 0
-                    || chunk[12] != 0
+                    || chunk[12] > 1
                 {
                     return false;
                 }
-                ihdr = Some((width, height, bit_depth, color_type));
+                ihdr = Some((width, height, bit_depth, color_type, chunk[12] == 1));
             }
             b"PLTE" => {
-                let Some((_, _, bit_depth, color_type)) = ihdr else {
+                let Some((_, _, bit_depth, color_type, _)) = ihdr else {
                     return false;
                 };
                 if seen_plte
@@ -431,7 +432,7 @@ fn png_structure_ok(data: &[u8]) -> bool {
                 if len != 0 || end != data.len() || idat.is_empty() {
                     return false;
                 }
-                let Some((width, height, bit_depth, color_type)) = ihdr else {
+                let Some((width, height, bit_depth, color_type, interlace)) = ihdr else {
                     return false;
                 };
                 if color_type == 3 && !seen_plte {
@@ -443,15 +444,58 @@ fn png_structure_ok(data: &[u8]) -> bool {
                     4 => 2,
                     _ => 4,
                 };
-                let row_bytes = (width as usize * channels * bit_depth as usize).div_ceil(8);
-                let Some(expected) = (row_bytes + 1).checked_mul(height as usize) else {
-                    return false;
+                // Scanline layout: one full-size pass, or the
+                // seven Adam7 passes at their own widths. Empty
+                // passes contribute no rows.
+                let passes: &[(usize, usize, usize, usize)] = if interlace {
+                    &[
+                        (0, 0, 8, 8),
+                        (4, 0, 8, 8),
+                        (0, 4, 4, 8),
+                        (2, 0, 4, 4),
+                        (0, 2, 2, 4),
+                        (1, 0, 2, 2),
+                        (0, 1, 1, 2),
+                    ]
+                } else {
+                    &[(0, 0, 1, 1)]
                 };
+                let mut layout: Vec<(usize, usize)> = Vec::new();
+                let mut expected = 0usize;
+                for &(x0, y0, xs, ys) in passes {
+                    let pass_width = (width as usize).saturating_sub(x0).div_ceil(xs);
+                    let pass_height = (height as usize).saturating_sub(y0).div_ceil(ys);
+                    if pass_width == 0 || pass_height == 0 {
+                        continue;
+                    }
+                    let row_bytes = (pass_width * channels * bit_depth as usize).div_ceil(8);
+                    let Some(span) = (row_bytes + 1).checked_mul(pass_height) else {
+                        return false;
+                    };
+                    let Some(total) = expected.checked_add(span) else {
+                        return false;
+                    };
+                    expected = total;
+                    layout.push((row_bytes, pass_height));
+                }
                 let Some(raw) = crate::inflate::zlib_inflate(&idat, expected) else {
                     return false;
                 };
-                return raw.len() == expected
-                    && raw.chunks_exact(row_bytes + 1).all(|row| row[0] <= 4);
+                if raw.len() != expected {
+                    return false;
+                }
+                let mut offset = 0usize;
+                for (row_bytes, pass_height) in layout {
+                    let span = (row_bytes + 1) * pass_height;
+                    if !raw[offset..offset + span]
+                        .chunks_exact(row_bytes + 1)
+                        .all(|row| row[0] <= 4)
+                    {
+                        return false;
+                    }
+                    offset += span;
+                }
+                return true;
             }
             _ => {
                 if !idat.is_empty() {
@@ -1553,8 +1597,8 @@ mod tests {
         no_plte[25] = 3; // palette colour type, no PLTE chunk
         let mut bad_depth = PNG_1X1.to_vec();
         bad_depth[24] = 3; // not a PNG bit depth
-        let mut interlaced = PNG_1X1.to_vec();
-        interlaced[28] = 1; // Adam7, outside the built-in decoder
+        let mut bad_interlace = PNG_1X1.to_vec();
+        bad_interlace[28] = 2; // not a PNG interlace method
         // IDAT inflating far past the declared 1x1 scanlines.
         let mut bomb = PNG_1X1[..33].to_vec();
         let mut zlib = vec![0x78, 0x01, 0x01];
@@ -1571,7 +1615,7 @@ mod tests {
             ("dup_ihdr.png", dup_ihdr),
             ("no_plte.png", no_plte),
             ("bad_depth.png", bad_depth),
-            ("interlaced.png", interlaced),
+            ("bad_interlace.png", bad_interlace),
             ("zlib_bomb.png", bomb),
         ] {
             let path = dir.join(name);
@@ -1582,6 +1626,27 @@ mod tests {
                     Err(ImageError::InvalidFormat(_))
                 ),
                 "{name} must be rejected"
+            );
+        }
+        // A valid Adam7 file passes for every protocol: the
+        // built-in decoder handles the passes, and kitty and
+        // iTerm2 hand the file to the terminal. At 1x1 only the
+        // first pass carries a pixel, so the scanlines match the
+        // plain fixture.
+        let mut interlaced = PNG_1X1.to_vec();
+        interlaced[28] = 1;
+        let path = dir.join("interlaced.png");
+        std::fs::write(&path, &interlaced).unwrap();
+        for choice in [
+            ProtocolChoice::Auto,
+            ProtocolChoice::Kitty,
+            ProtocolChoice::Iterm2,
+            ProtocolChoice::Sixel,
+            ProtocolChoice::Chafa,
+        ] {
+            assert!(
+                validate_image_file(&path, choice).is_ok(),
+                "{choice:?} must accept Adam7"
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
