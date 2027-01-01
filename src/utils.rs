@@ -1686,10 +1686,11 @@ pub fn boot_epoch_ns() -> i64 {
             + (realtime.tv_nsec as i128 - boottime.tv_nsec as i128);
         diff_ns.clamp(i64::MIN as i128, i64::MAX as i128) as i64
     }
-    #[cfg(target_os = "netbsd")]
+    #[cfg(any(target_os = "netbsd", target_os = "dragonfly"))]
     {
-        // NetBSD kern.boottime is a struct timespec, where
-        // Darwin and FreeBSD return a struct timeval. Reading
+        // NetBSD and DragonFly kern.boottime is a struct
+        // timespec, where Darwin and FreeBSD return a struct
+        // timeval. Reading
         // tv_nsec as tv_usec and scaling by 1000 put the boot
         // time minutes into the future and uptime at zero.
         let mut ts = libc::timespec {
@@ -1772,7 +1773,8 @@ pub fn get_uptime() -> Option<u64> {
         darwin_like,
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     ))]
     {
         let boot = boot_epoch_ns();
@@ -2237,7 +2239,8 @@ pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> boo
         darwin_like,
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     ))]
     {
         let dup = unsafe { libc::dup(fd) };
@@ -2250,13 +2253,17 @@ pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> boo
             return;
         }
         loop {
-            #[cfg(not(any(target_os = "netbsd", target_os = "openbsd")))]
+            #[cfg(not(any(target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly")))]
             unsafe {
                 *libc::__error() = 0;
             }
             #[cfg(target_os = "netbsd")]
             unsafe {
                 *libc::__errno() = 0;
+            }
+            #[cfg(target_os = "dragonfly")]
+            unsafe {
+                *libc::__errno_location() = 0;
             }
             let ent = unsafe { libc::readdir(dir) };
             if ent.is_null() {
@@ -3435,7 +3442,8 @@ pub fn mounts_bytes() -> Option<&'static [u8]> {
                 windows,
                 target_os = "freebsd",
                 target_os = "netbsd",
-                target_os = "openbsd"
+                target_os = "openbsd",
+                target_os = "dragonfly"
             ))]
             {
                 None
@@ -3618,7 +3626,8 @@ pub fn meminfo() -> Option<&'static MemInfo> {
                 windows,
                 target_os = "freebsd",
                 target_os = "netbsd",
-                target_os = "openbsd"
+                target_os = "openbsd",
+                target_os = "dragonfly"
             ))]
             {
                 None
@@ -3722,7 +3731,8 @@ pub fn loadavg_bytes() -> Option<&'static [u8]> {
                 darwin_like,
                 target_os = "freebsd",
                 target_os = "netbsd",
-                target_os = "openbsd"
+                target_os = "openbsd",
+                target_os = "dragonfly"
             ))]
             {
                 let mut avg = [0f64; 3];
@@ -3764,7 +3774,8 @@ pub fn cpu_online_bytes() -> Option<&'static [u8]> {
                 darwin_like,
                 target_os = "freebsd",
                 target_os = "netbsd",
-                target_os = "openbsd"
+                target_os = "openbsd",
+                target_os = "dragonfly"
             ))]
             {
                 let n = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };

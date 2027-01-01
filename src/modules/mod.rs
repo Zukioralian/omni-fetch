@@ -10,7 +10,8 @@ pub mod content;
         target_os = "android",
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     ),
     allow(dead_code)
 )]
@@ -22,7 +23,8 @@ pub mod detail;
         target_os = "android",
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     ),
     allow(dead_code)
 )]
@@ -35,7 +37,8 @@ pub mod key_labels;
         target_os = "android",
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     ),
     allow(dead_code)
 )]
@@ -47,7 +50,8 @@ pub mod network;
         target_os = "android",
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     ),
     allow(dead_code)
 )]
@@ -59,7 +63,8 @@ pub mod peripherals;
         target_os = "android",
         target_os = "freebsd",
         target_os = "netbsd",
-        target_os = "openbsd"
+        target_os = "openbsd",
+        target_os = "dragonfly"
     ),
     allow(dead_code)
 )]
@@ -71,6 +76,7 @@ pub mod system;
         target_os = "freebsd",
         target_os = "netbsd",
         target_os = "openbsd",
+        target_os = "dragonfly",
         windows
     ),
     allow(dead_code)
@@ -1456,6 +1462,71 @@ pub fn openbsd_unavailable(id: &str) -> bool {
     )
 }
 
+/// Modules with no readable DragonFly source in this backend:
+/// hardware detail behind kvm and device nodes that are not
+/// present on typical installs, desktop and peripheral data
+/// with no base-system interface, and Linux-specific sources.
+/// `host`, `bios`, `chassis`, `packages`, `swap`, `battery`
+/// and `cputemp` are implemented but stay in the list like on
+/// FreeBSD, so preset runs stay quiet when firmware, package
+/// or ACPI data is absent. An explicit `-m` selection and
+/// `--show-errors` still report them.
+#[cfg(any(target_os = "dragonfly", test))]
+pub fn dragonfly_unavailable(id: &str) -> bool {
+    matches!(
+        id,
+        "board"
+            | "bios"
+            | "chassis"
+            | "tpm"
+            | "bootmgr"
+            | "host"
+            | "packages"
+            | "terminalfont"
+            | "terminaltheme"
+            | "wmtheme"
+            | "cpucache"
+            | "cputemp"
+            | "gpu"
+            | "gpudriver"
+            | "npu"
+            | "vulkan"
+            | "opengl"
+            | "opencl"
+            | "swap"
+            | "physicaldisk"
+            | "physicalmemory"
+            | "diskio"
+            | "brightness"
+            | "battery"
+            | "poweradapter"
+            | "powerprofile"
+            | "display"
+            | "resolution"
+            | "keyboard"
+            | "mouse"
+            | "touchpad"
+            | "camera"
+            | "gamepad"
+            | "bluetooth"
+            | "bluetoothradio"
+            | "monitor"
+            | "audioserver"
+            | "sound"
+            | "netadapter"
+            | "wifi"
+            | "netio"
+            | "btrfs"
+            | "zpool"
+            | "codec"
+            | "lm"
+            | "containers"
+            | "top"
+            | "media"
+            | "player"
+    )
+}
+
 pub fn find_module(id: &str) -> Option<&'static ModuleInfo> {
     // Fast path: IDs reaching here are normally already lowercase
     // (normalised in CLI/config parsing), so a match on the string
@@ -1626,6 +1697,14 @@ mod tests {
         }
         for id in ["os", "cpu", "memory", "disk", "kernel", "uptime"] {
             assert!(!openbsd_unavailable(id), "{id}");
+        }
+        for id in [
+            "gpu", "wifi", "media", "top", "packages", "chassis", "battery",
+        ] {
+            assert!(dragonfly_unavailable(id), "{id}");
+        }
+        for id in ["os", "cpu", "memory", "disk", "kernel", "uptime"] {
+            assert!(!dragonfly_unavailable(id), "{id}");
         }
         assert_eq!(available_on_host("btrfs"), cfg!(target_os = "linux"));
         assert_eq!(available_on_host("loadavg"), cfg!(unix));
