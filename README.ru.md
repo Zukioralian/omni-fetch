@@ -90,17 +90,27 @@ cd omni-fetch
 cargo build --release
 ```
 
-На NixOS собирай из исходников. GNU-архив релиза слинкован динамически под обычный Linux, и NixOS такие бинарники не запускает. Флейка в репозитории нет, поэтому `nix develop` и `nix run` тут не сработают. Тулчейн берётся из nixpkgs:
+На NixOS используй флейк. GNU-архив релиза слинкован динамически под обычный Linux, и NixOS такие бинарники не запускает. Запуск без установки:
+
+```sh
+nix run github:Zukioralian/omni-fetch
+```
+
+Установка в пользовательский профиль:
+
+```sh
+nix profile install github:Zukioralian/omni-fetch
+```
+
+Клон также собирается из исходников. Команда `nix develop` в клоне даёт оболочку с Rust-тулчейном, а `nix build` собирает пакет:
 
 ```sh
 git clone https://github.com/Zukioralian/omni-fetch
 cd omni-fetch
-nix-shell -p cargo rustc gcc
+nix develop
 cargo build --release
 ./target/release/omni-fetch
 ```
-
-Если включены flakes, ту же оболочку даёт `nix shell nixpkgs#cargo nixpkgs#rustc nixpkgs#gcc`. Чтобы запускать программу вне клона, скопируй `target/release/omni-fetch` в каталог из `PATH`, например в `~/.local/bin`.
 
 На Android распакуй архив внутри Termux и положи бинарник в `PATH`, например `tar -xzf omni-fetch-android-aarch64.tar.gz -C $PREFIX/bin`. Строка `os` покажет версию Android и SDK level. В `host` будет маркетинговое название, если производитель его публикует, в `board` и `cpu` название SoC, `disk` покажет том `/data`, а `packages` посчитает пакеты Termux.
 
