@@ -179,10 +179,18 @@ pub fn packages() -> Collected {
     )
 }
 
+/// A pkgsrc database entry that names a package. Hidden
+/// entries and the repos and triggers directories other BSD
+/// package tools keep in the same database are not packages.
+fn is_pkgsrc_package_name(name: &[u8]) -> bool {
+    !name.starts_with(b".") && name != b"repos" && name != b"triggers"
+}
+
 /// Installed package count. IPS keeps one directory per package
-/// name under each publisher in `/var/pkg/publisher/*/pkg/`.
-/// pkgsrc installs (SmartOS, OmniOS extra) keep one directory
-/// per package in the pkg database directory. The first layout
+/// name under each publisher in `/var/pkg/publisher/*/pkg/`,
+/// with the installed version manifests inside it. pkgsrc
+/// installs (SmartOS, OmniOS extra) keep one directory per
+/// package in the pkg database directory. The first layout
 /// found wins; hidden entries are not packages.
 fn count_packages() -> Option<(u64, &'static str)> {
     let mut ips = 0u64;
@@ -193,8 +201,19 @@ fn count_packages() -> Option<(u64, &'static str)> {
         let mut pkg_path = Vec::with_capacity(publisher.len() + 5);
         pkg_path.extend_from_slice(publisher);
         pkg_path.extend_from_slice(b"/pkg");
-        let _ = utils::scan_dir_at(dirfd, &pkg_path, |name, _fd| {
-            if !name.starts_with(b".") {
+        let _ = utils::scan_dir_at_typed(dirfd, &pkg_path, |name, pkg_fd, d_type| {
+            // Only a real, non-empty directory is an installed
+            // package. Files, FIFOs, symlinks and empty stray
+            // directories in the database do not count.
+            if name.starts_with(b".") || !utils::entry_is_dir(pkg_fd, name, d_type) {
+                return;
+            }
+            let mut has_entry = false;
+            let _ = utils::scan_dir_at_while(pkg_fd, name, |_entry, _fd| {
+                has_entry = true;
+                false
+            });
+            if has_entry {
                 ips += 1;
             }
         });
@@ -209,7 +228,7 @@ fn count_packages() -> Option<(u64, &'static str)> {
     ] {
         let mut count = 0u64;
         let opened = utils::scan_dir_typed(db, |name, dirfd, d_type| {
-            if !name.starts_with(b".") && utils::entry_is_dir(dirfd, name, d_type) {
+            if is_pkgsrc_package_name(name) && utils::entry_is_dir(dirfd, name, d_type) {
                 count += 1;
             }
         });
@@ -592,7 +611,7 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
 
 #[cfg(test)]
 mod tests {
-    use super::{disk_usage, parse_release_line, swap_pages};
+    use super::{disk_usage, is_pkgsrc_package_name, parse_release_line, swap_pages};
 
     #[test]
     fn release_line_shapes() {
@@ -625,6 +644,14 @@ mod tests {
         let (_, total, _, _) = disk_usage(10, 5, 5, 0, 512).expect("nonzero fs");
         assert_eq!(total, 5120);
         assert!(disk_usage(0, 0, 0, 4096, 4096).is_none());
+    }
+
+    #[test]
+    fn pkgsrc_package_names_skip_metadata_dirs() {
+        assert!(is_pkgsrc_package_name(b"bash-5.2"));
+        assert!(!is_pkgsrc_package_name(b".hidden"));
+        assert!(!is_pkgsrc_package_name(b"repos"));
+        assert!(!is_pkgsrc_package_name(b"triggers"));
     }
 
     #[test]
