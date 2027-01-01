@@ -1,0 +1,39 @@
+# Language statistics: count the Rust implementation only.
+# Installers, tooling, CI, packaging, benchmarks, examples and docs
+# are support files, not the omni-fetch codebase itself.
+
+# Installers and helper scripts
+install.sh linguist-vendored
+install.ps1 linguist-vendored
+tools/** linguist-vendored
+*.sh linguist-vendored
+*.ps1 linguist-vendored
+*.py linguist-vendored
+
+# CI, packaging and build support
+.github/** linguist-documentation
+packaging/** linguist-vendored
+bench/** linguist-vendored
+*.c linguist-vendored
+*.ld linguist-vendored
+*.nix linguist-vendored
+flake.nix linguist-vendored
+*.yml linguist-documentation
+*.yaml linguist-documentation
+
+# Documentation, examples and data files
+docs/** linguist-documentation
+examples/** linguist-documentation
+assets/** linguist-documentation
+tests/fixtures/** linguist-documentation
+*.md linguist-documentation
+*.svg linguist-documentation
+*.txt linguist-documentation
+*.toml linguist-documentation
+
+# Generated files
+Cargo.lock linguist-generated
+omni-fetch.schema.json linguist-generated
+
+# The project itself
+*.rs linguist-language=Rust linguist-vendored=false linguist-documentation=false linguist-generated=false
