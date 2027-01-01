@@ -76,6 +76,7 @@ scoop install omni/omni-fetch
 | `omni-fetch-android-aarch64.tar.gz` | Android arm64 (Termux) |
 | `omni-fetch-ios-aarch64.tar.gz` | iOS/iPadOS arm64 (джейлбрейк) |
 | `omni-fetch-tvos-aarch64.tar.gz` | tvOS arm64 (джейлбрейк) |
+| `omni-fetch-freebsd-x86_64.tar.gz` | FreeBSD x86-64 |
 
 GNU- и musl-сборки Linux и суммы лежат там же.
 
