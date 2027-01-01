@@ -79,8 +79,33 @@ fn sysctl_u64(name: &CStr) -> Option<u64> {
     })
 }
 
+/// Sign-extend a sysctl integer of `len` bytes. Int-sized nodes
+/// such as kern.securelevel write only 4 bytes, so -1 arrives as
+/// 0xFFFF_FFFF and must not become 4294967295.
+fn decode_sysctl_i64(v: u64, len: usize) -> Option<i64> {
+    match len {
+        4 => Some(i64::from(v as u32 as i32)),
+        8 => Some(v as i64),
+        _ => None,
+    }
+}
+
 fn sysctl_i64(name: &CStr) -> Option<i64> {
-    sysctl_u64(name).map(|v| v as i64)
+    let mut v: u64 = 0;
+    let mut len = size_of::<u64>();
+    let rc = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            (&raw mut v).cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    decode_sysctl_i64(v, len)
 }
 
 // ---------------------------------------------------------------------------
@@ -471,6 +496,17 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
 
 #[cfg(test)]
 mod tests {
+    use super::decode_sysctl_i64;
+
+    #[test]
+    fn sysctl_i64_sign_extends_int_nodes() {
+        // kern.securelevel = -1 is a 4-byte c_int.
+        assert_eq!(decode_sysctl_i64(0xFFFF_FFFF, 4), Some(-1));
+        assert_eq!(decode_sysctl_i64(3, 4), Some(3));
+        assert_eq!(decode_sysctl_i64(u64::MAX, 8), Some(-1));
+        assert_eq!(decode_sysctl_i64(1, 2), None);
+    }
+
     #[test]
     fn securelevel_labels() {
         // The mapping is exercised through collect on FreeBSD;
