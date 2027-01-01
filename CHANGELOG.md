@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.8 - Unreleased
+
+### English
+
+- Haiku port (x86_64). A dedicated backend in `src/platform/haiku/` reads `os` from uname, `cpu` from the CPUID brand string, the `get_system_info` processor count and the `get_cpu_info` current frequency, `memory` and `swap` from the `get_system_info` page counters, `processes` from the used team count, `initsystem` as launch_daemon, `de` as Haiku, `wm` as app_server, and `disk` through statvfs on the boot volume with the df percentage formula. Shell, terminal, editor, locale, users, datetime, uptime, DNS, local IP, git, quote and devenv reuse the shared POSIX collectors. `packages` counts `.hpkg` files in the system and user packages directories and names pkgman as the manager. The session cache honours `XDG_CACHE_HOME`. Board, BIOS, chassis, battery, CPU temperature and load average have no plain readable source, so those rows stay empty and join the `Unavailable` row. CI gained a Haiku job that cross-checks `x86_64-unknown-haiku` with tests, building std from source because the tier 3 target has no prebuilt std.
+
+### Русский
+
+- Порт на Haiku (x86_64). Отдельный бэкенд в `src/platform/haiku/` читает `os` из uname, `cpu` из строки модели CPUID, числа процессоров `get_system_info` и текущей частоты `get_cpu_info`, `memory` и `swap` из счётчиков страниц `get_system_info`, `processes` из числа использованных команд, `initsystem` как launch_daemon, `de` как Haiku, `wm` как app_server, а `disk` через statvfs на загрузочном томе с процентом по формуле df. Shell, терминал, редактор, локаль, пользователи, дата и время, uptime, DNS, локальный IP, git, quote и devenv берут общие POSIX-коллекторы. `packages` считает файлы `.hpkg` в системном и пользовательском каталогах пакетов и называет менеджером pkgman. Кэш сессии учитывает `XDG_CACHE_HOME`. Для платы, BIOS, корпуса, батареи, температуры CPU и load average простого читаемого источника нет, эти строки остаются пустыми и попадают в строку `Unavailable`. В CI появилась Haiku-джоба с кросс-проверкой `x86_64-unknown-haiku` вместе с тестами, std собирается из исходников, потому что у таргета tier 3 готового std нет.
+
 ## 0.2.7 - Unreleased
 
 ### English
