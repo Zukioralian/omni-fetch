@@ -7,6 +7,8 @@ use std::net::IpAddr;
 /// capped so a pathological file cannot flood the row.
 fn parse_resolv(content: &str, servers: &mut Vec<String>) {
     const MAX_SERVERS: usize = 8;
+    // A UTF-8 BOM must not hide the first nameserver line.
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     for line in content.lines() {
         let line = line.split(['#', ';']).next().unwrap_or("").trim();
         let mut parts = line.split_whitespace();
@@ -108,5 +110,11 @@ mod tests {
             &mut servers,
         );
         assert_eq!(servers, ["1.1.1.1", "2606:4700:4700::1111"]);
+        let mut servers = Vec::new();
+        parse_resolv(
+            "\u{feff}nameserver 1.1.1.1\nnameserver 8.8.8.8\n",
+            &mut servers,
+        );
+        assert_eq!(servers, ["1.1.1.1", "8.8.8.8"]);
     }
 }
