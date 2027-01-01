@@ -164,7 +164,7 @@ fn rss_leader_in(snapshot: &ProcSnapshot, budget: usize) -> Option<(Leader, usiz
                 continue;
             }
             let n = read_statm(sfd as i32, &mut buf);
-            unsafe { crate::utils::raw_sys::sys_close(sfd as i64) };
+            unsafe { crate::utils::raw_sys::sys_close(sfd) };
             if n == 0 {
                 continue;
             }
@@ -192,7 +192,7 @@ fn rss_leader_in(snapshot: &ProcSnapshot, budget: usize) -> Option<(Leader, usiz
                 continue;
             }
             let cn = crate::utils::read_fd_full(cfd as i32, buf.as_mut_ptr(), buf.len());
-            unsafe { crate::utils::raw_sys::sys_close(cfd as i64) };
+            unsafe { crate::utils::raw_sys::sys_close(cfd) };
             if cn == 0 {
                 continue;
             }
