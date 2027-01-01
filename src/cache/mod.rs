@@ -333,7 +333,7 @@ fn statx_no_sync(path: &std::ffi::CStr) -> Option<StatxInfo> {
         }
         Some(StatxInfo {
             mtime_ns: sec as u64 * 1_000_000_000 + nsec as u64,
-            ino: st.st_ino,
+            ino: st.st_ino as u64,
             dev_major: (st.st_dev >> 24) as u32,
             dev_minor: (st.st_dev & 0xffffff) as u32,
             size: st.st_size as u64,

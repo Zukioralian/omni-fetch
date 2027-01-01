@@ -4,6 +4,18 @@
 use crate::utils::FastMap;
 use std::borrow::Cow;
 
+// Haiku libroot exports strftime; the libc crate does not bind it.
+#[cfg(target_os = "haiku")]
+unsafe extern "C" {
+    #[link_name = "strftime"]
+    fn haiku_strftime(
+        buf: *mut libc::c_char,
+        max: libc::size_t,
+        format: *const libc::c_char,
+        tm: *const libc::tm,
+    ) -> libc::size_t;
+}
+
 mod validate;
 
 /// Hard cap for user-controlled widths so a malformed config cannot request a
@@ -1141,7 +1153,15 @@ impl<'e> TemplateEngine<'e> {
             }
             let mut buf = [0u8; 128];
             let c_fmt = std::ffi::CString::new(fmt).unwrap_or_default();
+            #[cfg(not(target_os = "haiku"))]
             let len = libc::strftime(
+                buf.as_mut_ptr() as *mut libc::c_char,
+                buf.len(),
+                c_fmt.as_ptr(),
+                &tm,
+            );
+            #[cfg(target_os = "haiku")]
+            let len = haiku_strftime(
                 buf.as_mut_ptr() as *mut libc::c_char,
                 buf.len(),
                 c_fmt.as_ptr(),

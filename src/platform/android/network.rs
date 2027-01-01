@@ -16,7 +16,13 @@ pub fn netadapter() -> Option<(String, FastMap<String, String>)> {
             while !current.is_null() {
                 let ifa = &*current;
                 let flags = ifa.ifa_flags as i32;
-                if (flags & libc::IFF_RUNNING) != 0
+                // Haiku has no IFF_RUNNING; IFF_LINK is its
+                // has-link flag.
+                #[cfg(not(target_os = "haiku"))]
+                let is_running = (flags & libc::IFF_RUNNING) != 0;
+                #[cfg(target_os = "haiku")]
+                let is_running = (flags & libc::IFF_LINK) != 0;
+                if is_running
                     && (flags & libc::IFF_LOOPBACK) == 0
                     && !ifa.ifa_addr.is_null()
                     && !ifa.ifa_name.is_null()
