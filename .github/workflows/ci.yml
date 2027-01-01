@@ -409,8 +409,10 @@ jobs:
           fi
 
   freebsd:
-    name: FreeBSD x86_64 (cross check)
+    name: FreeBSD x86_64
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -418,9 +420,81 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
           rustup target add x86_64-unknown-freebsd --toolchain stable
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang lld xz-utils
 
       - name: Check
         run: cargo +stable check --locked --tests --target x86_64-unknown-freebsd
+
+      # Linking needs the FreeBSD system libraries (libc, libthr,
+      # libkvm and friends), which no Linux runner ships. Pull just
+      # those files out of the official 15.2 base archive and use
+      # the result as a clang sysroot. The binary then needs only
+      # base system libraries at runtime.
+      - name: Fetch FreeBSD sysroot
+        run: |
+          mkdir -p sysroot
+          curl -fsSL https://download.freebsd.org/releases/amd64/15.2-RELEASE/base.txz | tar -xJf - -C sysroot \
+            ./lib/libc.so.7 ./lib/libthr.so.3 ./lib/libm.so.5 ./lib/libutil.so.10 \
+            ./lib/libkvm.so.7 ./lib/libdevstat.so.7 ./lib/librt.so.1 \
+            ./lib/libelf.so.2 ./lib/libssp.so.0 ./lib/libz.so.6 ./lib/libgcc_s.so.1 \
+            ./usr/lib/crt1.o ./usr/lib/Scrt1.o ./usr/lib/crti.o ./usr/lib/crtn.o \
+            ./usr/lib/crtbegin.o ./usr/lib/crtbeginS.o ./usr/lib/crtend.o ./usr/lib/crtendS.o \
+            ./usr/lib/libc.so ./usr/lib/libc_nonshared.a ./usr/lib/libthr.so \
+            ./usr/lib/libm.so ./usr/lib/libutil.so ./usr/lib/libkvm.so \
+            ./usr/lib/libmemstat.so ./usr/lib/libmemstat.so.3 \
+            ./usr/lib/libprocstat.so ./usr/lib/libprocstat.so.1 \
+            ./usr/lib/libdevstat.so ./usr/lib/libexecinfo.so ./usr/lib/libexecinfo.so.1 \
+            ./usr/lib/librt.so ./usr/lib/libpthread.so ./usr/lib/libgcc_s.so \
+            ./usr/lib/libelf.so ./usr/lib/libssp.so ./usr/lib/libz.so \
+            ./libexec/ld-elf.so.1
+          printf '#!/bin/sh\nexec clang --target=x86_64-unknown-freebsd15.2 --sysroot=%s/sysroot -fuse-ld=lld "$@"\n' "$PWD" > freebsd-cc
+          chmod +x freebsd-cc
+
+      - name: Build release binary
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_FREEBSD_LINKER: ${{ github.workspace }}/freebsd-cc
+        run: |
+          cargo +stable build --locked --release --target x86_64-unknown-freebsd
+          bin="target/x86_64-unknown-freebsd/release/omni-fetch"
+          file "$bin"
+          file "$bin" | grep -q "FreeBSD"
+
+      - name: Package
+        run: |
+          artifact="omni-fetch-freebsd-x86_64.tar.gz"
+          mkdir -p dist
+          cp "target/x86_64-unknown-freebsd/release/omni-fetch" dist/omni-fetch
+          tar -C dist -czf "$artifact" omni-fetch
+          sha256sum "$artifact" > "$artifact.sha256"
+          rm dist/omni-fetch
+          ls -lh "$artifact" "$artifact.sha256"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: freebsd-x86_64
+          path: |
+            omni-fetch-freebsd-x86_64.tar.gz
+            omni-fetch-freebsd-x86_64.tar.gz.sha256
+          if-no-files-found: error
+
+      # The release job does not wait for FreeBSD: on a tag, upload
+      # straight into the release as soon as the archive exists,
+      # creating the release if the release job has not run yet.
+      - name: Upload to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          artifact="omni-fetch-freebsd-x86_64.tar.gz"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$artifact" "$artifact.sha256" --clobber
+          else
+            gh release create "$TAG" "$artifact" "$artifact.sha256" --title "$TAG" --notes-file CHANGELOG.md || \
+              gh release upload "$TAG" "$artifact" "$artifact.sha256" --clobber
+          fi
 
   build:
     name: ${{ matrix.name }}
