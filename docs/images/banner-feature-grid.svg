@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="430" viewBox="0 0 1200 430" role="img" aria-labelledby="title description">
   <title id="title">omni-fetch</title>
-  <desc id="description">omni-fetch feature grid: system info with 89 modules, Linux macOS Windows Android and iOS platforms, presets and themes, JSON and export output. Version 0.2.2.</desc>
+  <desc id="description">omni-fetch feature grid: system info with 89 modules, Linux macOS Windows Android, iOS and BSD platforms, presets and themes, JSON and export output. Version 0.2.6.</desc>
   <defs>
     <linearGradient id="title-gradient" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0" stop-color="#ffffff"/>
@@ -12,7 +12,7 @@
   <rect width="1200" height="430" rx="38" fill="#0b0b0b"/>
 
   <text x="64" y="86" font-family="Noto Sans, sans-serif" font-size="52" font-weight="800" letter-spacing="-1.5" fill="url(#title-gradient)">omni-fetch</text>
-  <text x="1136" y="82" text-anchor="end" font-family="Noto Sans, sans-serif" font-size="15" font-weight="700" letter-spacing="3.2" fill="#8a8a8a">SYSTEM FETCHER · v0.2.2</text>
+  <text x="1136" y="82" text-anchor="end" font-family="Noto Sans, sans-serif" font-size="15" font-weight="700" letter-spacing="3.2" fill="#8a8a8a">SYSTEM FETCHER · v0.2.6</text>
 
   <g font-family="Noto Sans, sans-serif">
     <!-- System info -->
@@ -35,9 +35,9 @@
       <circle cx="50" cy="59" r="2.4" fill="#d4d4d4"/>
       <text x="24" y="122" font-size="23" font-weight="800" fill="#ffffff">Platforms</text>
       <text x="24" y="154" font-size="16" fill="#8a8a8a">Linux, macOS, Windows,</text>
-      <text x="24" y="178" font-size="16" fill="#8a8a8a">Android and iOS ports.</text>
+      <text x="24" y="178" font-size="16" fill="#8a8a8a">Android, iOS and BSD ports.</text>
       <rect x="24" y="196" width="86" height="30" rx="15" fill="#141414"/>
-      <text x="67" y="216" text-anchor="middle" font-size="14" font-weight="700" fill="#d4d4d4">v0.2.2</text>
+      <text x="67" y="216" text-anchor="middle" font-size="14" font-weight="700" fill="#d4d4d4">v0.2.6</text>
     </g>
 
     <!-- Presets and themes -->
