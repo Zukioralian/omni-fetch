@@ -84,10 +84,10 @@ fn cache_dir() -> &'static str {
 fn cache_dir() -> &'static str {
     CACHE_DIR
 }
-/// FreeBSD honours `XDG_CACHE_HOME` (absolute paths only, per the
-/// XDG spec) and falls back to `/tmp/omni-fetch`, the historical
-/// fixed path, when it is unset or relative.
-#[cfg(target_os = "freebsd")]
+/// FreeBSD and NetBSD honour `XDG_CACHE_HOME` (absolute paths
+/// only, per the XDG spec) and fall back to `/tmp/omni-fetch`, the
+/// historical fixed path, when it is unset or relative.
+#[cfg(any(target_os = "freebsd", target_os = "netbsd"))]
 fn cache_dir() -> &'static str {
     static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
@@ -96,7 +96,7 @@ fn cache_dir() -> &'static str {
         cache_dir_from_xdg(xdg)
     })
 }
-#[cfg(any(target_os = "freebsd", test))]
+#[cfg(any(target_os = "freebsd", target_os = "netbsd", test))]
 fn cache_dir_from_xdg(xdg_cache_home: Option<&str>) -> String {
     match xdg_cache_home {
         Some(dir) if dir.starts_with('/') => {
@@ -292,7 +292,12 @@ fn statx_no_sync(path: &std::ffi::CStr) -> Option<StatxInfo> {
         let _ = path;
         None
     }
-    #[cfg(any(darwin_like, target_os = "android", target_os = "freebsd"))]
+    #[cfg(any(
+        darwin_like,
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd"
+    ))]
     {
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
         let rc = unsafe { libc::fstatat(AT_FDCWD, path.as_ptr(), &mut st, 0) };
@@ -300,7 +305,10 @@ fn statx_no_sync(path: &std::ffi::CStr) -> Option<StatxInfo> {
             return None;
         }
         let sec = st.st_mtime;
+        #[cfg(not(target_os = "netbsd"))]
         let nsec = st.st_mtime_nsec;
+        #[cfg(target_os = "netbsd")]
+        let nsec = st.st_mtimensec;
         if sec < 0 || nsec >= 1_000_000_000 {
             return None;
         }

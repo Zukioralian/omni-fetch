@@ -781,11 +781,25 @@ pub mod raw_sys {
 
     /// # Safety
     /// `path` must be NUL-terminated; `buf` must point to a writable `statfs`.
-    #[cfg(not(all(linux_like, target_arch = "x86_64")))]
+    #[cfg(all(
+        not(all(linux_like, target_arch = "x86_64")),
+        not(target_os = "netbsd")
+    ))]
     #[inline(always)]
     #[cfg(unix)]
     pub unsafe fn sys_statfs(path: *const u8, buf: *mut libc::statfs) -> i32 {
         unsafe { libc::statfs(path as *const libc::c_char, buf) }
+    }
+
+    /// NetBSD has no `statfs` in libc; `statvfs` carries the same
+    /// block counters under the same field names.
+    ///
+    /// # Safety
+    /// `path` must be NUL-terminated; `buf` must point to a writable `statvfs`.
+    #[cfg(target_os = "netbsd")]
+    #[inline(always)]
+    pub unsafe fn sys_statfs(path: *const u8, buf: *mut libc::statvfs) -> i32 {
+        unsafe { libc::statvfs(path as *const libc::c_char, buf) }
     }
 
     /// # Safety
@@ -1574,7 +1588,7 @@ pub fn boot_epoch_ns() -> i64 {
             + (realtime.tv_nsec as i128 - boottime.tv_nsec as i128);
         diff_ns.clamp(i64::MIN as i128, i64::MAX as i128) as i64
     }
-    #[cfg(any(darwin_like, target_os = "freebsd"))]
+    #[cfg(any(darwin_like, target_os = "freebsd", target_os = "netbsd"))]
     {
         let mut tv = libc::timeval {
             tv_sec: 0,
@@ -1627,7 +1641,7 @@ pub fn get_uptime() -> Option<u64> {
             None
         }
     }
-    #[cfg(any(darwin_like, target_os = "freebsd"))]
+    #[cfg(any(darwin_like, target_os = "freebsd", target_os = "netbsd"))]
     {
         let boot = boot_epoch_ns();
         if boot == 0 {
@@ -2087,7 +2101,7 @@ pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> boo
             }
         }
     }
-    #[cfg(any(darwin_like, target_os = "freebsd"))]
+    #[cfg(any(darwin_like, target_os = "freebsd", target_os = "netbsd"))]
     {
         let dup = unsafe { libc::dup(fd) };
         if dup < 0 {
@@ -2099,8 +2113,13 @@ pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> boo
             return;
         }
         loop {
+            #[cfg(not(target_os = "netbsd"))]
             unsafe {
                 *libc::__error() = 0;
+            }
+            #[cfg(target_os = "netbsd")]
+            unsafe {
+                *libc::__errno() = 0;
             }
             let ent = unsafe { libc::readdir(dir) };
             if ent.is_null() {
@@ -3275,7 +3294,7 @@ pub fn mounts_bytes() -> Option<&'static [u8]> {
                     _ => read_to_string("/proc/mounts").map(|s| s.into_bytes().into_boxed_slice()),
                 }
             }
-            #[cfg(any(windows, target_os = "freebsd"))]
+            #[cfg(any(windows, target_os = "freebsd", target_os = "netbsd"))]
             {
                 None
             }
@@ -3453,7 +3472,7 @@ pub fn meminfo() -> Option<&'static MemInfo> {
                 }
                 Some(info)
             }
-            #[cfg(any(windows, target_os = "freebsd"))]
+            #[cfg(any(windows, target_os = "freebsd", target_os = "netbsd"))]
             {
                 None
             }
@@ -3552,7 +3571,7 @@ pub fn loadavg_bytes() -> Option<&'static [u8]> {
     static CACHE: std::sync::OnceLock<Option<Box<[u8]>>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            #[cfg(any(darwin_like, target_os = "freebsd"))]
+            #[cfg(any(darwin_like, target_os = "freebsd", target_os = "netbsd"))]
             {
                 let mut avg = [0f64; 3];
                 let n = unsafe { libc::getloadavg(avg.as_mut_ptr(), 3) };
@@ -3589,7 +3608,7 @@ pub fn cpu_online_bytes() -> Option<&'static [u8]> {
     static CACHE: std::sync::OnceLock<Option<Box<[u8]>>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            #[cfg(any(darwin_like, target_os = "freebsd"))]
+            #[cfg(any(darwin_like, target_os = "freebsd", target_os = "netbsd"))]
             {
                 let n = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
                 if n <= 0 {

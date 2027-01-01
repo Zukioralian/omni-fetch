@@ -1,5 +1,10 @@
 use super::*;
 
+#[cfg(not(target_os = "netbsd"))]
+type Statfs = libc::statfs;
+#[cfg(target_os = "netbsd")]
+type Statfs = libc::statvfs;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiskUsage {
     pub used: u64,
@@ -24,8 +29,12 @@ pub(super) fn statfs_usage(path: &str) -> Option<DiskUsage> {
     #[cfg(unix)]
     {
         let c_path = std::ffi::CString::new(path).ok()?;
-        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
-        if unsafe { libc::statfs(c_path.as_ptr(), &mut st) } != 0 {
+        let mut st: Statfs = unsafe { std::mem::zeroed() };
+        #[cfg(not(target_os = "netbsd"))]
+        let rc = unsafe { libc::statfs(c_path.as_ptr(), &mut st) };
+        #[cfg(target_os = "netbsd")]
+        let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut st) };
+        if rc != 0 {
             return None;
         }
         #[cfg(linux_like)]
