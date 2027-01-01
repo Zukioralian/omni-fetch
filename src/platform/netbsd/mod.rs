@@ -552,11 +552,43 @@ fn swap() -> Collected {
     )
 }
 
+/// Byte counts and the df percentage from raw statvfs fields.
+/// The f_blocks/f_bfree/f_bavail counters are measured in
+/// f_frsize units, not f_bsize: on FFSv2 f_bsize is the file
+/// system block size (32768) and f_frsize the fragment size
+/// (4096), so multiplying by f_bsize inflates every count
+/// eightfold. f_frsize can be zero on some file systems, where
+/// f_bsize is the only unit left. The percentage follows df,
+/// used / (used + available), so reserved blocks count against
+/// the user the same way df reports them.
+fn disk_usage(
+    f_blocks: u64,
+    f_bfree: u64,
+    f_bavail: u64,
+    f_frsize: u64,
+    f_bsize: u64,
+) -> Option<(u64, u64, u64, f64)> {
+    let unit = if f_frsize > 0 { f_frsize } else { f_bsize };
+    let total = f_blocks.checked_mul(unit)?;
+    if total == 0 {
+        return None;
+    }
+    let free = f_bfree.saturating_mul(unit);
+    let avail = f_bavail.saturating_mul(unit);
+    let used = total.saturating_sub(free);
+    let denom = used.saturating_add(avail);
+    let pct = if denom > 0 {
+        used as f64 * 100.0 / denom as f64
+    } else {
+        0.0
+    };
+    Some((used, total, avail, pct))
+}
+
 fn disk(ctx: &CollectContext<'_>) -> Collected {
     // Root filesystem through statvfs (NetBSD libc has no
     // statfs); extra folders from the config are statvfs'ed the
-    // same way and appended. f_bsize is the block size the
-    // f_blocks/f_bfree/f_bavail counters are measured in.
+    // same way and appended.
     let mut parts: Vec<String> = Vec::new();
     let mut vars = FastMap::with_capacity(8);
     let mut folders: Vec<&str> = vec!["/"];
@@ -573,15 +605,15 @@ fn disk(ctx: &CollectContext<'_>) -> Collected {
         if unsafe { libc::statvfs(cpath.as_ptr(), &mut st) } != 0 {
             continue;
         }
-        let block = u64::try_from(st.f_bsize).unwrap_or(0);
-        let total = u64::try_from(st.f_blocks).unwrap_or(0) * block;
-        if total == 0 {
+        let Some((used, total, avail, pct)) = disk_usage(
+            st.f_blocks,
+            st.f_bfree,
+            st.f_bavail,
+            st.f_frsize,
+            st.f_bsize,
+        ) else {
             continue;
-        }
-        let free = u64::try_from(st.f_bfree).unwrap_or(0) * block;
-        let avail = u64::try_from(st.f_bavail).unwrap_or(0) * block;
-        let used = total.saturating_sub(free);
-        let pct = used as f64 * 100.0 / total as f64;
+        };
         let used_fmt = utils::format_bytes(used);
         let total_fmt = utils::format_bytes(total);
         parts.push(format!("{used_fmt} / {total_fmt} ({pct:.0}%) - {folder}"));
@@ -682,9 +714,33 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
 #[cfg(test)]
 mod tests {
     use super::{
-        bios_date_display, bios_display, decode_sysctl_i64, pages_to_bytes, parse_uvmexp,
-        securelevel_label,
+        bios_date_display, bios_display, decode_sysctl_i64, disk_usage, pages_to_bytes,
+        parse_uvmexp, securelevel_label,
     };
+
+    #[test]
+    fn disk_counts_use_frsize_not_bsize() {
+        // FFSv2 as in the live test: f_bsize 32768, f_frsize
+        // 4096, df -k reported 1600600 used of 16115150 total
+        // 1K blocks. In 4096-byte fragments that is 400150 used
+        // of 4028787, with the rest free and available.
+        let (used, total, avail, pct) =
+            disk_usage(4_028_787, 3_628_637, 3_628_637, 4096, 32768).expect("nonzero fs");
+        assert_eq!(total, 4_028_787 * 4096);
+        assert_eq!(used, 400_150 * 4096);
+        assert_eq!(avail, 3_628_637 * 4096);
+        assert!((pct - 9.93).abs() < 0.01, "pct {pct}");
+        // Reserved blocks: df divides by used + available, so a
+        // file system with free-but-reserved space reads fuller
+        // than used / total.
+        let (_, _, _, pct) = disk_usage(100, 50, 40, 4096, 4096).expect("nonzero fs");
+        assert!((pct - 55.56).abs() < 0.01, "pct {pct}");
+        // No fragment size: fall back to f_bsize. Empty file
+        // system: no row.
+        let (_, total, _, _) = disk_usage(10, 5, 5, 0, 512).expect("nonzero fs");
+        assert_eq!(total, 5120);
+        assert!(disk_usage(0, 0, 0, 4096, 4096).is_none());
+    }
 
     #[test]
     fn sysctl_i64_sign_extends_int_nodes() {
