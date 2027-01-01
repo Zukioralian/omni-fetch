@@ -262,6 +262,10 @@ fn read_logo_file(path: &Path) -> Option<Logo> {
     // a stray FIFO in the logo directory must not hang the run.
     let data = crate::utils::read_regular_file_capped(path, MAX_LOGO_FILE_BYTES).ok()?;
     let content = String::from_utf8(data).ok()?;
+    let content = content
+        .strip_prefix('\u{feff}')
+        .map(str::to_string)
+        .unwrap_or(content);
     Logo::from_text(Cow::Owned(content))
 }
 
@@ -308,7 +312,8 @@ pub fn load_logo_file(path: &Path) -> Result<Logo, String> {
         })?;
     let content = String::from_utf8(data)
         .map_err(|_| format!("logo file {} is not valid UTF-8", path.display()))?;
-    let cleaned = strip_escapes(&content);
+    let content = content.strip_prefix('\u{feff}').unwrap_or(&content);
+    let cleaned = strip_escapes(content);
     let logo = Logo::from_text(Cow::Owned(cleaned))
         .ok_or_else(|| format!("logo file {} has no non-blank lines", path.display()))?;
     if logo.line_count > MAX_LOGO_FILE_LINES {
@@ -676,6 +681,10 @@ mod tests {
         let mut out = String::new();
         push_colorized(&mut out, line, "");
         assert_eq!(out, "$99 lone $ $$ INJ");
+        // A UTF-8 BOM is not part of the art.
+        std::fs::write(&file, "\u{feff}art\n").unwrap();
+        let logo = load_logo_file(&file).expect("custom art");
+        assert_eq!(logo.lines().collect::<Vec<_>>(), ["art"]);
         assert!(load_logo_file(&dir.join("missing.txt")).is_err());
         std::fs::write(&file, "  \n\n").unwrap();
         assert!(load_logo_file(&file).is_err());

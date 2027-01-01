@@ -736,6 +736,8 @@ enum Setting<'a> {
 }
 
 fn parse_content(content: &str, mut cfg: Option<&mut Config>, mut checker: Option<&mut Checker>) {
+    // A UTF-8 BOM from a Windows editor is not part of the first key.
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     let mut section = "";
     // Last valid `[bar] yellow_at` / `red_at` with its line, for the
     // yellow < red cross-check after the whole file is parsed (the
@@ -1932,6 +1934,13 @@ mod tests {
             "{:?}",
             cfg.diagnostics
         );
+    }
+
+    #[test]
+    fn utf8_bom_before_first_key_is_ignored() {
+        let cfg = Config::parse("\u{feff}modules = [os]\ncolor = false\n");
+        assert!(cfg.diagnostics.is_empty(), "{:?}", cfg.diagnostics);
+        assert!(!cfg.color);
     }
 
     #[test]
