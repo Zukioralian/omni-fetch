@@ -224,12 +224,16 @@ pub fn packages() -> Collected {
 }
 
 /// Installed package count: one directory per package in
-/// /var/db/pkg, the pkg_add database. Hidden entries are not
-/// packages.
+/// /var/db/pkg, the pkg_add database. Hidden entries and the
+/// repos and triggers directories are not packages.
 fn count_pkg_database() -> Option<u64> {
     let mut count = 0u64;
     let opened = utils::scan_dir_typed(c"/var/db/pkg", |name, dirfd, d_type| {
-        if !name.starts_with(b".") && utils::entry_is_dir(dirfd, name, d_type) {
+        if !name.starts_with(b".")
+            && name != b"repos"
+            && name != b"triggers"
+            && utils::entry_is_dir(dirfd, name, d_type)
+        {
             count += 1;
         }
     });
@@ -286,12 +290,11 @@ fn cpu() -> Collected {
 }
 
 /// The leading fields of `struct uvmexp`, exported by
-/// vm.uvmexp. Every field is int, in this order: pagesize,
-/// pagemask, pageshift, npages, free, active, inactive, paging,
-/// wired, zeropages, reserve_pagedaemon, reserve_kernel,
-/// freemin, freetarg, inactarg, wiredmax, nswapdev, swpages,
-/// swpginuse, swpgonly, then counters this backend does not
-/// read.
+/// vm.uvmexp. Every field is int. OpenBSD inserts percpucaches,
+/// vnodepages and vtextpages after reserve_kernel, and anonmin,
+/// vtextmin, vnodemin, anonminpct, vtextminpct and vnodeminpct
+/// before nswapdev, so swpages sits at index 26 and swpginuse
+/// at 27. The NetBSD layout puts them at 17 and 18.
 #[derive(Clone, Copy, Default)]
 struct UvmExp {
     pagesize: i32,
@@ -303,7 +306,7 @@ struct UvmExp {
 }
 
 fn parse_uvmexp(fields: &[i32]) -> Option<UvmExp> {
-    if fields.len() < 20 || fields[0] <= 0 {
+    if fields.len() < 28 || fields[0] <= 0 {
         return None;
     }
     Some(UvmExp {
@@ -311,8 +314,8 @@ fn parse_uvmexp(fields: &[i32]) -> Option<UvmExp> {
         npages: fields[3],
         free: fields[4],
         inactive: fields[6],
-        swpages: fields[17],
-        swpginuse: fields[18],
+        swpages: fields[26],
+        swpginuse: fields[27],
     })
 }
 
@@ -610,13 +613,13 @@ mod tests {
 
     #[test]
     fn uvmexp_field_offsets() {
-        let mut fields = [0i32; 24];
+        let mut fields = [0i32; 32];
         fields[0] = 4096;
         fields[3] = 2_000_000;
         fields[4] = 500_000;
         fields[6] = 300_000;
-        fields[17] = 1_000_000;
-        fields[18] = 12_345;
+        fields[26] = 1_000_000;
+        fields[27] = 12_345;
         let exp = parse_uvmexp(&fields).expect("full struct parses");
         assert_eq!(exp.pagesize, 4096);
         assert_eq!(exp.npages, 2_000_000);
@@ -629,7 +632,7 @@ mod tests {
             800_000 * 4096
         );
         assert!(parse_uvmexp(&fields[..10]).is_none());
-        assert!(parse_uvmexp(&[0i32; 24]).is_none());
+        assert!(parse_uvmexp(&[0i32; 32]).is_none());
         assert_eq!(pages_to_bytes(-5, 4096), 0);
     }
     #[test]
@@ -646,7 +649,7 @@ mod tests {
 
     #[test]
     fn uvmexp_rejects_short_and_degenerate() {
-        assert!(parse_uvmexp(&[0i32; 24]).is_none());
+        assert!(parse_uvmexp(&[0i32; 32]).is_none());
         assert!(parse_uvmexp(&[4096i32; 10]).is_none());
         assert!(parse_uvmexp(&[]).is_none());
     }
