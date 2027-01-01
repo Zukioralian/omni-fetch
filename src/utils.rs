@@ -1551,6 +1551,34 @@ unsafe extern "system" {
     fn GetTickCount64() -> u64;
 }
 
+/// Path of the running executable. On OpenBSD this avoids
+/// std::env::current_exe: the std implementation unwraps a
+/// division of the KERN_PROC_ARGV buffer size and aborts the
+/// process when that size is not a multiple of the pointer
+/// size. argv[0] plus a PATH search covers the same uses.
+pub fn exe_path() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "openbsd")]
+    {
+        let argv0 = std::env::args_os().next()?;
+        let path = std::path::PathBuf::from(&argv0);
+        if path.components().count() > 1 {
+            return Some(path);
+        }
+        let dirs = std::env::var_os("PATH")?;
+        for dir in std::env::split_paths(&dirs) {
+            let candidate = dir.join(&path);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+    #[cfg(not(target_os = "openbsd"))]
+    {
+        std::env::current_exe().ok()
+    }
+}
+
 /// Unix time at which this boot started, in nanoseconds. 0 when unknown.
 pub fn boot_epoch_ns() -> i64 {
     #[cfg(linux_like)]
