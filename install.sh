@@ -194,6 +194,7 @@ else
         Linux/x86_64|Linux/amd64)    TARGET="x86_64-unknown-linux-musl" ;;
         Linux/aarch64|Linux/arm64)   TARGET="aarch64-unknown-linux-musl" ;;
         Darwin/x86_64)               TARGET="x86_64-apple-darwin" ;;
+        FreeBSD/amd64|FreeBSD/x86_64) TARGET="x86_64-unknown-freebsd" ;;
         Darwin/arm64)                TARGET="aarch64-apple-darwin" ;;
     esac
 fi
@@ -222,6 +223,7 @@ install_release() { # project
         aarch64-apple-darwin)       _asset="omni-fetch-macos-aarch64.tar.gz" ;;
         x86_64-apple-darwin)        _asset="omni-fetch-macos-x86_64.tar.gz" ;;
         aarch64-linux-android)      _asset="omni-fetch-android-aarch64.tar.gz" ;;
+        x86_64-unknown-freebsd)     _asset="omni-fetch-freebsd-x86_64.tar.gz" ;;
         *)
             err "omni-fetch: no release archive for $TARGET, try --from-source or --from-crates"
             return 1
