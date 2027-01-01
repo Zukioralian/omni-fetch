@@ -68,7 +68,7 @@ use std::path::Path;
 
 #[cfg(target_os = "linux")]
 const CACHE_DIR: &str = "/dev/shm/omni-fetch";
-#[cfg(any(darwin_like, target_os = "freebsd"))]
+#[cfg(darwin_like)]
 const CACHE_DIR: &str = "/tmp/omni-fetch";
 #[cfg(windows)]
 fn cache_dir() -> &'static str {
@@ -80,9 +80,30 @@ fn cache_dir() -> &'static str {
         format!("{temp}\\omni-fetch")
     })
 }
-#[cfg(any(target_os = "linux", darwin_like, target_os = "freebsd"))]
+#[cfg(any(target_os = "linux", darwin_like))]
 fn cache_dir() -> &'static str {
     CACHE_DIR
+}
+/// FreeBSD honours `XDG_CACHE_HOME` (absolute paths only, per the
+/// XDG spec) and falls back to `/tmp/omni-fetch`, the historical
+/// fixed path, when it is unset or relative.
+#[cfg(target_os = "freebsd")]
+fn cache_dir() -> &'static str {
+    static DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let xdg = crate::utils::xdg_dir_bytes(c"XDG_CACHE_HOME")
+            .and_then(|bytes| std::str::from_utf8(bytes).ok());
+        cache_dir_from_xdg(xdg)
+    })
+}
+#[cfg(any(target_os = "freebsd", test))]
+fn cache_dir_from_xdg(xdg_cache_home: Option<&str>) -> String {
+    match xdg_cache_home {
+        Some(dir) if dir.starts_with('/') => {
+            format!("{}/omni-fetch", dir.trim_end_matches('/'))
+        }
+        _ => "/tmp/omni-fetch".to_string(),
+    }
 }
 /// Android has no /dev/shm and no XDG dirs by default. In Termux the
 /// cache lives under `$PREFIX/tmp`; otherwise `$HOME/.cache`, with
@@ -1492,6 +1513,21 @@ mod tests {
         };
         mgr.slots = wanted.iter().map(|id| mgr.find_record(id)).collect();
         mgr
+    }
+
+    #[test]
+    fn xdg_cache_home_honoured_when_absolute() {
+        assert_eq!(
+            super::cache_dir_from_xdg(Some("/home/u/.cache")),
+            "/home/u/.cache/omni-fetch"
+        );
+        assert_eq!(
+            super::cache_dir_from_xdg(Some("/home/u/.cache/")),
+            "/home/u/.cache/omni-fetch"
+        );
+        // Relative or unset keeps the historical fixed path.
+        assert_eq!(super::cache_dir_from_xdg(Some("rel/cache")), "/tmp/omni-fetch");
+        assert_eq!(super::cache_dir_from_xdg(None), "/tmp/omni-fetch");
     }
 
     #[test]
