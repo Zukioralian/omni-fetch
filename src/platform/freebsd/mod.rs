@@ -220,12 +220,27 @@ pub fn packages() -> Collected {
 /// None otherwise instead of a wrong number.
 fn count_pkg_database() -> Option<u64> {
     let mut count = 0u64;
-    let opened = utils::scan_dir(c"/var/db/pkg", |name, _| {
-        if name != b"repos" && !name.ends_with(b".sqlite") {
+    let mut has_sqlite = false;
+    let opened = utils::scan_dir_typed(c"/var/db/pkg", |name, dirfd, d_type| {
+        if name == b"local.sqlite" {
+            has_sqlite = true;
+            return;
+        }
+        // Old pkgng layout: one directory per package. Files
+        // (local.sqlite-wal, -shm and friends) and the repos /
+        // triggers directories are not packages.
+        if name != b"repos"
+            && name != b"triggers"
+            && utils::entry_is_dir(dirfd, name, d_type)
+        {
             count += 1;
         }
     });
-    if !opened || count == 0 {
+    // The SQLite database is authoritative on modern pkg; its
+    // row count is not readable without a SQLite parser, so
+    // report unavailable instead of counting directory entries
+    // such as triggers as one package.
+    if !opened || has_sqlite || count == 0 {
         return None;
     }
     Some(count)
