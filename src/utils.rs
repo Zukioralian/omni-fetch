@@ -226,6 +226,31 @@ mod tests {
         assert_eq!(sanitize_external_text("  plain text  "), "plain text");
         assert_eq!(sanitize_external_text("Київ — 20°C"), "Київ — 20°C");
         assert_eq!(sanitize_external_text("\x1b[?25l"), "");
+        // String sequences lose their whole payload, and the text
+        // after ST survives intact.
+        assert_eq!(
+            sanitize_external_text("\x1b_Ga=T,f=100;QUFBAFE\x1b\\SAFE"),
+            "SAFE"
+        );
+        assert_eq!(sanitize_external_text("\x1bPz$rg\x1b\\name"), "name");
+        assert_eq!(sanitize_external_text("\x1b^hidden\x1b\\name"), "name");
+        assert_eq!(sanitize_external_text("\x1bXhidden\x1b\\name"), "name");
+        assert_eq!(sanitize_external_text("\x1b_Gunterminated"), "");
+        // 8-bit C1 introducers: CSI, OSC and APC payloads go too.
+        assert_eq!(sanitize_external_text("\u{9b}31mC1RED\u{9b}0m"), "C1RED");
+        assert_eq!(
+            sanitize_external_text("\u{9d}8;;http://evil\u{9c}CLICK"),
+            "CLICK"
+        );
+        assert_eq!(
+            sanitize_external_text("\u{9d}8;;http://evil\x07CLICK"),
+            "CLICK"
+        );
+        assert_eq!(
+            sanitize_external_text("\u{9f}Ga=T,f=100;QUFBAFE\u{9c}SAFE"),
+            "SAFE"
+        );
+        assert_eq!(sanitize_external_text("a\u{9c}b"), "ab");
     }
 
     #[test]
@@ -353,11 +378,30 @@ pub fn find_byte(bytes: &[u8], needle: u8) -> Option<usize> {
     bytes.iter().position(|&b| b == needle)
 }
 
+/// Index just past a string sequence payload starting at `i`:
+/// APC, DCS, PM and SOS run until ST (ESC backslash, or the C1
+/// form U+009C in UTF-8 as C2 9C); OSC also ends at BEL. An
+/// unterminated payload runs to the end, so no payload remnant
+/// leaks into display text.
+fn skip_string_payload(bytes: &[u8], mut i: usize, bel_ends: bool) -> usize {
+    let len = bytes.len();
+    while i < len {
+        match bytes[i] {
+            0x07 if bel_ends => return i + 1,
+            0x1B if i + 1 < len && bytes[i + 1] == b'\\' => return i + 2,
+            0xC2 if i + 1 < len && bytes[i + 1] == 0x9C => return i + 2,
+            _ => i += 1,
+        }
+    }
+    i
+}
+
 /// Returns the index just past the ANSI escape sequence starting at
 /// `bytes[i]` (which must be `ESC`), or `i` unchanged when it is not.
 /// The single implementation shared by the renderer's width scan and the
-/// HTML/SVG export stripper. OSC sequences end at BEL or ST (`ESC \`);
-/// after ST nothing further is consumed.
+/// HTML/SVG export stripper. OSC sequences end at BEL or ST; the
+/// string sequences APC (ESC _), DCS (ESC P), PM (ESC ^) and SOS
+/// (ESC X) end at ST. After ST nothing further is consumed.
 #[inline(always)]
 pub fn skip_ansi(bytes: &[u8], mut i: usize) -> usize {
     let len = bytes.len();
@@ -379,17 +423,16 @@ pub fn skip_ansi(bytes: &[u8], mut i: usize) -> usize {
                 i += 1;
             }
         }
-        b']' => {
-            // OSC: ESC ] ... BEL or ST
-            i += 1;
-            while i < len && bytes[i] != 0x07 {
-                if bytes[i] == 0x1B && i + 1 < len && bytes[i + 1] == b'\\' {
-                    return i + 2;
-                }
+        b']' => return skip_string_payload(bytes, i + 1, true),
+        b'_' | b'P' | b'^' | b'X' => return skip_string_payload(bytes, i + 1, false),
+        0x20..=0x2F => {
+            // Escape with intermediate bytes (charset selects and
+            // friends): ESC ( B, ESC # 8, ESC % G.
+            while i < len && (0x20..=0x2F).contains(&bytes[i]) {
                 i += 1;
             }
-            if i < len {
-                i += 1; // BEL
+            if i < len && (0x30..=0x7E).contains(&bytes[i]) {
+                i += 1;
             }
         }
         b if b < 0x80 => {
@@ -408,8 +451,10 @@ pub fn skip_ansi(bytes: &[u8], mut i: usize) -> usize {
 /// Strip terminal control sequences from text that came from outside
 /// the process (procfs/sysfs strings, EDID names, `comm`, resolv.conf,
 /// HTTP bodies, environment fallbacks) before it reaches the
-/// terminal, JSON, or an export. Whole ANSI sequences (CSI/OSC/two-
-/// byte escapes) are removed, remaining C0/C1 controls and DEL become
+/// terminal, JSON, or an export. Whole ANSI sequences (CSI, OSC,
+/// the APC/DCS/PM/SOS string sequences, two-byte escapes, and the
+/// 8-bit C1 forms of CSI/OSC/DCS/SOS/PM/APC) are removed with
+/// their payloads, remaining C0/C1 controls and DEL become
 /// spaces, and bidi override/isolate marks are dropped so a crafted
 /// name cannot reorder the row around it. Ordinary text — including
 /// the user's own config values, which never pass through here — is
@@ -426,6 +471,31 @@ pub fn sanitize_external_text(text: &str) -> String {
         let ch_len = utf8_len(bytes[i]).min(bytes.len() - i);
         let ch = text[i..i + ch_len].chars().next().unwrap_or('\u{fffd}');
         i += ch_len;
+        // 8-bit C1 introducers carry the same payloads as their
+        // ESC forms; consume the payload too, not just the
+        // introducer, or its text remnant reaches the display.
+        match ch {
+            '\u{9b}' => {
+                // C1 CSI: parameter/intermediate bytes, one final.
+                while i < bytes.len() && (0x20..=0x3F).contains(&bytes[i]) {
+                    i += 1;
+                }
+                if i < bytes.len() && (0x40..=0x7E).contains(&bytes[i]) {
+                    i += 1;
+                }
+                continue;
+            }
+            '\u{9d}' => {
+                i = skip_string_payload(bytes, i, true);
+                continue;
+            }
+            '\u{90}' | '\u{98}' | '\u{9e}' | '\u{9f}' => {
+                i = skip_string_payload(bytes, i, false);
+                continue;
+            }
+            '\u{9c}' => continue,
+            _ => {}
+        }
         match ch {
             c if c.is_control() => out.push(' '),
             // Bidi embeddings/overrides/isolates and the BOM/zero-

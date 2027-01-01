@@ -1141,6 +1141,30 @@ fn resolve_slot<'a>(
     slot
 }
 
+/// Escape control characters in a notice before display. A
+/// diagnostic can carry text from the config file, and a raw
+/// carriage return, newline or tab in the Warnings row breaks
+/// the table layout (a raw ESC would reach the terminal). The
+/// escaped form stays readable: `\r`, `\n`, `\t`, `\u{1b}`.
+fn escape_notice_controls(text: &str) -> String {
+    if !text.chars().any(char::is_control) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\r' => out.push_str("\\r"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => {
+                out.push_str(&format!("\\u{{{:x}}}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Compact rows for ordinary text/export output: one Unavailable
 /// row for every selected module that produced nothing, and one
 /// Warnings row for non-fatal diagnostics collected during the run.
@@ -1180,7 +1204,11 @@ fn summary_rows(
                 "Warnings"
             }
             .to_string(),
-            value: notices.join("; "),
+            value: notices
+                .iter()
+                .map(|notice| escape_notice_controls(notice))
+                .collect::<Vec<_>>()
+                .join("; "),
             raw_data: FastMap::new(),
         });
     }
@@ -1262,7 +1290,9 @@ fn config_notices(
     if detailed {
         return diagnostics
             .iter()
-            .map(|diagnostic| format!("invalid configuration: {diagnostic}"))
+            .map(|diagnostic| {
+                escape_notice_controls(&format!("invalid configuration: {diagnostic}"))
+            })
             .collect();
     }
     let Some(first) = diagnostics.first() else {
@@ -1278,6 +1308,7 @@ fn config_notices(
             .unwrap_or(first),
         None => first,
     };
+    let first = escape_notice_controls(first);
     let more = diagnostics.len() - 1;
     vec![if more > 0 {
         format!("invalid configuration: {first} (and {more} more); run --check-config for details")
@@ -1412,6 +1443,9 @@ fn normalize_cli_args(
     let mut input = args.into_iter().peekable();
     let mut out: Vec<OsString> = Vec::new();
     let mut gen_config_seen = false;
+    // Flag names only, never values: a value that happens to
+    // read `--json` must not count as the flag.
+    let mut seen_flags: Vec<String> = Vec::new();
     // Take the value for `flag`: the `=value` part when present,
     // otherwise the next argument, which must exist and not look
     // like another option.
@@ -1435,6 +1469,7 @@ fn normalize_cli_args(
                 },
             };
             validate_cli_value(flag, &value)?;
+            seen_flags.push(flag.to_string());
             out.push(OsString::from(flag));
             out.push(value);
         }};
@@ -1465,6 +1500,7 @@ fn normalize_cli_args(
                 if inline.is_some() {
                     return Err(cli_error(format!("{name} does not take a value")));
                 }
+                seen_flags.push(name.clone());
                 out.push(OsString::from(name));
             } else if VALUE_LONG_FLAGS.contains(&name.as_str()) {
                 take_value!(&name.clone(), inline);
@@ -1528,6 +1564,7 @@ fn normalize_cli_args(
                     take_value!(flag, inline);
                     i = bytes.len();
                 } else {
+                    seen_flags.push(flag.to_string());
                     out.push(std::ffi::OsString::from(flag));
                     i += 1;
                 }
@@ -1544,6 +1581,18 @@ fn normalize_cli_args(
         return Err(cli_error(
             "--gen-config-force requires --gen-config".to_string(),
         ));
+    }
+    // JSON output has no border and is not an export file: an
+    // explicit --border/--border-title/--export next to --json
+    // would be silently ignored, so reject the combination.
+    // Layout keys in the config stay legal with --json; they
+    // describe the text output the config also serves.
+    if seen_flags.iter().any(|seen| seen == "--json") {
+        for flag in ["--border", "--border-title", "--export"] {
+            if seen_flags.iter().any(|seen| seen == flag) {
+                return Err(cli_error(format!("--json cannot be combined with {flag}")));
+            }
+        }
     }
     Ok(out)
 }
@@ -2153,7 +2202,8 @@ fn main() {
         cfg.privacy = privacy;
     }
 
-    // Explicit `--logo-file` / `--logo <path>` / `--image` files are
+    // Explicit `--logo-file` / `--logo <path>` / `--image` /
+    // `--quotes-file` files are
     // checked now, before collecting anything, and a bad one is an
     // error (exit 2, like an unknown `--logo` name) in every output
     // mode. Rendering alone cannot be trusted with this: a pipe,
@@ -2180,6 +2230,11 @@ fn main() {
         && let Err(err) = crate::ui::image::validate_image_file(path, cfg.image_protocol)
     {
         fail_explicit_file("--image", err.to_string());
+    }
+    if let Some(path) = quotes_file.as_deref()
+        && let Err(err) = crate::modules::content::quote::validate_quotes_file(path)
+    {
+        fail_explicit_file("--quotes-file", err);
     }
 
     // Size rendering ([units]) is process-wide: modules and the
@@ -3790,6 +3845,14 @@ mod tests {
             (vec!["--exclude", ""], "non-empty"),
             (vec!["--gen-config", "--json"], "cannot be combined"),
             (vec!["--json", "--gen-config"], "cannot be combined"),
+            (vec!["--json", "--border"], "cannot be combined"),
+            (vec!["--border", "-j"], "cannot be combined"),
+            (
+                vec!["--json", "--border-title", "left"],
+                "cannot be combined",
+            ),
+            (vec!["--json", "--export", "out.png"], "cannot be combined"),
+            (vec!["--export", "out.png", "--json"], "cannot be combined"),
             (vec!["--gen-config-force"], "requires --gen-config"),
             (
                 vec!["--json", "--gen-config-force"],
@@ -3877,6 +3940,22 @@ mod tests {
         assert!(!compact[0].contains("/home/u"), "{compact:?}");
         assert!(compact[0].contains("(and 1 more)"), "{compact:?}");
         assert!(config_notices(&[], Some(path), true).is_empty());
+        // Control characters from the config file are escaped,
+        // never printed raw into the Warnings row or stderr.
+        let diagnostics = vec!["bad\rvalue\nnext\ttab\x1b[31m".to_string()];
+        for notices in [
+            config_notices(&diagnostics, None, true),
+            config_notices(&diagnostics, None, false),
+        ] {
+            assert_eq!(notices.len(), 1);
+            assert!(!notices[0].chars().any(char::is_control), "{notices:?}");
+            assert!(notices[0].contains("\\r"), "{notices:?}");
+            assert!(notices[0].contains("\\n"), "{notices:?}");
+            assert!(notices[0].contains("\\t"), "{notices:?}");
+            assert!(notices[0].contains("\\u{1b}"), "{notices:?}");
+        }
+        let rows = summary_rows(&[], &[], &["a\rb\nc\td".to_string()], false);
+        assert_eq!(rows[0].value, "a\\rb\\nc\\td");
     }
     #[test]
     fn module_ids_split_on_commas_and_whitespace() {

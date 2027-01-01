@@ -417,23 +417,51 @@ fn memory() -> Collected {
     Some((display, vars))
 }
 
-/// Used swap in bytes from the vm.swap_info.<n> xswdev records:
-/// u_int version, int dev, int flags, int nblks, int used, the
-/// last two in pages. Returns None when the nodes are absent.
+/// Used swap in bytes from the vm.swap_info xswdev records. The
+/// node takes the device index as a trailing MIB component, not
+/// as part of the name: `vm.swap_info.0` does not exist, so the
+/// name is resolved once and each index appended to the MIB.
+/// Returns None when the nodes are absent.
 fn swap_used_bytes(page: u64) -> Option<u64> {
     let devices = sysctl_u64(c"vm.nswapdev")?;
+    let mut mib = [0 as libc::c_int; libc::CTL_MAXNAME as usize];
+    let mut mib_len = mib.len();
+    let rc =
+        unsafe { libc::sysctlnametomib(c"vm.swap_info".as_ptr(), mib.as_mut_ptr(), &mut mib_len) };
+    if rc != 0 || mib_len == 0 || mib_len >= mib.len() {
+        return None;
+    }
     let mut used_pages = 0u64;
     for i in 0..devices.min(64) {
-        let name = std::ffi::CString::new(format!("vm.swap_info.{i}")).ok()?;
-        let mut buf = [0u8; 20];
-        let n = sysctl_buf(&name, &mut buf)?;
-        used_pages += xswdev_used_pages(&buf[..n])?;
+        mib[mib_len] = i as libc::c_int;
+        let mut buf = [0u8; 32];
+        let mut len = buf.len();
+        let rc = unsafe {
+            libc::sysctl(
+                mib.as_ptr(),
+                (mib_len + 1) as libc::c_uint,
+                buf.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 {
+            return None;
+        }
+        used_pages += xswdev_used_pages(&buf[..len.min(buf.len())])?;
     }
     Some(used_pages.saturating_mul(page))
 }
 
+/// `xsw_used` in pages from one xswdev record: u_int version,
+/// dev_t dev, int flags, int nblks, int used. On 64-bit FreeBSD
+/// dev_t is 8 bytes with padding after the version, the record
+/// is 32 bytes and used sits at 24..28; the 20-byte 32-bit
+/// record carries it at 16..20.
 fn xswdev_used_pages(buf: &[u8]) -> Option<u64> {
-    let used = i32::from_ne_bytes(buf.get(16..20)?.try_into().ok()?);
+    let range = if buf.len() >= 32 { 24..28 } else { 16..20 };
+    let used = i32::from_ne_bytes(buf.get(range)?.try_into().ok()?);
     u64::try_from(used).ok()
 }
 
@@ -700,6 +728,12 @@ mod tests {
 
     #[test]
     fn xswdev_used_offset() {
+        // 64-bit record: 32 bytes, nblks at 20..24, used at 24..28.
+        let mut buf = [0u8; 32];
+        buf[20..24].copy_from_slice(&262144i32.to_ne_bytes());
+        buf[24..28].copy_from_slice(&128i32.to_ne_bytes());
+        assert_eq!(xswdev_used_pages(&buf), Some(128));
+        // 32-bit record: 20 bytes, used at 16..20.
         let mut buf = [0u8; 20];
         buf[12..16].copy_from_slice(&262144i32.to_ne_bytes());
         buf[16..20].copy_from_slice(&128i32.to_ne_bytes());

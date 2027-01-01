@@ -390,6 +390,39 @@ fn has_complete_non_empty_line(buf: &[u8]) -> bool {
     }
 }
 
+/// Drop a UTF-8 sequence cut in half by the output cap. The kept
+/// prefix ends at exactly [`MAX_OUTPUT_BYTES`]; when a multi-byte
+/// character straddles that boundary, its leading bytes are in
+/// the buffer and the rest was discarded, and lossy decoding
+/// would print U+FFFD for a character that was never invalid.
+/// A genuinely invalid tail stays, and lossy decoding reports it
+/// as before.
+fn trim_incomplete_utf8_tail(buf: &[u8]) -> &[u8] {
+    if buf.len() < MAX_OUTPUT_BYTES {
+        return buf;
+    }
+    // The lead byte of a cut sequence sits within the last
+    // three bytes; continuation bytes follow it.
+    for back in 1..=3.min(buf.len()) {
+        let lead = buf[buf.len() - back];
+        let expected = match lead {
+            0xC2..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF4 => 4,
+            _ => continue,
+        };
+        if back < expected
+            && buf[buf.len() - back + 1..]
+                .iter()
+                .all(|byte| (0x80..=0xBF).contains(byte))
+        {
+            return &buf[..buf.len() - back];
+        }
+        return buf;
+    }
+    buf
+}
+
 /// First line with displayable content, sanitized the way other
 /// external text is: raw escape sequences are stripped and
 /// control characters (NUL included) become spaces, so command
@@ -397,7 +430,7 @@ fn has_complete_non_empty_line(buf: &[u8]) -> bool {
 /// and exports included. A line that is only escapes or control
 /// characters has nothing to show and is skipped.
 fn first_non_empty_line(buf: &[u8]) -> Option<String> {
-    String::from_utf8_lossy(buf)
+    String::from_utf8_lossy(trim_incomplete_utf8_tail(buf))
         .lines()
         .map(crate::utils::sanitize_external_text)
         .find(|line| !line.is_empty())
@@ -407,7 +440,7 @@ fn first_non_empty_line(buf: &[u8]) -> Option<String> {
 mod tests {
     #[cfg(unix)]
     use super::MAX_OUTPUT_BYTES;
-    use super::{collect, collect_with, run_command};
+    use super::{collect, collect_with, first_non_empty_line, run_command};
     use std::time::Duration;
     #[cfg(unix)]
     use std::time::Instant;
@@ -606,5 +639,25 @@ mod tests {
         // on beyond the command's own runtime.
         let spec = "echo first; head -c 1048576 /dev/zero | tr '\\0' 'x'";
         assert_eq!(run_command(spec, GENEROUS).as_deref(), Some("first"));
+    }
+
+    #[test]
+    fn cap_cut_character_leaves_no_replacement() {
+        // 65535 ASCII bytes plus a 4-byte rocket: the cap keeps
+        // one rocket byte, which must drop instead of decoding
+        // as U+FFFD.
+        let cap = super::MAX_OUTPUT_BYTES;
+        let mut buf = vec![b'A'; cap - 1];
+        buf.extend_from_slice("🚀".as_bytes());
+        buf.truncate(cap);
+        let value = first_non_empty_line(&buf).expect("line");
+        assert_eq!(value.len(), cap - 1);
+        assert!(value.bytes().all(|b| b == b'A'));
+        // A character ending exactly at the cap survives whole.
+        let mut buf = vec![b'A'; cap - 4];
+        buf.extend_from_slice("🚀".as_bytes());
+        let value = first_non_empty_line(&buf).expect("line");
+        assert!(value.ends_with('🚀'));
+        assert_eq!(value.len(), cap);
     }
 }

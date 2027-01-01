@@ -40,6 +40,12 @@ use std::path::{Path, PathBuf};
 /// Largest image we will read and base64-encode. A logo bigger than
 /// this is a mistake, not a logo; it falls back to ASCII.
 const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+/// Largest pixel count accepted, matching the built-in PNG and
+/// GIF decoder caps. A small file can still declare enormous
+/// dimensions (a 1,000,000x1,000,000 PNG compresses to almost
+/// nothing); handing that to a terminal decoder is the bomb, so
+/// the declared size is checked before any protocol sees it.
+const MAX_IMAGE_PIXELS: u64 = 16_777_216;
 /// Default image width in terminal cells when neither dimension is set.
 const DEFAULT_COLS: usize = 32;
 pub const MAX_COLS: usize = 200;
@@ -105,6 +111,8 @@ pub enum ImageError {
     UnsupportedTerminal,
     Unreadable(PathBuf, std::io::Error),
     TooLarge(PathBuf),
+    /// Declared dimensions exceed [`MAX_IMAGE_PIXELS`].
+    DimensionsTooLarge(PathBuf),
     /// Terminal cannot decode this format without our help (e.g. a
     /// JPEG on the kitty protocol, which only takes PNG directly).
     UnsupportedFormat(PathBuf, Protocol),
@@ -130,6 +138,12 @@ impl std::fmt::Display for ImageError {
                 "image {} is larger than {} MiB",
                 path.display(),
                 MAX_IMAGE_BYTES / (1024 * 1024)
+            ),
+            Self::DimensionsTooLarge(path) => write!(
+                f,
+                "image {} dimensions exceed {} pixels",
+                path.display(),
+                MAX_IMAGE_PIXELS
             ),
             Self::UnsupportedFormat(path, Protocol::Kitty) => write!(
                 f,
@@ -260,6 +274,57 @@ fn png_dimensions(data: &[u8]) -> Option<(u32, u32)> {
 
 fn is_png(data: &[u8]) -> bool {
     data.starts_with(b"\x89PNG\r\n\x1a\n")
+}
+
+/// JPEG pixel size from the first start-of-frame segment, without
+/// decoding. The scan stops at the first scan or EOI; a frame
+/// header always precedes both in a decodable file.
+fn jpeg_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    if !data.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let mut pos = 2usize;
+    loop {
+        if data.get(pos) != Some(&0xFF) {
+            return None;
+        }
+        while data.get(pos) == Some(&0xFF) {
+            pos += 1;
+        }
+        let marker = *data.get(pos)?;
+        pos += 1;
+        match marker {
+            0x00 | 0xD8 | 0xD9 | 0xDA => return None,
+            0x01 | 0xD0..=0xD7 => continue,
+            _ => {}
+        }
+        let len = u16::from_be_bytes(data.get(pos..pos + 2)?.try_into().ok()?) as usize;
+        if len < 2 || pos + len > data.len() {
+            return None;
+        }
+        if matches!(marker, 0xC0..=0xCF) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
+            let segment = &data[pos + 2..pos + len];
+            if segment.len() < 5 {
+                return None;
+            }
+            let height = u32::from(u16::from_be_bytes(segment[1..3].try_into().ok()?));
+            let width = u32::from(u16::from_be_bytes(segment[3..5].try_into().ok()?));
+            return (width > 0 && height > 0).then_some((width, height));
+        }
+        pos += len;
+    }
+}
+
+/// Declared pixel size for the formats with a readable header.
+fn image_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    png_dimensions(data)
+        .or_else(|| super::animation::gif_dimensions(data))
+        .or_else(|| jpeg_dimensions(data))
+}
+
+fn dimensions_over_cap(dimensions: Option<(u32, u32)>) -> bool {
+    dimensions
+        .is_some_and(|(width, height)| u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS)
 }
 
 /// Structural PNG check for explicit `--image`: signature, a first
@@ -777,6 +842,9 @@ pub fn validate_image_file(path: &Path, choice: ProtocolChoice) -> Result<(), Im
     if !format_ok {
         return Err(ImageError::InvalidFormat(path));
     }
+    if dimensions_over_cap(image_dimensions(&data)) {
+        return Err(ImageError::DimensionsTooLarge(path));
+    }
     let protocol = match choice {
         ProtocolChoice::Kitty => Some(Protocol::Kitty),
         ProtocolChoice::Sixel => Some(Protocol::Sixel),
@@ -855,6 +923,9 @@ fn prepare_with_env(
     };
     if !decodable {
         return Err(ImageError::UnsupportedFormat(path, protocol));
+    }
+    if dimensions_over_cap(image_dimensions(&data)) {
+        return Err(ImageError::DimensionsTooLarge(path));
     }
     let dimensions = png_dimensions(&data).or_else(|| super::animation::gif_dimensions(&data));
     let (cols, rows) = resolve_size(cols, rows, dimensions);
@@ -1315,6 +1386,53 @@ mod tests {
                 "{name} must be rejected"
             );
         }
+        // Declared dimensions past the pixel cap are rejected
+        // whatever the protocol: a 1,000,000x1,000,000 PNG header
+        // on a 1x1 file, and a 65535x65535 JPEG frame.
+        let mut bomb = PNG_1X1.to_vec();
+        bomb[16..20].copy_from_slice(&1_000_000u32.to_be_bytes());
+        bomb[20..24].copy_from_slice(&1_000_000u32.to_be_bytes());
+        let bomb_path = dir.join("bomb.png");
+        std::fs::write(&bomb_path, &bomb).unwrap();
+        for choice in [
+            ProtocolChoice::Auto,
+            ProtocolChoice::Chafa,
+            ProtocolChoice::Kitty,
+            ProtocolChoice::Iterm2,
+        ] {
+            assert!(
+                matches!(
+                    validate_image_file(&bomb_path, choice),
+                    Err(ImageError::DimensionsTooLarge(_))
+                ),
+                "{choice:?} must reject the PNG bomb"
+            );
+        }
+        assert!(matches!(
+            prepare_with_env(
+                &bomb_path,
+                None,
+                None,
+                ProtocolChoice::Chafa,
+                true,
+                false,
+                env(&[])
+            ),
+            Err(ImageError::DimensionsTooLarge(_))
+        ));
+        let mut jpeg_bomb = JPEG_1X1.to_vec();
+        let sof = jpeg_bomb
+            .windows(2)
+            .position(|pair| pair == [0xFF, 0xC0])
+            .expect("SOF0 marker");
+        jpeg_bomb[sof + 5..sof + 7].copy_from_slice(&65535u16.to_be_bytes());
+        jpeg_bomb[sof + 7..sof + 9].copy_from_slice(&65535u16.to_be_bytes());
+        let jpeg_bomb_path = dir.join("bomb.jpg");
+        std::fs::write(&jpeg_bomb_path, &jpeg_bomb).unwrap();
+        assert!(matches!(
+            validate_image_file(&jpeg_bomb_path, ProtocolChoice::Auto),
+            Err(ImageError::DimensionsTooLarge(_))
+        ));
         // A real GIF passes through the first-frame decode.
         let gif = dir.join("anim.gif");
         std::fs::write(&gif, include_bytes!("../../tests/fixtures/anim.gif")).unwrap();
