@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.5 - 2027-01-01
+
+### English
+
+- OpenBSD port (x86_64). A dedicated backend in `src/platform/openbsd/` reads sysctl by numeric MIB, since OpenBSD libc has no `sysctlbyname`: `os` from `kern.osrelease` and `hw.machine`, `cpu` from `hw.model` and `hw.ncpu`, `memory` from `hw.physmem64` and the free and inactive page counters of `vm.uvmexp`, `swap` from the swap page counters of the same structure, `processes` from `kern.nprocs`, `host` from `hw.vendor` and `hw.product`, `security` from `kern.securelevel`, `initsystem` as rc, and `disk` through statvfs with the df percentage formula. Shell, terminal, editor, locale, users, datetime, load average, uptime, DNS, local IP, git, quote and devenv reuse the shared POSIX collectors. `packages` counts package directories in `/var/db/pkg` and names pkg_add as the manager. Battery and CPU temperature stay empty, since both live behind the hw.sensors interface. Board, BIOS and chassis stay empty as well: OpenBSD publishes no sysctl nodes for them. The session cache honours `XDG_CACHE_HOME`. Rows without a readable source stay empty and join the `Unavailable` row. CI gained an OpenBSD job that cross-checks `x86_64-unknown-openbsd` with tests, building std from source because the target has no prebuilt std.
+
+### Русский
+
+- Порт на OpenBSD (x86_64). Отдельный бэкенд в `src/platform/openbsd/` читает sysctl по числовому MIB, потому что в libc OpenBSD нет `sysctlbyname`: `os` из `kern.osrelease` и `hw.machine`, `cpu` из `hw.model` и `hw.ncpu`, `memory` из `hw.physmem64` и счётчиков свободных и неактивных страниц `vm.uvmexp`, `swap` из счётчиков страниц подкачки той же структуры, `processes` из `kern.nprocs`, `host` из `hw.vendor` и `hw.product`, `security` из `kern.securelevel`, `initsystem` как rc, а `disk` через statvfs с процентом по формуле df. Shell, терминал, редактор, локаль, пользователи, дата и время, load average, uptime, DNS, локальный IP, git, quote и devenv берут общие POSIX-коллекторы. `packages` считает каталоги пакетов в `/var/db/pkg` и называет менеджером pkg_add. Батарея и температура CPU остаются пустыми: обе живут за интерфейсом hw.sensors. Плата, BIOS и корпус тоже пустые: sysctl-узлов для них OpenBSD не публикует. Кэш сессии учитывает `XDG_CACHE_HOME`. Строки без читаемого источника остаются пустыми и попадают в строку `Unavailable`. В CI появилась OpenBSD-джоба с кросс-проверкой `x86_64-unknown-openbsd` вместе с тестами, std собирается из исходников, потому что готового std для этого таргета нет.
+
 ## 0.2.4 - 2027-01-01
 
 ### English
