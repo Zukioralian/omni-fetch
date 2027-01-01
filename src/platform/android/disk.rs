@@ -1,6 +1,6 @@
 use super::*;
 
-#[cfg(not(target_os = "netbsd"))]
+#[cfg(all(unix, not(target_os = "netbsd")))]
 type Statfs = libc::statfs;
 #[cfg(target_os = "netbsd")]
 type Statfs = libc::statvfs;
