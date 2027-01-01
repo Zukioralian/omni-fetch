@@ -992,33 +992,47 @@ impl<'a> Renderer<'a> {
     }
 
     /// One frame row: left edge, one space, the content, padding
-    /// to `max_width`, right edge. A style left open by the
-    /// content (a background colour in the value, say) is reset
-    /// before the padding, so it cannot paint the frame edge;
-    /// the border colour alone only sets the foreground.
+    /// to `max_width`, right edge. `overhead` is the cells the
+    /// frame itself takes around the content: 4 normally (both
+    /// edges and a space inside each), 2 on a terminal under five
+    /// cells wide (edges only), and 0 under three cells, where no
+    /// frame plus content fits and the wrapped rows stand alone.
+    /// A style left open by the content (a background colour in
+    /// the value, say) is reset before the padding, so it cannot
+    /// paint the frame edge; the border colour alone only sets
+    /// the foreground.
     fn border_line(
         &self,
         out: &mut String,
         border_color: &str,
         reset: &str,
         max_width: usize,
+        overhead: usize,
         content_width: usize,
         fill: impl FnOnce(&mut String),
     ) {
-        out.push_str(border_color);
-        out.push('│');
-        out.push_str(reset);
-        out.push(' ');
+        if overhead > 0 {
+            out.push_str(border_color);
+            out.push('│');
+            out.push_str(reset);
+        }
+        if overhead > 2 {
+            out.push(' ');
+        }
         let content_start = out.len();
         fill(out);
         if out[content_start..].contains('\x1b') {
             out.push_str("\x1b[0m");
         }
-        out.push(' ');
+        if overhead > 2 {
+            out.push(' ');
+        }
         push_spaces(out, max_width.saturating_sub(content_width));
-        out.push_str(border_color);
-        out.push('│');
-        out.push_str(reset);
+        if overhead > 0 {
+            out.push_str(border_color);
+            out.push('│');
+            out.push_str(reset);
+        }
         out.push('\n');
     }
 
@@ -1038,9 +1052,19 @@ impl<'a> Renderer<'a> {
         // The frame never stretches past the terminal, and past
         // 120 cells in a pipe or export: a long row (the
         // Unavailable list under --all) wraps inside the frame
-        // instead of dragging every edge out with it.
+        // instead of dragging every edge out with it. There is no
+        // minimum frame width: on a terminal narrower than the
+        // usual 16-cell frame the content budget shrinks with it,
+        // the title is clipped to fit, and under five cells the
+        // frame drops its inner spaces, then its edges, rather
+        // than exceed the terminal.
+        let overhead = match self.terminal_width {
+            Some(width) if width < 3 => 0,
+            Some(width) if width < 5 => 2,
+            _ => 4,
+        };
         let cap = match self.terminal_width {
-            Some(width) => width.saturating_sub(4).max(12),
+            Some(width) => width - overhead,
             None => 116,
         };
         let max_width = if items.is_empty() { 40 } else { max_width }
@@ -1055,22 +1079,34 @@ impl<'a> Renderer<'a> {
             "\x1b[38;2;147;153;178m"
         };
 
-        let title_text = " omni-fetch ";
-        let pad_total = max_width.saturating_sub(title_text.len());
-        let (left_pad, right_pad) = match self.border_title_align {
-            "center" => (pad_total / 2, pad_total - pad_total / 2),
-            "right" => (pad_total, 0),
-            _ => (0, pad_total),
-        };
+        if overhead > 0 {
+            // The title field is `max_width` cells wide; on a
+            // narrow terminal the title itself is clipped to it
+            // instead of holding the frame at 16 cells.
+            let title_text = " omni-fetch ";
+            let title_text = &title_text[..title_text.len().min(max_width)];
+            let pad_total = max_width - title_text.len();
+            let (left_pad, right_pad) = match self.border_title_align {
+                "center" => (pad_total / 2, pad_total - pad_total / 2),
+                "right" => (pad_total, 0),
+                _ => (0, pad_total),
+            };
 
-        out.push_str(border_color);
-        out.push_str("╭─");
-        push_dashes(out, left_pad);
-        out.push_str(title_text);
-        push_dashes(out, right_pad);
-        out.push_str("─╮");
-        out.push_str(reset);
-        out.push('\n');
+            out.push_str(border_color);
+            out.push('╭');
+            if overhead > 2 {
+                out.push('─');
+            }
+            push_dashes(out, left_pad);
+            out.push_str(title_text);
+            push_dashes(out, right_pad);
+            if overhead > 2 {
+                out.push('─');
+            }
+            out.push('╮');
+            out.push_str(reset);
+            out.push('\n');
+        }
 
         for (i, item) in items.iter().enumerate() {
             let width = if cached {
@@ -1079,9 +1115,17 @@ impl<'a> Renderer<'a> {
                 self.row_width(item)
             };
             if width <= max_width {
-                self.border_line(out, border_color, reset, max_width, width, |out| {
-                    self.append_row(out, item, key_style, reset);
-                });
+                self.border_line(
+                    out,
+                    border_color,
+                    reset,
+                    max_width,
+                    overhead,
+                    width,
+                    |out| {
+                        self.append_row(out, item, key_style, reset);
+                    },
+                );
                 continue;
             }
             // Wrapped row: the first line carries the key, the
@@ -1104,6 +1148,7 @@ impl<'a> Renderer<'a> {
                         border_color,
                         reset,
                         max_width,
+                        overhead,
                         key_area + chunk_width,
                         |out| {
                             if line_idx == 0 {
@@ -1124,15 +1169,23 @@ impl<'a> Renderer<'a> {
                 continue;
             }
             if key_area <= max_width {
-                self.border_line(out, border_color, reset, max_width, key_area, |out| {
-                    let key_only = ModuleOutput {
-                        id: item.id,
-                        key: item.key.clone(),
-                        value: String::new(),
-                        raw_data: Default::default(),
-                    };
-                    self.append_row(out, &key_only, key_style, reset);
-                });
+                self.border_line(
+                    out,
+                    border_color,
+                    reset,
+                    max_width,
+                    overhead,
+                    key_area,
+                    |out| {
+                        let key_only = ModuleOutput {
+                            id: item.id,
+                            key: item.key.clone(),
+                            value: String::new(),
+                            raw_data: Default::default(),
+                        };
+                        self.append_row(out, &key_only, key_style, reset);
+                    },
+                );
             } else {
                 let key_chunks = Self::wrap_value(&item.key, max_width);
                 let last = key_chunks.len() - 1;
@@ -1150,36 +1203,54 @@ impl<'a> Renderer<'a> {
                         ""
                     };
                     let content_width = chunk_width + string_cell_width(separator);
-                    self.border_line(out, border_color, reset, max_width, content_width, |out| {
-                        out.push_str(key_style);
-                        out.push_str(&chunk);
-                        out.push_str(reset);
-                        if !separator.is_empty() {
-                            if self.separator_style.is_empty() {
-                                out.push_str(separator);
-                            } else {
-                                out.push_str(&self.separator_style);
-                                out.push_str(separator);
-                                out.push_str(reset);
+                    self.border_line(
+                        out,
+                        border_color,
+                        reset,
+                        max_width,
+                        overhead,
+                        content_width,
+                        |out| {
+                            out.push_str(key_style);
+                            out.push_str(&chunk);
+                            out.push_str(reset);
+                            if !separator.is_empty() {
+                                if self.separator_style.is_empty() {
+                                    out.push_str(separator);
+                                } else {
+                                    out.push_str(&self.separator_style);
+                                    out.push_str(separator);
+                                    out.push_str(reset);
+                                }
                             }
-                        }
-                    });
+                        },
+                    );
                 }
             }
             for chunk in Self::wrap_value(&item.value, max_width) {
                 let chunk_width = string_cell_width(&chunk);
-                self.border_line(out, border_color, reset, max_width, chunk_width, |out| {
-                    out.push_str(&chunk);
-                });
+                self.border_line(
+                    out,
+                    border_color,
+                    reset,
+                    max_width,
+                    overhead,
+                    chunk_width,
+                    |out| {
+                        out.push_str(&chunk);
+                    },
+                );
             }
         }
 
-        out.push_str(border_color);
-        out.push_str("╰─");
-        push_dashes(out, max_width + 1);
-        out.push('╯');
-        out.push_str(reset);
-        out.push('\n');
+        if overhead > 0 {
+            out.push_str(border_color);
+            out.push('╰');
+            push_dashes(out, max_width + overhead - 2);
+            out.push('╯');
+            out.push_str(reset);
+            out.push('\n');
+        }
     }
 
     fn key_style(&self) -> (&str, &str) {
@@ -1602,6 +1673,73 @@ mod tests {
         assert!(widths.iter().all(|&w| w == widths[0]), "{out:?} {widths:?}");
         assert!(out.contains("verylongcustomkey"), "{out:?}");
         assert!(out.contains("wraps around"), "{out:?}");
+    }
+
+    #[test]
+    fn border_fits_narrow_terminals() {
+        // The frame used to hold a 16-cell minimum (12 content
+        // cells plus edges and spaces, and the full title), so a
+        // 12- or 15-column terminal got 16-cell lines. Every line
+        // now stays inside the terminal at any width, the title
+        // clips, and a long key still wraps inside the frame.
+        let cfg = Config::parse("logo = none\nborder = true\ncolor = false\n");
+        for terminal_width in [1, 2, 3, 4, 5, 12, 15, 16, 17, 20, 37, 60, 80, 120] {
+            let mut renderer = Renderer::new(&cfg, None, None);
+            renderer.terminal_width = Some(terminal_width);
+            let items = vec![ModuleOutput {
+                id: "custom",
+                key: "Custom".into(),
+                value: "SAFE".into(),
+                raw_data: FastMap::new(),
+            }];
+            let mut out = String::new();
+            renderer.write_table(&mut out, "ubuntu", &items);
+            for line in out.lines() {
+                assert!(
+                    string_cell_width(line) <= terminal_width,
+                    "width {terminal_width}: {line:?} in {out:?}"
+                );
+            }
+            assert!(out.contains("SAFE") || terminal_width < 8, "{out:?}");
+        }
+        // Exact frames at the reported widths.
+        for (terminal_width, top) in [(12, "╭─ omni-fe─╮"), (15, "╭─ omni-fetch─╮")]
+        {
+            let mut renderer = Renderer::new(&cfg, None, None);
+            renderer.terminal_width = Some(terminal_width);
+            let items = vec![ModuleOutput {
+                id: "custom",
+                key: "Custom".into(),
+                value: "SAFE".into(),
+                raw_data: FastMap::new(),
+            }];
+            let mut out = String::new();
+            renderer.write_table(&mut out, "ubuntu", &items);
+            assert_eq!(out.lines().next(), Some(top), "{out:?}");
+            assert!(
+                out.lines()
+                    .all(|line| string_cell_width(line) == terminal_width),
+                "{out:?}"
+            );
+        }
+        // A 500-cell key at 12 columns wraps inside the frame and
+        // loses nothing.
+        let mut renderer = Renderer::new(&cfg, None, None);
+        renderer.terminal_width = Some(12);
+        let items = vec![ModuleOutput {
+            id: "custom",
+            key: "k".repeat(500),
+            value: "SAFE".into(),
+            raw_data: FastMap::new(),
+        }];
+        let mut out = String::new();
+        renderer.write_table(&mut out, "ubuntu", &items);
+        assert!(
+            out.lines().all(|line| string_cell_width(line) == 12),
+            "{out:?}"
+        );
+        assert_eq!(out.matches('k').count(), 500, "{out:?}");
+        assert!(out.contains("SAFE"), "{out:?}");
     }
 
     #[test]
