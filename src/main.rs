@@ -1412,6 +1412,9 @@ fn normalize_cli_args(
     let mut input = args.into_iter().peekable();
     let mut out: Vec<OsString> = Vec::new();
     let mut gen_config_seen = false;
+    // Flag names only, never values: a value that happens to
+    // read `--json` must not count as the flag.
+    let mut seen_flags: Vec<String> = Vec::new();
     // Take the value for `flag`: the `=value` part when present,
     // otherwise the next argument, which must exist and not look
     // like another option.
@@ -1435,6 +1438,7 @@ fn normalize_cli_args(
                 },
             };
             validate_cli_value(flag, &value)?;
+            seen_flags.push(flag.to_string());
             out.push(OsString::from(flag));
             out.push(value);
         }};
@@ -1465,6 +1469,7 @@ fn normalize_cli_args(
                 if inline.is_some() {
                     return Err(cli_error(format!("{name} does not take a value")));
                 }
+                seen_flags.push(name.clone());
                 out.push(OsString::from(name));
             } else if VALUE_LONG_FLAGS.contains(&name.as_str()) {
                 take_value!(&name.clone(), inline);
@@ -1528,6 +1533,7 @@ fn normalize_cli_args(
                     take_value!(flag, inline);
                     i = bytes.len();
                 } else {
+                    seen_flags.push(flag.to_string());
                     out.push(std::ffi::OsString::from(flag));
                     i += 1;
                 }
@@ -1544,6 +1550,20 @@ fn normalize_cli_args(
         return Err(cli_error(
             "--gen-config-force requires --gen-config".to_string(),
         ));
+    }
+    // JSON output has no border and is not an export file: an
+    // explicit --border/--border-title/--export next to --json
+    // would be silently ignored, so reject the combination.
+    // Layout keys in the config stay legal with --json; they
+    // describe the text output the config also serves.
+    if seen_flags.iter().any(|seen| seen == "--json") {
+        for flag in ["--border", "--border-title", "--export"] {
+            if seen_flags.iter().any(|seen| seen == flag) {
+                return Err(cli_error(format!(
+                    "--json cannot be combined with {flag}"
+                )));
+            }
+        }
     }
     Ok(out)
 }
@@ -3796,6 +3816,20 @@ mod tests {
             (vec!["--exclude", ""], "non-empty"),
             (vec!["--gen-config", "--json"], "cannot be combined"),
             (vec!["--json", "--gen-config"], "cannot be combined"),
+            (vec!["--json", "--border"], "cannot be combined"),
+            (vec!["--border", "-j"], "cannot be combined"),
+            (
+                vec!["--json", "--border-title", "left"],
+                "cannot be combined",
+            ),
+            (
+                vec!["--json", "--export", "out.png"],
+                "cannot be combined",
+            ),
+            (
+                vec!["--export", "out.png", "--json"],
+                "cannot be combined",
+            ),
             (vec!["--gen-config-force"], "requires --gen-config"),
             (
                 vec!["--json", "--gen-config-force"],
