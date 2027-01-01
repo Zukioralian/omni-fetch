@@ -1,8 +1,8 @@
 use super::*;
 
-#[cfg(all(unix, not(target_os = "netbsd")))]
+#[cfg(all(unix, not(any(target_os = "netbsd", target_os = "illumos"))))]
 type Statfs = libc::statfs;
-#[cfg(target_os = "netbsd")]
+#[cfg(any(target_os = "netbsd", target_os = "illumos"))]
 type Statfs = libc::statvfs;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,9 +30,9 @@ pub(super) fn statfs_usage(path: &str) -> Option<DiskUsage> {
     {
         let c_path = std::ffi::CString::new(path).ok()?;
         let mut st: Statfs = unsafe { std::mem::zeroed() };
-        #[cfg(not(target_os = "netbsd"))]
+        #[cfg(not(any(target_os = "netbsd", target_os = "illumos")))]
         let rc = unsafe { libc::statfs(c_path.as_ptr(), &mut st) };
-        #[cfg(target_os = "netbsd")]
+        #[cfg(any(target_os = "netbsd", target_os = "illumos"))]
         let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut st) };
         if rc != 0 {
             return None;

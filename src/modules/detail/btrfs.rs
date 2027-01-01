@@ -2,9 +2,9 @@ use crate::utils::{FastMap, FastMapExt as _};
 use std::ffi::CString;
 use std::mem::MaybeUninit;
 
-#[cfg(not(target_os = "netbsd"))]
+#[cfg(not(any(target_os = "netbsd", target_os = "illumos")))]
 type Statfs = libc::statfs;
-#[cfg(target_os = "netbsd")]
+#[cfg(any(target_os = "netbsd", target_os = "illumos"))]
 type Statfs = libc::statvfs;
 
 fn usage_pct(used: u64, available: u64) -> f64 {
