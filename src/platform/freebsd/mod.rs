@@ -413,18 +413,57 @@ fn memory() -> Collected {
     Some((display, vars))
 }
 
+/// Used swap in bytes from the vm.swap_info.<n> xswdev records:
+/// u_int version, int dev, int flags, int nblks, int used, the
+/// last two in pages. Returns None when the nodes are absent.
+fn swap_used_bytes(page: u64) -> Option<u64> {
+    let devices = sysctl_u64(c"vm.nswapdev")?;
+    let mut used_pages = 0u64;
+    for i in 0..devices.min(64) {
+        let name = std::ffi::CString::new(format!("vm.swap_info.{i}")).ok()?;
+        let mut buf = [0u8; 20];
+        let n = sysctl_buf(&name, &mut buf)?;
+        used_pages += xswdev_used_pages(&buf[..n])?;
+    }
+    Some(used_pages.saturating_mul(page))
+}
+
+fn xswdev_used_pages(buf: &[u8]) -> Option<u64> {
+    let used = i32::from_ne_bytes(buf.get(16..20)?.try_into().ok()?);
+    u64::try_from(used).ok()
+}
+
 fn swap() -> Collected {
-    // vm.swap_total is bytes; used swap has no single sysctl node
-    // without kvm, so report total only when it is nonzero and
-    // leave used out rather than inventing it.
+    // vm.swap_total is bytes. Used swap comes from the xswdev
+    // records under vm.swap_info; when they are unreadable the
+    // row reports the total alone rather than inventing used.
     let total = sysctl_u64(c"vm.swap_total")?;
     if total == 0 {
         return None;
     }
     let total_fmt = utils::format_bytes(total);
+    let page = sysctl_u64(c"vm.stats.vm.v_page_size")
+        .or_else(|| u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).ok())
+        .unwrap_or(4096);
+    let Some(used) = swap_used_bytes(page).map(|used| used.min(total)) else {
+        return with_vars(
+            total_fmt.clone(),
+            &[("total", total_fmt), ("t", utils::format_bytes(total))],
+        );
+    };
+    let pct = ((used as u128 * 100 + total as u128 / 2) / total as u128) as u64;
+    let used_fmt = utils::format_bytes(used);
+    let display = format!("{used_fmt} / {total_fmt} ({pct}%)");
     with_vars(
-        total_fmt.clone(),
-        &[("total", total_fmt), ("t", utils::format_bytes(total))],
+        display,
+        &[
+            ("used", used_fmt),
+            ("u", utils::format_bytes(used)),
+            ("total", total_fmt),
+            ("t", utils::format_bytes(total)),
+            ("pct", pct.to_string()),
+            ("p", pct.to_string()),
+        ],
     )
 }
 
@@ -607,7 +646,10 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
 
 #[cfg(test)]
 mod tests {
-    use super::{bios_display, chassis_type_name, decode_sysctl_i64, disk_pct, vmtotal_threads};
+    use super::{
+        bios_display, chassis_type_name, decode_sysctl_i64, disk_pct, vmtotal_threads,
+        xswdev_used_pages,
+    };
 
     #[test]
     fn sysctl_i64_sign_extends_int_nodes() {
@@ -650,6 +692,15 @@ mod tests {
         assert!((disk_pct(2613696, 15103296) - 14.75).abs() < 0.01);
         assert_eq!(disk_pct(0, 100), 0.0);
         assert_eq!(disk_pct(0, 0), 0.0);
+    }
+
+    #[test]
+    fn xswdev_used_offset() {
+        let mut buf = [0u8; 20];
+        buf[12..16].copy_from_slice(&262144i32.to_ne_bytes());
+        buf[16..20].copy_from_slice(&128i32.to_ne_bytes());
+        assert_eq!(xswdev_used_pages(&buf), Some(128));
+        assert_eq!(xswdev_used_pages(&buf[..16]), None);
     }
 
     #[test]
