@@ -428,6 +428,17 @@ fn swap() -> Collected {
     )
 }
 
+/// Percentage the way df reports it: used / (used + available),
+/// so the root reserve counts against the user.
+fn disk_pct(used: u64, avail: u64) -> f64 {
+    let denom = used.saturating_add(avail);
+    if denom > 0 {
+        used as f64 * 100.0 / denom as f64
+    } else {
+        0.0
+    }
+}
+
 fn disk(ctx: &CollectContext<'_>) -> Collected {
     // Root filesystem through statfs; extra folders from the
     // config are statfs'ed the same way and appended.
@@ -455,7 +466,7 @@ fn disk(ctx: &CollectContext<'_>) -> Collected {
         let free = st.f_bfree * block;
         let avail = u64::try_from(st.f_bavail).unwrap_or(0) * block;
         let used = total.saturating_sub(free);
-        let pct = used as f64 * 100.0 / total as f64;
+        let pct = disk_pct(used, avail);
         let used_fmt = utils::format_bytes(used);
         let total_fmt = utils::format_bytes(total);
         parts.push(format!("{used_fmt} / {total_fmt} ({pct:.0}%) - {folder}"));
@@ -596,7 +607,7 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
 
 #[cfg(test)]
 mod tests {
-    use super::{bios_display, chassis_type_name, decode_sysctl_i64, vmtotal_threads};
+    use super::{bios_display, chassis_type_name, decode_sysctl_i64, disk_pct, vmtotal_threads};
 
     #[test]
     fn sysctl_i64_sign_extends_int_nodes() {
@@ -631,6 +642,14 @@ mod tests {
         assert_eq!(chassis_type_name("10"), "Notebook");
         assert_eq!(chassis_type_name("Notebook"), "Notebook");
         assert_eq!(chassis_type_name(" 3 "), "Desktop");
+    }
+
+    #[test]
+    fn disk_pct_follows_df() {
+        // 2.49 GiB used, 14.75 GiB available: df prints 15%.
+        assert!((disk_pct(2613696, 15103296) - 14.75).abs() < 0.01);
+        assert_eq!(disk_pct(0, 100), 0.0);
+        assert_eq!(disk_pct(0, 0), 0.0);
     }
 
     #[test]
