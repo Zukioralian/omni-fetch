@@ -2,6 +2,11 @@ use crate::utils::{FastMap, FastMapExt as _};
 use std::ffi::CString;
 use std::mem::MaybeUninit;
 
+#[cfg(not(target_os = "netbsd"))]
+type Statfs = libc::statfs;
+#[cfg(target_os = "netbsd")]
+type Statfs = libc::statvfs;
+
 fn usage_pct(used: u64, available: u64) -> f64 {
     let denom = used.saturating_add(available);
     if denom == 0 {
@@ -28,7 +33,7 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
         }
         let mount = mount.replace("\\040", " ");
         let c_mount = CString::new(mount.as_bytes()).ok()?;
-        let mut stat: MaybeUninit<libc::statfs> = MaybeUninit::uninit();
+        let mut stat: MaybeUninit<Statfs> = MaybeUninit::uninit();
         let rc = unsafe {
             crate::utils::raw_sys::sys_statfs(c_mount.as_ptr().cast::<u8>(), stat.as_mut_ptr())
         };

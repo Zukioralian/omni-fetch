@@ -615,6 +615,20 @@ jobs:
               gh release upload "$TAG" omni-fetch-freebsd-x86_64.* --clobber
           fi
 
+  netbsd:
+    name: NetBSD x86_64 (cross check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup target add x86_64-unknown-netbsd --toolchain stable
+
+      - name: Check
+        run: cargo +stable check --locked --tests --target x86_64-unknown-netbsd
+
   build:
     name: ${{ matrix.name }}
     needs: checks

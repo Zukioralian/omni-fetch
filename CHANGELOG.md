@@ -1,42 +1,30 @@
 # Changelog
 
-## Unreleased
+## 0.2.4 - 2027-01-01
 
 ### English
 
-- Release packages: deb, rpm and apk for Linux amd64 and arm64.
-- Release package: pkg for FreeBSD x86-64.
-- Release installers: pkg and dmg for macOS, msi for Windows. Both installers are unsigned.
-- Archives and packages carry the man page, shell completions and example presets.
-- Release files carry Sigstore build provenance. The release page holds an SPDX SBOM.
-- FreeBSD `disk` percentage follows df. FreeBSD `swap` reports used space from `vm.swap_info`. Hidden directories no longer count as FreeBSD packages in the fallback layout.
-- OpenBSD runs no longer abort in `current_exe` when an unknown logo is requested.
-- FreeBSD `swap` reads used space through the `vm.swap_info` MIB with the device index appended, and the 64-bit `xswdev` record layout.
-- External text stripping removes APC, DCS, PM and SOS string sequences and the 8-bit C1 forms of CSI, OSC, DCS, SOS, PM and APC, payloads included.
-- An explicit `--image` with declared dimensions past 16,777,216 pixels is an error. The same cap applies before an image reaches a terminal protocol.
-- A character cut in half by the `command` output cap no longer prints as U+FFFD.
-- An explicit `--quotes-file` must be a readable regular file. `--json` cannot be combined with `--border`, `--border-title` or `--export`. Control characters in the `Warnings` row are escaped.
-- A UTF-8 BOM no longer breaks the config, a `--logo-file` or the first `nameserver` in `/etc/resolv.conf`. Link-local IPv6 nameservers with a zone ID are accepted.
-- An explicit `--image` rejects PNG files with a duplicate IHDR, a missing PLTE, an invalid bit depth or IDAT data that inflates past the declared scanlines. Interlaced Adam7 PNG files decode in the built-in decoder and pass the explicit check.
-- The border frame caps at the terminal width, or 120 cells in a pipe, and wraps long rows inside the frame. A key wider than the frame wraps too, with the value below it. Wrapped values keep runs of spaces, and a style left open by a value is reset before the right edge.
+- NetBSD port (x86_64). A dedicated backend in `src/platform/netbsd/` reads `os` from `kern.osrelease`, `cpu` from `machdep.cpu_brand` with `hw.model` as the fallback and `hw.ncpu` for the thread count, `memory` from `hw.physmem64` and the free and inactive page counters of `vm.uvmexp2`, `swap` from the swap page counters of the same structure, `processes` from the returned length of a `kern.proc2` table fetch, `host`, `board` and `bios` from the `machdep.dmi` sysctl nodes with the BIOS date converted from YYYYMMDD to MM/DD/YYYY, `security` from `kern.securelevel`, `initsystem` as rc, and `disk` through statvfs. Shell, terminal, editor, locale, users, datetime, load average, uptime, DNS, local IP, git, quote and devenv reuse the shared POSIX collectors. `packages` counts package directories in `/usr/pkg/pkgdb` or `/var/db/pkg` and names pkgin as the manager when it is installed, pkgsrc otherwise. Battery and CPU temperature stay empty, since both live behind the envsys proplib interface and have no sysctl source. The chassis type stays empty as well: `machdep.dmi.chassis-type` repeats the chassis vendor, and the type itself is only in the raw SMBIOS table. The session cache honours `XDG_CACHE_HOME`. Rows without a readable source stay empty and join the `Unavailable` row. CI gained a NetBSD job that cross-checks `x86_64-unknown-netbsd` with tests.
+
+- Fixes from the NetBSD live test: `disk` multiplies the statvfs counters by `f_frsize`, so FFSv2 sizes match df instead of reading eight times too large, and the percentage follows the df formula; `uptime` reads `kern.boottime` as the timespec NetBSD returns, so it no longer sits at zero; `packages` checks `/usr/pkg/pkgdb` before the older `/var/db/pkg` and does not count hidden directories; `command` output is sanitized, so raw escape sequences and NUL bytes do not reach the table; `--export` names the plain file that blocks its parent directories instead of reporting a bare "File exists".
+
+- Hostile-input fixes on every OS: FreeBSD `swap` reads used space through the `vm.swap_info` MIB with the device index appended; external text stripping removes APC, DCS, PM and SOS string sequences and the 8-bit C1 forms with their payloads; an explicit `--image` past 16,777,216 declared pixels is an error; a character cut by the `command` output cap no longer prints as U+FFFD; an explicit `--quotes-file` must be a regular file; `--json` rejects `--border`, `--border-title` and `--export`; control characters in `Warnings` are escaped.
+
+- More hostile-input fixes: a UTF-8 BOM no longer breaks the config, a `--logo-file` or the first `nameserver` in `/etc/resolv.conf`; link-local IPv6 nameservers with a zone ID are accepted; an explicit `--image` rejects PNG files with a duplicate IHDR, a missing PLTE, an invalid bit depth or IDAT data that inflates past the declared scanlines, and interlaced Adam7 PNG files decode in the built-in decoder; the border frame caps at the terminal width, or 120 cells in a pipe, wraps long rows and long keys inside the frame, keeps runs of spaces when wrapping, and resets a style left open by a value before the right edge; NetBSD `packages` no longer counts the `repos` and `triggers` directories.
+
+- A Nix flake provides the package, the app and a dev shell. The README covers NixOS installs.
 
 ### Русский
 
-- Пакеты релиза: deb, rpm и apk для Linux amd64 и arm64.
-- Пакет релиза: pkg для FreeBSD x86-64.
-- Установщики релиза: pkg и dmg для macOS, msi для Windows. Оба установщика без подписи.
-- В архивах и пакетах лежат man-страница, дополнения для шеллов и примеры пресетов.
-- У файлов релиза есть provenance с подписью Sigstore. На странице релиза лежит SBOM в формате SPDX.
-- Процент `disk` на FreeBSD считается по формуле df. `swap` на FreeBSD показывает занятое место из `vm.swap_info`. Скрытые каталоги больше не считаются пакетами FreeBSD в запасной раскладке.
-- Запуск на OpenBSD больше не падает в `current_exe` при запросе неизвестного логотипа.
-- `swap` на FreeBSD читает занятое место через MIB `vm.swap_info` с добавленным индексом устройства и 64-битной раскладкой записи `xswdev`.
-- Очистка внешнего текста убирает строковые последовательности APC, DCS, PM и SOS и 8-битные C1-формы CSI, OSC, DCS, SOS, PM и APC вместе с payload.
-- Явный `--image` с заявленными размерами больше 16 777 216 пикселей теперь ошибка. Тот же предел действует до передачи картинки протоколу терминала.
-- Символ, разрезанный пределом вывода `command`, больше не печатается как U+FFFD.
-- Явный `--quotes-file` должен быть читаемым обычным файлом. `--json` нельзя сочетать с `--border`, `--border-title` и `--export`. Управляющие символы в строке `Warnings` экранируются.
-- UTF-8 BOM больше не ломает конфиг, `--logo-file` и первый `nameserver` в `/etc/resolv.conf`. Link-local IPv6 nameserver с zone ID принимается.
-- Явный `--image` отклоняет PNG с дублем IHDR, без PLTE, с неверной глубиной бита и с IDAT, который разворачивается дальше заявленных строк пикселей. PNG с interlacing Adam7 декодируется встроенным декодером и проходит явную проверку.
-- Рамка ограничена шириной терминала, а в pipe шириной 120 ячеек, и переносит длинные строки внутри рамки. Ключ шире рамки тоже переносится, значение идёт под ним. При переносе значения серии пробелов сохраняются, а незакрытый стиль значения сбрасывается перед правым краем.
+- Порт на NetBSD (x86_64). Отдельный бэкенд в `src/platform/netbsd/` читает `os` из `kern.osrelease`, `cpu` из `machdep.cpu_brand` с `hw.model` как запасным вариантом и `hw.ncpu` для числа потоков, `memory` из `hw.physmem64` и счётчиков свободных и неактивных страниц `vm.uvmexp2`, `swap` из счётчиков страниц подкачки той же структуры, `processes` из возвращённой длины таблицы `kern.proc2`, `host`, `board` и `bios` из sysctl-узлов `machdep.dmi` с датой BIOS, приведённой из YYYYMMDD к MM/DD/YYYY, `security` из `kern.securelevel`, `initsystem` как rc, а `disk` через statvfs. Shell, терминал, редактор, локаль, пользователи, дата и время, load average, uptime, DNS, локальный IP, git, quote и devenv берут общие POSIX-коллекторы. `packages` считает каталоги пакетов в `/usr/pkg/pkgdb` или `/var/db/pkg` и называет менеджером pkgin, когда он установлен, иначе pkgsrc. Батарея и температура CPU остаются пустыми: обе живут за интерфейсом envsys на proplib, sysctl-источника у них нет. Тип корпуса тоже пустой: `machdep.dmi.chassis-type` повторяет вендора корпуса, а сам тип есть только в сырой таблице SMBIOS. Кэш сессии учитывает `XDG_CACHE_HOME`. Строки без читаемого источника остаются пустыми и попадают в строку `Unavailable`. В CI появилась NetBSD-джоба с кросс-проверкой `x86_64-unknown-netbsd` вместе с тестами.
+
+- Исправления по живому тесту на NetBSD: `disk` умножает счётчики statvfs на `f_frsize`, поэтому размеры на FFSv2 совпадают с df, а не читаются в восемь раз больше, и процент считается по формуле df; `uptime` читает `kern.boottime` как timespec, который возвращает NetBSD, и больше не стоит на нуле; `packages` проверяет `/usr/pkg/pkgdb` раньше старого `/var/db/pkg` и не считает скрытые каталоги; вывод `command` санитизируется, сырые escape-последовательности и NUL-байты в таблицу не попадают; `--export` называет обычный файл, который блокирует родительские каталоги, вместо голого "File exists".
+
+- Исправления по враждебному вводу на всех ОС: `swap` на FreeBSD читает занятое место через MIB `vm.swap_info` с добавленным индексом устройства; очистка внешнего текста убирает строковые последовательности APC, DCS, PM и SOS и 8-битные C1-формы вместе с payload; явный `--image` с заявленными размерами больше 16 777 216 пикселей теперь ошибка; символ, разрезанный пределом вывода `command`, не печатается как U+FFFD; явный `--quotes-file` должен быть обычным файлом; `--json` отклоняет `--border`, `--border-title` и `--export`; управляющие символы в `Warnings` экранируются.
+
+- Ещё исправления по враждебному вводу: UTF-8 BOM больше не ломает конфиг, `--logo-file` и первый `nameserver` в `/etc/resolv.conf`; link-local IPv6 nameserver с zone ID принимается; явный `--image` отклоняет PNG с дублем IHDR, без PLTE, с неверной глубиной бита и с IDAT, который разворачивается дальше заявленных строк пикселей, а PNG с interlacing Adam7 декодируется встроенным декодером; рамка ограничена шириной терминала, а в pipe шириной 120 ячеек, переносит длинные строки и длинные ключи внутри рамки, сохраняет серии пробелов при переносе и сбрасывает незакрытый стиль значения перед правым краем; `packages` на NetBSD больше не считает каталоги `repos` и `triggers`.
+
+- Nix flake даёт пакет, приложение и dev shell. README описывает установку на NixOS.
 
 ## 0.2.3 - 2027-01-01
 

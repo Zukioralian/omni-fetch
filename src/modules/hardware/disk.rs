@@ -6,6 +6,11 @@ use crate::utils;
 use crate::utils::{FastMap, FastMapExt as _};
 use std::borrow::Cow;
 
+#[cfg(not(target_os = "netbsd"))]
+type Statfs = libc::statfs;
+#[cfg(target_os = "netbsd")]
+type Statfs = libc::statvfs;
+
 /// Device-selection options for `disk` (config `disk_folders`,
 /// `disk_show_removable`, `disk_show_btrfs_subvolumes`). The default
 /// is exactly the historical behaviour: every mount that passes the
@@ -216,7 +221,7 @@ fn root_birth_time() -> Option<i64> {
         }
         Some(stx.stx_btime.tv_sec)
     }
-    #[cfg(darwin_like)]
+    #[cfg(any(darwin_like, target_os = "netbsd"))]
     {
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
         let rc = unsafe { libc::stat(c"/".as_ptr(), &mut st) };
@@ -574,7 +579,7 @@ pub fn collect_with_options(options: DiskOptions<'_>) -> Option<(String, FastMap
             }
             let mut c_mount = [0u8; 4096];
             c_mount[..mount_bytes.len()].copy_from_slice(mount_bytes);
-            let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+            let mut st: Statfs = unsafe { std::mem::zeroed() };
             if unsafe { crate::utils::raw_sys::sys_statfs(c_mount.as_ptr(), &mut st) } != 0 {
                 continue;
             }

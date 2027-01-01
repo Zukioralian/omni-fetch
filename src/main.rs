@@ -1597,6 +1597,35 @@ fn normalize_cli_args(
     Ok(out)
 }
 
+/// Write an export file, creating missing parent directories.
+/// When a parent component already exists as a plain file,
+/// `create_dir_all` reports that as "File exists" on NetBSD,
+/// which reads like the export target itself is in the way.
+/// Name the blocking component instead.
+fn write_export_file(target: &std::path::Path, content: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = target.parent() {
+        for ancestor in parent.ancestors() {
+            if ancestor.as_os_str().is_empty() {
+                continue;
+            }
+            match std::fs::metadata(ancestor) {
+                Ok(meta) if !meta.is_dir() => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::NotADirectory,
+                        format!("{} is not a directory", ancestor.display()),
+                    ));
+                }
+                Ok(_) => break,
+                Err(_) => continue,
+            }
+        }
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    std::fs::write(target, content)
+}
+
 fn main() {
     // args_os + byte comparison: `env::args()` panics on non-UTF-8
     // arguments. Flag names match on bytes; values convert lossily
@@ -3073,12 +3102,7 @@ fn main() {
         let write_result = if bare {
             Ok(())
         } else {
-            match target.parent() {
-                Some(parent) if !parent.as_os_str().is_empty() => {
-                    std::fs::create_dir_all(parent).and_then(|()| std::fs::write(&target, &content))
-                }
-                _ => std::fs::write(&target, &content),
-            }
+            write_export_file(&target, &content)
         };
         if bare {
             use std::io::Write as _;
@@ -3146,6 +3170,26 @@ mod tests {
 
     fn config(text: &str) -> Config {
         Config::parse(text)
+    }
+
+    #[test]
+    fn export_write_creates_parents_and_names_blockers() {
+        let dir =
+            std::env::temp_dir().join(format!("omni-fetch-export-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Missing parents are created.
+        let nested = dir.join("a/b/out.txt");
+        write_export_file(&nested, b"hi").unwrap();
+        assert_eq!(std::fs::read(&nested).unwrap(), b"hi");
+        // A plain file where a directory is needed is named in
+        // the error, not reported as a bare "File exists".
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, b"x").unwrap();
+        let err = write_export_file(&blocker.join("out.txt"), b"hi").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::NotADirectory);
+        assert!(err.to_string().contains("is not a directory"), "err: {err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(target_os = "linux")]
