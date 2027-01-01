@@ -356,16 +356,18 @@ pub fn packages() -> Collected {
 }
 
 /// Installed pkgsrc package count: one directory per package in
-/// the package database. The database lives in /var/db/pkg on
-/// older installs and /usr/pkg/pkgdb on newer ones; the first
-/// directory that holds packages wins, so a leftover empty
-/// directory does not shadow the real one and the two are never
-/// summed.
+/// the package database. The database lives in /usr/pkg/pkgdb
+/// on current installs and /var/db/pkg on older ones, so the
+/// current location is checked first: a leftover /var/db/pkg
+/// with a stray entry or two must not shadow the real database.
+/// The first directory that holds packages wins, so an empty
+/// directory does not shadow the real one either, and the two
+/// are never summed. Hidden entries are not packages.
 fn count_pkgsrc_database() -> Option<u64> {
-    for path in [c"/var/db/pkg", c"/usr/pkg/pkgdb"] {
+    for path in [c"/usr/pkg/pkgdb", c"/var/db/pkg"] {
         let mut count = 0u64;
         let opened = utils::scan_dir_typed(path, |name, dirfd, d_type| {
-            if utils::entry_is_dir(dirfd, name, d_type) {
+            if !name.starts_with(b".") && utils::entry_is_dir(dirfd, name, d_type) {
                 count += 1;
             }
         });
