@@ -96,7 +96,7 @@ pub fn visible_width(line: &str) -> usize {
     let mut width = 0usize;
     let mut i = 0usize;
     while i < bytes.len() {
-        if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
+        if bytes[i] == b'$' && i + 1 < bytes.len() && (b'0'..=b'7').contains(&bytes[i + 1]) {
             i += 2;
             continue;
         }
@@ -407,7 +407,7 @@ pub fn push_stripped(out: &mut String, line: &str) -> usize {
     loop {
         out.push_str(&line[start..pos]);
         width += char_count(&line[start..pos]);
-        if pos + 1 < bytes.len() && bytes[pos + 1].is_ascii_digit() {
+        if pos + 1 < bytes.len() && (b'0'..=b'7').contains(&bytes[pos + 1]) {
             start = pos + 2;
         } else {
             out.push('$');
@@ -446,7 +446,7 @@ pub fn push_colorized(out: &mut String, line: &str, default_color: &str) -> usiz
     loop {
         out.push_str(&line[start..pos]);
         width += char_count(&line[start..pos]);
-        if pos + 1 < bytes.len() && bytes[pos + 1].is_ascii_digit() {
+        if pos + 1 < bytes.len() && (b'0'..=b'7').contains(&bytes[pos + 1]) {
             let code = match bytes[pos + 1] {
                 b'0' => "\x1b[0m",
                 b'1' => "\x1b[31m",
@@ -578,8 +578,17 @@ mod tests {
         assert_eq!(push_stripped(&mut out, "$6.:$3-==$1++++"), 9);
         assert_eq!(out, ".:-==++++");
         let mut out = String::new();
-        assert_eq!(push_colorized(&mut out, "$1ab$9c$d", "\x1b[36m"), 5);
-        assert_eq!(out, "\x1b[31mabc$d\x1b[0m");
+        assert_eq!(push_colorized(&mut out, "$1ab$9c$d", "\x1b[36m"), 7);
+        assert_eq!(out, "\x1b[31mab$9c$d\x1b[0m");
+        // $8/$9 are not colour placeholders: literal text in a
+        // custom logo file ($99 must not lose its $9).
+        let mut out = String::new();
+        assert_eq!(push_colorized(&mut out, "cost $99 and $8", ""), 15);
+        assert_eq!(out, "cost $99 and $8\x1b[0m");
+        let mut out = String::new();
+        assert_eq!(push_stripped(&mut out, "cost $99"), 8);
+        assert_eq!(out, "cost $99");
+        assert_eq!(visible_width("cost $99"), 8);
         // A trailing $0 is the line's one reset, not two.
         let mut out = String::new();
         assert_eq!(push_colorized(&mut out, "$1ab$0", "\x1b[36m"), 2);
