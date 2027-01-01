@@ -199,3 +199,90 @@ pub fn default_logo_color(id: &str) -> &'static str {
     }
     "\x1b[33m"
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn themes_are_unique_and_findable() {
+        let mut names: Vec<&str> = THEMES.iter().map(|t| t.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), THEMES.len());
+        for theme in THEMES {
+            assert_eq!(find_theme(theme.name).unwrap().name, theme.name);
+            assert!(find_theme(&theme.name.to_uppercase()).is_some());
+            for color in [
+                theme.key_color,
+                theme.title_color,
+                theme.accent_color,
+                theme.border_color,
+            ] {
+                assert!(color.starts_with("\x1b[38;2;"), "{color:?}");
+                assert!(color.ends_with('m'));
+            }
+        }
+        assert!(find_theme("no-such-theme").is_none());
+        assert!(find_theme("").is_none());
+    }
+
+    #[test]
+    fn gradients_are_unique_and_nonempty() {
+        let mut names: Vec<&str> = GRADIENTS.iter().map(|g| g.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), GRADIENTS.len());
+        for gradient in GRADIENTS {
+            assert!(gradient.colors.len() >= 2, "{}", gradient.name);
+            assert_eq!(find_gradient(gradient.name).unwrap().name, gradient.name);
+        }
+        assert!(find_gradient("RAINBOW").is_some());
+        assert!(find_gradient("nope").is_none());
+    }
+
+    #[test]
+    fn parse_color_spec_hex_and_names() {
+        assert_eq!(
+            parse_color_spec("#FF8000").as_deref(),
+            Some("\x1b[38;2;255;128;0m")
+        );
+        assert_eq!(
+            parse_color_spec(" #000000 ").as_deref(),
+            Some("\x1b[38;2;0;0;0m")
+        );
+        assert_eq!(parse_color_spec("red").as_deref(), Some("\x1b[31m"));
+        assert_eq!(parse_color_spec("RED").as_deref(), Some("\x1b[31m"));
+        assert_eq!(parse_color_spec("bright_cyan").as_deref(), Some("\x1b[96m"));
+        assert_eq!(parse_color_spec("gray"), parse_color_spec("grey"));
+    }
+
+    #[test]
+    fn parse_color_spec_rejects_garbage() {
+        for bad in [
+            "",
+            "#12345",
+            "#1234567",
+            "#GGGGGG",
+            "#",
+            "orange",
+            "38;2;1;2;3",
+            "red blue",
+        ] {
+            assert_eq!(parse_color_spec(bad), None, "{bad:?}");
+            assert!(!valid_color_spec(bad), "{bad:?}");
+        }
+        assert!(valid_color_spec("#abcdef"));
+        assert!(valid_color_spec("white"));
+    }
+
+    #[test]
+    fn default_logo_color_matches_distro_substrings() {
+        assert_eq!(default_logo_color("void"), "\x1b[32m");
+        assert_eq!(default_logo_color("Arch Linux"), "\x1b[36m");
+        assert_eq!(default_logo_color("ubuntu-24.04"), "\x1b[38;2;233;84;32m");
+        assert_eq!(default_logo_color("NixOS"), "\x1b[34m");
+        assert_eq!(default_logo_color("unknown-distro"), "\x1b[33m");
+        assert_eq!(default_logo_color(""), "\x1b[33m");
+    }
+}

@@ -632,4 +632,32 @@ mod tests {
         assert!(parse_uvmexp(&[0i32; 24]).is_none());
         assert_eq!(pages_to_bytes(-5, 4096), 0);
     }
+    #[test]
+    fn pages_to_bytes_clamps_and_saturates() {
+        assert_eq!(pages_to_bytes(0, 4096), 0);
+        assert_eq!(pages_to_bytes(-5, 4096), 0);
+        assert_eq!(pages_to_bytes(10, 0), 0);
+        assert_eq!(pages_to_bytes(10, -4096), 0);
+        assert_eq!(
+            pages_to_bytes(i32::MAX, i32::MAX),
+            u64::from(i32::MAX as u32) * u64::from(i32::MAX as u32)
+        );
+    }
+
+    #[test]
+    fn uvmexp_rejects_short_and_degenerate() {
+        assert!(parse_uvmexp(&[0i32; 24]).is_none());
+        assert!(parse_uvmexp(&[4096i32; 10]).is_none());
+        assert!(parse_uvmexp(&[]).is_none());
+    }
+
+    #[test]
+    fn disk_usage_edge_cases() {
+        let (used, total, avail, pct) = disk_usage(100, 0, 0, 512, 512).unwrap();
+        assert_eq!((used, total, avail), (100 * 512, 100 * 512, 0));
+        assert!((pct - 100.0).abs() < 0.01);
+        let (_, _, _, pct) = disk_usage(100, 100, 100, 512, 512).unwrap();
+        assert!(pct.abs() < 0.01);
+        assert!(disk_usage(100, 50, 50, 0, 0).is_none());
+    }
 }

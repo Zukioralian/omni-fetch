@@ -69,7 +69,6 @@ pub mod peripherals;
     allow(dead_code)
 )]
 pub mod system;
-#[cfg(unix)]
 #[cfg_attr(
     any(
         darwin_like,
@@ -77,7 +76,8 @@ pub mod system;
         target_os = "freebsd",
         target_os = "netbsd",
         target_os = "openbsd",
-        target_os = "dragonfly"
+        target_os = "dragonfly",
+        windows
     ),
     allow(dead_code)
 )]
