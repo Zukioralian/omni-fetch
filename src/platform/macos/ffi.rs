@@ -526,12 +526,13 @@ pub(super) fn csr_active_config() -> Option<u32> {
 /// protection is on. `csrutil disable` sets CSR_DISABLE_FLAGS
 /// (untrusted kexts, unrestricted FS, task_for_pid, kernel debugger,
 /// Apple internal, unrestricted dtrace, unrestricted NVRAM); the
-/// internal bit is not required to call SIP disabled, since a config
-/// without it still lifts every user-facing protection. Anything in
+/// internal and kernel-debugger bits are not required to call SIP
+/// disabled, since a config without them still lifts every
+/// user-facing protection. Anything in
 /// between is a partial/custom configuration, which `csrutil status`
 /// reports as unknown rather than enabled.
 pub(super) fn sip_label(config: u32) -> &'static str {
-    const CSR_DISABLE_FLAGS: u32 = 0x01 | 0x02 | 0x04 | 0x08 | 0x20 | 0x40;
+    const CSR_DISABLE_FLAGS: u32 = 0x01 | 0x02 | 0x04 | 0x20 | 0x40;
     if config == 0 {
         "SIP"
     } else if config & CSR_DISABLE_FLAGS == CSR_DISABLE_FLAGS {
