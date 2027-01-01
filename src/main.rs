@@ -2965,15 +2965,18 @@ fn main() {
     }
     renderer.nerd_only = nerd_only;
 
-    // Terminal width for the narrow-terminal logo downgrade and
-    // `disable_linewrap` clipping: one TIOCGWINSZ ioctl, and only
-    // when the plain table may show an ASCII logo or clipping was
-    // requested. JSON, export, `logo = none` and a border-suppressed
-    // side logo never pay for it; a pipe answers ENOTTY and skips the
-    // narrow-terminal downgrade (oversized logos still downgrade).
+    // Terminal width for the narrow-terminal logo downgrade,
+    // `disable_linewrap` clipping and the border frame cap: one
+    // TIOCGWINSZ ioctl, and only when the plain table may show an
+    // ASCII logo, clipping was requested or the frame is on. JSON
+    // and export never pay for it; a pipe answers ENOTTY and the
+    // frame falls back to its pipe cap.
     let top_logo = logo_top || cfg.logo == "top";
     let ascii_logo_may_show = (cfg.logo != "none" || image_from_cli) && (!cfg.border || top_logo);
-    if export_target.is_none() && !json_mode && (cfg.disable_linewrap || ascii_logo_may_show) {
+    if export_target.is_none()
+        && !json_mode
+        && (cfg.disable_linewrap || cfg.border || ascii_logo_may_show)
+    {
         renderer.terminal_width = ui::renderer::terminal_width();
     }
 
