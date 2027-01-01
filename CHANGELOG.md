@@ -17,8 +17,8 @@
 - A character cut in half by the `command` output cap no longer prints as U+FFFD.
 - An explicit `--quotes-file` must be a readable regular file. `--json` cannot be combined with `--border`, `--border-title` or `--export`. Control characters in the `Warnings` row are escaped.
 - A UTF-8 BOM no longer breaks the config, a `--logo-file` or the first `nameserver` in `/etc/resolv.conf`. Link-local IPv6 nameservers with a zone ID are accepted.
-- An explicit `--image` rejects PNG files with a duplicate IHDR, a missing PLTE, an invalid bit depth, interlacing or IDAT data that inflates past the declared scanlines.
-- The border frame caps at the terminal width, or 120 cells in a pipe, and wraps long rows inside the frame.
+- An explicit `--image` rejects PNG files with a duplicate IHDR, a missing PLTE, an invalid bit depth or IDAT data that inflates past the declared scanlines. Interlaced Adam7 PNG files decode in the built-in decoder and pass the explicit check.
+- The border frame caps at the terminal width, or 120 cells in a pipe, and wraps long rows inside the frame. A key wider than the frame wraps too, with the value below it. Wrapped values keep runs of spaces, and a style left open by a value is reset before the right edge.
 
 ### Русский
 
@@ -35,8 +35,8 @@
 - Символ, разрезанный пределом вывода `command`, больше не печатается как U+FFFD.
 - Явный `--quotes-file` должен быть читаемым обычным файлом. `--json` нельзя сочетать с `--border`, `--border-title` и `--export`. Управляющие символы в строке `Warnings` экранируются.
 - UTF-8 BOM больше не ломает конфиг, `--logo-file` и первый `nameserver` в `/etc/resolv.conf`. Link-local IPv6 nameserver с zone ID принимается.
-- Явный `--image` отклоняет PNG с дублем IHDR, без PLTE, с неверной глубиной бита, с interlacing и с IDAT, который разворачивается дальше заявленных строк пикселей.
-- Рамка ограничена шириной терминала, а в pipe шириной 120 ячеек, и переносит длинные строки внутри рамки.
+- Явный `--image` отклоняет PNG с дублем IHDR, без PLTE, с неверной глубиной бита и с IDAT, который разворачивается дальше заявленных строк пикселей. PNG с interlacing Adam7 декодируется встроенным декодером и проходит явную проверку.
+- Рамка ограничена шириной терминала, а в pipe шириной 120 ячеек, и переносит длинные строки внутри рамки. Ключ шире рамки тоже переносится, значение идёт под ним. При переносе значения серии пробелов сохраняются, а незакрытый стиль значения сбрасывается перед правым краем.
 
 ## 0.2.3 - 2027-01-01
 
