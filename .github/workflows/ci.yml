@@ -122,6 +122,37 @@ jobs:
           rm -rf dist/*
           ls -lh "$artifact" "$artifact.sha256"
 
+      # Unsigned pkg and dmg next to the tarball. Signing and
+      # notarization need an Apple Developer certificate, which
+      # the project does not have; the tarball stays the
+      # recommended download.
+      - name: Package pkg and dmg
+        run: |
+          version="${{ inputs.release_tag || github.ref_name }}"
+          version="${version#v}"
+          case "$version" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) version="$(grep '^version' Cargo.toml | cut -d'"' -f2)" ;;
+          esac
+          mkdir -p pkgroot/bin pkgroot/share/doc/omni-fetch dmgroot
+          cp "target/${{ matrix.target }}/release/omni-fetch" pkgroot/bin/omni-fetch
+          sh tools/stage-extras.sh pkgroot/share/doc/omni-fetch
+          mkdir -p pkgroot/share/man/man1
+          mv pkgroot/share/doc/omni-fetch/man/omni-fetch.1 pkgroot/share/man/man1/
+          rmdir pkgroot/share/doc/omni-fetch/man
+          pkgbuild --root pkgroot --identifier com.zukioralian.omni-fetch \
+            --version "$version" --install-location /usr/local \
+            "omni-fetch-macos-${{ matrix.arch }}.pkg"
+          cp "target/${{ matrix.target }}/release/omni-fetch" dmgroot/omni-fetch
+          sh tools/stage-extras.sh dmgroot
+          hdiutil create -volname omni-fetch -srcfolder dmgroot -ov \
+            -format UDZO "omni-fetch-macos-${{ matrix.arch }}.dmg"
+          for f in "omni-fetch-macos-${{ matrix.arch }}.pkg" \
+                   "omni-fetch-macos-${{ matrix.arch }}.dmg"; do
+            shasum -a 256 "$f" | awk '{print $1"  "$2}' > "$f.sha256"
+          done
+          ls -lh omni-fetch-macos-${{ matrix.arch }}.*
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -129,6 +160,10 @@ jobs:
           path: |
             omni-fetch-macos-${{ matrix.arch }}.tar.gz
             omni-fetch-macos-${{ matrix.arch }}.tar.gz.sha256
+            omni-fetch-macos-${{ matrix.arch }}.pkg
+            omni-fetch-macos-${{ matrix.arch }}.pkg.sha256
+            omni-fetch-macos-${{ matrix.arch }}.dmg
+            omni-fetch-macos-${{ matrix.arch }}.dmg.sha256
           if-no-files-found: error
 
       # macOS runners queue the longest, so the release does not wait
@@ -142,12 +177,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
-          artifact="omni-fetch-macos-${{ matrix.arch }}.tar.gz"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$artifact" "$artifact.sha256" --clobber
+            gh release upload "$TAG" omni-fetch-macos-${{ matrix.arch }}.* --clobber
           else
-            gh release create "$TAG" "$artifact" "$artifact.sha256" --title "$TAG" --notes-file CHANGELOG.md || \
-              gh release upload "$TAG" "$artifact" "$artifact.sha256" --clobber
+            gh release create "$TAG" omni-fetch-macos-${{ matrix.arch }}.* --title "$TAG" --notes-file CHANGELOG.md || \
+              gh release upload "$TAG" omni-fetch-macos-${{ matrix.arch }}.* --clobber
           fi
 
   windows:
