@@ -1615,7 +1615,7 @@ pub fn illumos_unavailable(id: &str) -> bool {
 /// when platform or package data is absent. An explicit `-m`
 /// selection and `--show-errors` still report them.
 #[cfg(any(target_os = "haiku", test))]
-pub fn Haiku_unavailable(id: &str) -> bool {
+pub fn haiku_unavailable(id: &str) -> bool {
     matches!(
         id,
         "loadavg"
