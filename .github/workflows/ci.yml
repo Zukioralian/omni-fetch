@@ -273,6 +273,28 @@ jobs:
           Remove-Item dist/omni-fetch-upx.exe
           Get-Item $artifact, "$artifact.sha256" | Format-Table Name, Length
 
+      # Unsigned MSI next to the zips. Code signing needs a
+      # certificate the project does not have, so SmartScreen
+      # will warn; the zip stays the recommended download.
+      - name: Package MSI
+        shell: pwsh
+        run: |
+          $version = "${{ inputs.release_tag || github.ref_name }}"
+          $version = $version -replace '^v',''
+          if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
+            $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          }
+          $arch = @{ x86_64 = 'x64'; aarch64 = 'arm64'; x86 = 'x86' }['${{ matrix.arch }}']
+          dotnet tool install --global wix --version 5.*
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          $artifact = "omni-fetch-windows-${{ matrix.arch }}.msi"
+          wix build packaging/windows/omni-fetch.wxs -arch $arch \
+            -d Version=$version -d Stage=$PWD\dist -o $artifact
+          if ($LASTEXITCODE -ne 0) { throw "wix failed with $LASTEXITCODE" }
+          $hash = (Get-FileHash -Algorithm SHA256 $artifact).Hash.ToLower()
+          [IO.File]::WriteAllText("$PWD\$artifact.sha256", "$hash  $artifact`n")
+          Get-Item $artifact, "$artifact.sha256" | Format-Table Name, Length
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -280,6 +302,8 @@ jobs:
           path: |
             omni-fetch-windows-${{ matrix.arch }}-msvc*.zip
             omni-fetch-windows-${{ matrix.arch }}-msvc*.zip.sha256
+            omni-fetch-windows-${{ matrix.arch }}.msi
+            omni-fetch-windows-${{ matrix.arch }}.msi.sha256
           if-no-files-found: error
 
   android:
