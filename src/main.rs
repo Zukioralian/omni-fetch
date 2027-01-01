@@ -1319,6 +1319,9 @@ fn validate_cli_value(flag: &str, value: &std::ffi::OsStr) -> Result<(), String>
         _ => None,
     };
     match invalid {
+        // A reason with its own pointer (`--list-themes`) does not
+        // get the generic `(see --help)` on top of it.
+        Some(why) if why.contains("(see ") => Err(format!("omni-fetch: {flag}: {why}")),
         Some(why) => Err(cli_error(format!("{flag}: {why}"))),
         None => Ok(()),
     }
@@ -3565,6 +3568,9 @@ mod tests {
             assert!(error.contains(needle), "{args:?}: {error}");
             assert!(!error.contains("secret"), "value echoed: {error}");
         }
+        // One hint only: --list-themes, not that plus --help.
+        let error = norm(&["--theme", "nope"]).unwrap_err();
+        assert_eq!(error, "omni-fetch: --theme: unknown theme (see --list-themes)");
     }
 
     #[test]
