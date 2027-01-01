@@ -315,6 +315,18 @@ fn empty_module_reason(
     })
 }
 
+/// The `colors` row value: ANSI blocks only when colour output
+/// is actually on. JSON, `--no-color`, `NO_COLOR` and
+/// `TERM=dumb` get plain blocks, so no escape leaks into data
+/// or a terminal that cannot show it.
+fn colors_value(no_color: bool) -> &'static str {
+    if no_color {
+        "████████████████"
+    } else {
+        "\x1b[30m██\x1b[31m██\x1b[32m██\x1b[33m██\x1b[34m██\x1b[35m██\x1b[36m██\x1b[37m██\x1b[0m"
+    }
+}
+
 /// Short host name: the part before the first dot.
 fn short_host(host: &str) -> &str {
     host.split('.').next().unwrap_or(host)
@@ -2271,7 +2283,12 @@ fn main() {
             );
             continue;
         } else if mod_id == "colors" {
-            let color_blocks = "\x1b[30m██\x1b[31m██\x1b[32m██\x1b[33m██\x1b[34m██\x1b[35m██\x1b[36m██\x1b[37m██\x1b[0m";
+            let color_blocks = colors_value(
+                json_mode
+                    || !cfg.color
+                    || utils::env_present(c"NO_COLOR")
+                    || utils::env_trimmed_str(c"TERM") == Some("dumb"),
+            );
             collection.place(
                 index,
                 Slot::output(ModuleOutput {
@@ -3408,6 +3425,13 @@ mod tests {
             Some("skipped: negative cache".into()),
         );
         assert_eq!(slot.error.unwrap().1, "skipped: negative cache");
+    }
+
+    #[test]
+    fn colors_value_plain_without_colour() {
+        assert!(!colors_value(true).contains('\x1b'));
+        assert_eq!(colors_value(true).chars().count(), 16);
+        assert!(colors_value(false).contains("\x1b[30m"));
     }
 
     #[test]

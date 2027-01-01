@@ -386,7 +386,9 @@ impl<'a> Renderer<'a> {
 
         let gradient = gradient_arg.and_then(find_gradient);
 
-        let no_color = !cfg.color || crate::utils::env_present(c"NO_COLOR");
+        let no_color = !cfg.color
+            || crate::utils::env_present(c"NO_COLOR")
+            || crate::utils::env_trimmed_str(c"TERM") == Some("dumb");
 
         // [style] colors: explicit key_color/title_color win over the
         // theme, the theme wins over the built-in default. Invalid specs
