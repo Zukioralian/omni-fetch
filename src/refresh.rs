@@ -363,3 +363,28 @@ pub fn run(args: &[String]) -> i32 {
     cache.save_retry();
     0
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn module_bits_are_distinct() {
+        assert_eq!(module_bit("publicip"), 1);
+        assert_eq!(module_bit("weather"), 2);
+        assert_eq!(module_bit("publicip") & module_bit("weather"), 0);
+        assert_eq!(module_bit("cpu"), 0);
+        assert_eq!(module_bit(""), 0);
+    }
+
+    #[test]
+    fn markers_are_per_module_and_kind() {
+        assert_eq!(negative_marker("publicip"), "publicip#neg");
+        assert_eq!(attempt_marker("publicip"), "publicip#try");
+        assert_eq!(negative_marker("weather"), "weather#neg");
+        assert_eq!(attempt_marker("weather"), "weather#try");
+        assert_eq!(negative_marker("cpu"), "");
+        assert_eq!(attempt_marker(""), "");
+        assert_ne!(negative_marker("weather"), attempt_marker("weather"));
+    }
+}

@@ -7,7 +7,7 @@ use super::process::{exe_stem, parent_chain};
 use crate::utils;
 use std::fs;
 use std::mem::MaybeUninit;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::LazyLock;
 
 const SHELLS: &[&str] = &[

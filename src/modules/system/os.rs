@@ -182,3 +182,76 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
 
     Some((display, vars))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::parse_os_release_into;
+
+    #[derive(Default)]
+    struct Fields {
+        name: String,
+        version: String,
+        version_id: String,
+        codename: String,
+        id: String,
+        id_like: String,
+        variant: String,
+        build_id: String,
+    }
+
+    fn parse(content: &str) -> Fields {
+        let mut f = Fields::default();
+        parse_os_release_into(
+            content,
+            &mut f.name,
+            &mut f.version,
+            &mut f.version_id,
+            &mut f.codename,
+            &mut f.id,
+            &mut f.id_like,
+            &mut f.variant,
+            &mut f.build_id,
+        );
+        f
+    }
+
+    #[test]
+    fn parses_quoted_and_bare_values() {
+        let f = parse(
+            "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nNAME=Debian\nVERSION_ID=\"13\"\n\
+             VERSION_CODENAME=trixie\nID=debian\nID_LIKE=ubuntu\n",
+        );
+        assert_eq!(f.name, "Debian GNU/Linux 13 (trixie)");
+        assert_eq!(f.version_id, "13");
+        assert_eq!(f.codename, "trixie");
+        assert_eq!(f.id, "debian");
+        assert_eq!(f.id_like, "ubuntu");
+    }
+
+    #[test]
+    fn first_value_wins_and_comments_are_skipped() {
+        let f = parse("# comment\n\nID=first\nID=second\nBROKEN LINE\nNAME='Single Quoted'\n");
+        assert_eq!(f.id, "first");
+        assert_eq!(f.name, "Single Quoted");
+    }
+
+    #[test]
+    fn lsb_release_aliases_fill_the_same_fields() {
+        let f = parse(
+            "DISTRIB_ID=Ubuntu\nDISTRIB_RELEASE=24.04\nDISTRIB_CODENAME=noble\n\
+             DISTRIB_DESCRIPTION=\"Ubuntu 24.04 LTS\"\n",
+        );
+        assert_eq!(f.id, "Ubuntu");
+        assert_eq!(f.version_id, "24.04");
+        assert_eq!(f.codename, "noble");
+        assert_eq!(f.name, "Ubuntu 24.04 LTS");
+    }
+
+    #[test]
+    fn empty_and_garbage_input_stays_empty() {
+        let f = parse("");
+        assert!(f.name.is_empty() && f.id.is_empty());
+        let f = parse("=value\nKEY=\n===\n");
+        assert!(f.name.is_empty() && f.version.is_empty());
+    }
+}

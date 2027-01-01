@@ -448,7 +448,7 @@ fn render(rendered: &str) -> Result<Image, String> {
         h,
         px: vec![0; w * h * 3],
     };
-    for pixel in img.px.chunks_exact_mut(3) {
+    for pixel in img.px.as_chunks_mut::<3>().0 {
         pixel.copy_from_slice(&[BG.0, BG.1, BG.2]);
     }
     let mut masks = HashMap::new();
@@ -465,7 +465,7 @@ fn render(rendered: &str) -> Result<Image, String> {
                 if bg != BG {
                     for dy in 0..CELL_H {
                         let start = ((y0 + dy) * w + x0) * 3;
-                        for pixel in img.px[start..start + cell_px_w * 3].chunks_exact_mut(3) {
+                        for pixel in img.px[start..start + cell_px_w * 3].as_chunks_mut::<3>().0 {
                             pixel.copy_from_slice(&[bg.0, bg.1, bg.2]);
                         }
                     }

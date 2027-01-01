@@ -352,3 +352,109 @@ pub fn encode(img: &Image) -> Result<Vec<u8>, String> {
     out.extend_from_slice(&[0xFF, 0xD9]); // EOI
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn img(w: usize, h: usize, px: Vec<u8>) -> Image {
+        Image { w, h, px }
+    }
+
+    #[test]
+    fn category_counts_magnitude_bits() {
+        assert_eq!(category(0), 0);
+        assert_eq!(category(1), 1);
+        assert_eq!(category(-1), 1);
+        assert_eq!(category(2), 2);
+        assert_eq!(category(-3), 2);
+        assert_eq!(category(255), 8);
+        assert_eq!(category(-256), 9);
+        assert_eq!(category(2047), 11);
+    }
+
+    #[test]
+    fn encode_bits_stores_negatives_as_ones_complement() {
+        assert_eq!(encode_bits(5, 3), 5);
+        assert_eq!(encode_bits(0, 0), 0);
+        assert_eq!(encode_bits(-1, 1), 0);
+        assert_eq!(encode_bits(-2, 2), 1);
+        assert_eq!(encode_bits(-3, 2), 0);
+        assert_eq!(encode_bits(-255, 8), 0);
+    }
+
+    #[test]
+    fn scaled_quant_follows_quality() {
+        let q50 = scaled_quant(&LUM_Q, 50);
+        assert_eq!(q50, LUM_Q);
+        let q100 = scaled_quant(&LUM_Q, 100);
+        assert!(q100.iter().all(|&v| v == 1));
+        let q1 = scaled_quant(&LUM_Q, 1);
+        assert!(q1.iter().all(|&v| v == 255));
+        let q92 = scaled_quant(&LUM_Q, 92);
+        assert!(q92.iter().zip(&LUM_Q).all(|(a, b)| a <= b));
+        assert!(q92.iter().all(|&v| (1..=255).contains(&v)));
+    }
+
+    #[test]
+    fn huffman_lengths_are_length_limited() {
+        // One symbol: length 1. No symbols: all zero.
+        assert_eq!(huffman_lengths(&[0, 5, 0], 16), vec![0, 1, 0]);
+        assert_eq!(huffman_lengths(&[0, 0], 16), vec![0, 0]);
+        // Skewed frequencies: lengths within the cap, Kraft sum <= 1.
+        let freq: Vec<u64> = (0..256).map(|i| 1u64 << (i % 17)).collect();
+        let lengths = huffman_lengths(&freq, 16);
+        assert!(lengths.iter().all(|&l| l <= 16));
+        let kraft: f64 = lengths
+            .iter()
+            .filter(|&&l| l > 0)
+            .map(|&l| 2f64.powi(-i32::from(l)))
+            .sum();
+        assert!(kraft <= 1.0 + 1e-9, "kraft {kraft}");
+        // The most frequent symbol gets a shortest code.
+        let min_len = lengths.iter().copied().filter(|&l| l > 0).min().unwrap();
+        assert_eq!(lengths[16], min_len);
+    }
+
+    #[test]
+    fn encode_writes_markers_and_dimensions() {
+        // Odd size exercises block padding.
+        let px: Vec<u8> = (0..17 * 9 * 3).map(|i| (i % 256) as u8).collect();
+        let jpg = encode(&img(17, 9, px)).unwrap();
+        assert_eq!(&jpg[..2], &[0xFF, 0xD8]); // SOI
+        assert_eq!(&jpg[jpg.len() - 2..], &[0xFF, 0xD9]); // EOI
+        assert!(jpg.windows(5).any(|w| w == b"JFIF\0"));
+        // SOF0 carries height then width.
+        let sof = jpg.windows(2).position(|w| w == [0xFF, 0xC0]).unwrap();
+        assert_eq!(
+            u16::from_be_bytes(jpg[sof + 5..sof + 7].try_into().unwrap()),
+            9
+        );
+        assert_eq!(
+            u16::from_be_bytes(jpg[sof + 7..sof + 9].try_into().unwrap()),
+            17
+        );
+        // DQT, DHT and SOS markers are present.
+        for marker in [0xDB, 0xC4, 0xDA] {
+            assert!(
+                jpg.windows(2).any(|w| w == [0xFF, marker]),
+                "marker {marker:#x}"
+            );
+        }
+    }
+
+    #[test]
+    fn encode_single_pixel_and_solid_image() {
+        let jpg = encode(&img(1, 1, vec![200, 30, 30])).unwrap();
+        assert_eq!(&jpg[..2], &[0xFF, 0xD8]);
+        let jpg = encode(&img(64, 64, vec![128; 64 * 64 * 3])).unwrap();
+        assert!(jpg.len() < 2048, "solid image stays small: {}", jpg.len());
+    }
+
+    #[test]
+    fn encode_rejects_oversized_dimensions() {
+        let err = encode(&img(65_536, 1, vec![0; 65_536 * 3])).unwrap_err();
+        assert!(err.contains("JPEG"), "{err}");
+        assert!(err.contains("65535"), "{err}");
+    }
+}

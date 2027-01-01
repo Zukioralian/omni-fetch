@@ -184,3 +184,77 @@ fn lzw(indices: &[u8]) -> Vec<u8> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn img(w: usize, h: usize, px: Vec<u8>) -> Image {
+        Image { w, h, px }
+    }
+
+    #[test]
+    fn nearest_uses_weighted_distance() {
+        let palette = [[0, 0, 0], [255, 255, 255], [255, 0, 0]];
+        assert_eq!(nearest(&palette, [250, 10, 10]), 2);
+        assert_eq!(nearest(&palette, [10, 10, 10]), 0);
+        assert_eq!(nearest(&palette, [240, 240, 240]), 1);
+        // Green outweighs red: a green miss costs more than a red one.
+        let palette = [[100, 0, 0], [0, 100, 0]];
+        assert_eq!(nearest(&palette, [60, 60, 0]), 1);
+    }
+
+    #[test]
+    fn median_cut_keeps_exact_palette_when_it_fits() {
+        let px = vec![255, 0, 0, 0, 255, 0, 255, 0, 0, 0, 0, 255];
+        let mut palette = median_cut(&img(4, 1, px));
+        palette.sort();
+        assert_eq!(palette, vec![[0, 0, 255], [0, 255, 0], [255, 0, 0]]);
+    }
+
+    #[test]
+    fn median_cut_caps_at_256_colours() {
+        // 32x32 gradient: 1024 distinct colours.
+        let mut px = Vec::new();
+        for i in 0..1024u32 {
+            px.extend_from_slice(&[(i % 256) as u8, (i / 256 * 64) as u8, (i % 128) as u8]);
+        }
+        let palette = median_cut(&img(32, 32, px));
+        assert_eq!(palette.len(), 256);
+    }
+
+    #[test]
+    fn lzw_starts_with_clear_and_ends_with_eoi() {
+        // Empty input: CLEAR (256) then EOI (257), nine bits each.
+        let out = lzw(&[]);
+        assert_eq!(out.len(), 3);
+        let bits = u32::from(out[0]) | u32::from(out[1]) << 8 | u32::from(out[2]) << 16;
+        assert_eq!(bits & 0x1FF, 256);
+        assert_eq!((bits >> 9) & 0x1FF, 257);
+        // Repetition compresses: 1000 same indices stay tiny.
+        assert!(lzw(&vec![5u8; 1000]).len() < 80);
+        // Random-ish indices still terminate and stay bounded.
+        let idx: Vec<u8> = (0..5000u32).map(|i| (i * 37 % 256) as u8).collect();
+        assert!(!lzw(&idx).is_empty());
+    }
+
+    #[test]
+    fn encode_writes_header_palette_and_trailer() {
+        let gif = encode(&img(2, 2, vec![255, 0, 0, 0, 255, 0, 0, 0, 255, 9, 9, 9])).unwrap();
+        assert_eq!(&gif[..6], b"GIF89a");
+        assert_eq!(u16::from_le_bytes(gif[6..8].try_into().unwrap()), 2);
+        assert_eq!(u16::from_le_bytes(gif[8..10].try_into().unwrap()), 2);
+        assert_eq!(gif[10], 0xF7);
+        // Global palette is 256 entries, then the image descriptor.
+        assert_eq!(gif[13 + 256 * 3], 0x2C);
+        assert_eq!(*gif.last().unwrap(), 0x3B);
+    }
+
+    #[test]
+    fn encode_rejects_oversized_dimensions() {
+        let err = encode(&img(65_536, 1, vec![0; 65_536 * 3])).unwrap_err();
+        assert!(err.contains("65535"), "{err}");
+        let err = encode(&img(1, 65_536, vec![0; 65_536 * 3])).unwrap_err();
+        assert!(err.contains("GIF"), "{err}");
+    }
+}

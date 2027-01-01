@@ -2089,4 +2089,112 @@ mod tests {
         assert_eq!(cfg.values["memory"], "b");
         assert_eq!(cfg.diagnostics.len(), 1, "{:?}", cfg.diagnostics);
     }
+    #[test]
+    fn empty_and_comment_only_config_is_default() {
+        for text in ["", "\n\n", "# just a comment\n", "   \n# x\n  # y\n"] {
+            let cfg = Config::parse(text);
+            assert!(
+                cfg.diagnostics.is_empty(),
+                "{text:?}: {:?}",
+                cfg.diagnostics
+            );
+            assert_eq!(cfg.modules, Config::default().modules);
+            assert_eq!(cfg.logo, "auto");
+        }
+    }
+
+    #[test]
+    fn modules_list_bare_quoted_and_multiline() {
+        let cfg = Config::parse("modules = [title, os, memory]\n");
+        assert_eq!(cfg.modules, vec!["title", "os", "memory"]);
+        assert!(cfg.modules_explicit);
+        let cfg = Config::parse("modules = [\n  \"os\",\n  'kernel',\n  cpu,\n]\n");
+        assert_eq!(cfg.modules, vec!["os", "kernel", "cpu"]);
+        assert!(cfg.diagnostics.is_empty(), "{:?}", cfg.diagnostics);
+        let cfg = Config::parse("modules = []\n");
+        assert!(cfg.modules.is_empty());
+        assert!(cfg.modules_explicit);
+    }
+
+    #[test]
+    fn bar_thresholds_validate_as_a_pair() {
+        let cfg = Config::parse("[bar]\nwidth = 24\nyellow_at = 50\nred_at = 90\n");
+        assert_eq!(
+            (cfg.bar_width, cfg.bar_yellow_at, cfg.bar_red_at),
+            (24, 50, 90)
+        );
+        assert!(cfg.diagnostics.is_empty(), "{:?}", cfg.diagnostics);
+        // yellow >= red falls back to the default pair.
+        let cfg = Config::parse("[bar]\nyellow_at = 90\nred_at = 80\n");
+        assert_eq!((cfg.bar_yellow_at, cfg.bar_red_at), (60, 85));
+        assert!(!cfg.diagnostics.is_empty(), "{:?}", cfg.diagnostics);
+        // Out of percent range is diagnosed.
+        let cfg = Config::parse("[bar]\nred_at = 101\n");
+        assert_eq!(cfg.bar_red_at, 85);
+        assert!(!cfg.diagnostics.is_empty(), "{:?}", cfg.diagnostics);
+    }
+
+    #[test]
+    fn timeouts_and_units_parse() {
+        let cfg = Config::parse(
+            "[network]\ntimeout_ms = 3000\nforeground_timeout_ms = 200\n[command]\ntimeout_ms = 500\n[units]\nbinary_prefix = si\nndigits = 1\nspace_before_unit = false\n",
+        );
+        assert_eq!(cfg.network_timeout_ms, 3000);
+        assert_eq!(cfg.network_foreground_timeout_ms, 200);
+        assert_eq!(cfg.command_timeout_ms, 500);
+        assert!(cfg.units_si);
+        assert_eq!(cfg.units_ndigits, Some(1));
+        assert!(!cfg.units_space_before_unit);
+        assert!(cfg.diagnostics.is_empty(), "{:?}", cfg.diagnostics);
+        let cfg = Config::parse("[units]\nbinary_prefix = decimal\nndigits = 99\n");
+        assert!(!cfg.units_si);
+        assert_eq!(cfg.units_ndigits, None);
+        assert_eq!(cfg.diagnostics.len(), 2, "{:?}", cfg.diagnostics);
+    }
+
+    #[test]
+    fn weather_unit_and_hosts_parse() {
+        let cfg = Config::parse(
+            "[network]\nweather_unit = imperial\nweather_location = Kyiv\nweather_format = 3\n",
+        );
+        assert!(cfg.weather_imperial);
+        assert_eq!(cfg.weather_location, "Kyiv");
+        assert_eq!(cfg.weather_format, "3");
+        let cfg = Config::parse("[network]\nweather_unit = metric\n");
+        assert!(!cfg.weather_imperial);
+        assert!(cfg.diagnostics.is_empty(), "{:?}", cfg.diagnostics);
+        let cfg = Config::parse("[network]\nweather_unit = kelvin\n");
+        assert!(!cfg.weather_imperial);
+        assert_eq!(cfg.diagnostics.len(), 1, "{:?}", cfg.diagnostics);
+    }
+
+    #[test]
+    fn keys_format_values_sections_merge_case_insensitively() {
+        let cfg = Config::parse(
+            "[keys]\nMemory = RAM\n[format]\nmemory = {used}\n[values]\ndisk = fixed\n",
+        );
+        assert_eq!(cfg.keys["memory"], "RAM");
+        assert_eq!(cfg.format["memory"], "{used}");
+        assert_eq!(cfg.values["disk"], "fixed");
+        assert!(cfg.diagnostics.is_empty(), "{:?}", cfg.diagnostics);
+    }
+
+    #[test]
+    fn malformed_lines_are_diagnosed_not_fatal() {
+        let cfg = Config::parse("this is not a setting\ncolor = false\n[unclosed\ncache = false\n");
+        assert!(!cfg.color);
+        assert!(!cfg.diagnostics.is_empty(), "{:?}", cfg.diagnostics);
+        // CRLF line endings parse like LF.
+        let cfg = Config::parse("color = false\r\ncache = false\r\n");
+        assert!(!cfg.color && !cfg.cache);
+        assert!(cfg.diagnostics.is_empty(), "{:?}", cfg.diagnostics);
+    }
+
+    #[test]
+    fn quoted_strings_keep_inner_spaces_and_hashes() {
+        let cfg = Config::parse("[style]\nseparator = \" :: \"\n[keys]\nos = \"My OS #1\"\n");
+        assert_eq!(cfg.separator, " :: ");
+        assert_eq!(cfg.keys["os"], "My OS #1");
+        assert!(cfg.diagnostics.is_empty(), "{:?}", cfg.diagnostics);
+    }
 }
