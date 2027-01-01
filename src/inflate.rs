@@ -300,3 +300,119 @@ fn inflate_block(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::zlib_inflate;
+
+    fn unhex(s: &str) -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn empty_stream() {
+        assert_eq!(zlib_inflate(&unhex("789c030000000001"), 16), Some(vec![]));
+        assert_eq!(zlib_inflate(&unhex("789c030000000001"), 0), Some(vec![]));
+    }
+
+    #[test]
+    fn stored_block() {
+        let data = unhex("7801011400ebff73746f72656420626c6f636b207061796c6f6164523e07c7");
+        assert_eq!(
+            zlib_inflate(&data, 1024).as_deref(),
+            Some(b"stored block payload".as_slice())
+        );
+    }
+
+    #[test]
+    fn fixed_huffman_block() {
+        let data = unhex("78014b4c4a4ec48d00b20c0b7d");
+        assert_eq!(
+            zlib_inflate(&data, 1024).as_deref(),
+            Some(b"abcabcabcabcabcabcabcabcabcabc".as_slice())
+        );
+    }
+
+    #[test]
+    fn dynamic_huffman_block() {
+        let data = unhex(
+            "78da6360646266616563e7e0e4e2e6e1e5e31710141216111513979094929691\
+             95935750545256515553d7d0d4d2d6d1d5d33730343236313533b7b0b4b2b6b1\
+             b5b37770747276717573f7f0f4f2f6f1f5f30f080c0a0e090d0b8f888c8a8e89\
+             8d8b4f484c4a4e494d4bcfc8cccacec9cdcb2f282c2a2e292d2bafa8acaaaea9\
+             adab6f686c6a6e696d6befe8eceaeee9edeb9f3071d2e42953a74d9f3173d6ec\
+             3973e7cd5fb070d1e2254b972d5fb172d5ea356bd7addfb071d3e62d5bb76ddf\
+             b173d7ee3d7bf7ed3f70f0d0e123478f1d3f71f2d4e93367cf9dbf70f1d2e52b\
+             57af5dbf71f3d6ed3b77efdd7ff0f0d1e3274f9f3d7ff1f2d5eb376fdfbdfff0\
+             f1d3e72f5fbf7dfff1f3d7ef3f7ffffd6718f5ffa8ff47b0ff01e4c9fe10",
+        );
+        let expected: Vec<u8> = (0..4).flat_map(|_| 0u8..=255).collect();
+        assert_eq!(zlib_inflate(&data, 4096), Some(expected));
+    }
+
+    #[test]
+    fn overlapping_match_repeats() {
+        let data = unhex("78da63601805a360140c77000003e80001");
+        assert_eq!(zlib_inflate(&data, 1000), Some(vec![0u8; 1000]));
+        // One byte under the limit is a hard failure, not a truncation.
+        assert_eq!(zlib_inflate(&data, 999), None);
+    }
+
+    #[test]
+    fn limit_is_enforced() {
+        let data = unhex("789ccb48cdc9c957c84090003a2e067d");
+        assert_eq!(
+            zlib_inflate(&data, 17).as_deref(),
+            Some(b"hello hello hello".as_slice())
+        );
+        assert_eq!(zlib_inflate(&data, 16), None);
+        assert_eq!(zlib_inflate(&data, 0), None);
+    }
+
+    #[test]
+    fn rejects_bad_headers() {
+        assert_eq!(zlib_inflate(&[], 16), None);
+        assert_eq!(zlib_inflate(&[0x78], 16), None);
+        // Header check bits wrong.
+        assert_eq!(zlib_inflate(&[0x78, 0x9d, 3, 0], 16), None);
+        // Compression method is not deflate.
+        assert_eq!(zlib_inflate(&[0x79, 0x18, 3, 0], 16), None);
+        // Preset dictionary flag set (0x78bb passes the check bits).
+        assert_eq!(zlib_inflate(&[0x78, 0xbb, 3, 0], 16), None);
+    }
+
+    #[test]
+    fn rejects_truncated_and_reserved() {
+        let data = unhex("789ccb48cdc9c957c84090003a2e067d");
+        for cut in 2..data.len() - 4 {
+            assert_eq!(zlib_inflate(&data[..cut], 1024), None, "cut {cut}");
+        }
+        // BFINAL=1, BTYPE=3 (reserved): first deflate byte 0b111.
+        assert_eq!(zlib_inflate(&[0x78, 0x9c, 0b111], 16), None);
+    }
+
+    #[test]
+    fn rejects_stored_length_mismatch() {
+        // Stored block, LEN=1 but NLEN is not the complement.
+        let data = [0x78, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, b'x'];
+        assert_eq!(zlib_inflate(&data, 16), None);
+        // Stored block claiming more than the limit.
+        let data = unhex("7801011400ebff73746f72656420626c6f636b207061796c6f6164523e07c7");
+        assert_eq!(zlib_inflate(&data, 19), None);
+    }
+
+    #[test]
+    fn adler_trailer_is_not_verified() {
+        // Documented behaviour: a wrong Adler-32 still inflates.
+        let mut data = unhex("789ccb48cdc9c957c84090003a2e067d");
+        let last = data.len() - 1;
+        data[last] ^= 0xFF;
+        assert_eq!(
+            zlib_inflate(&data, 1024).as_deref(),
+            Some(b"hello hello hello".as_slice())
+        );
+    }
+}
