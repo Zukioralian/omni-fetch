@@ -5,38 +5,68 @@ pub mod command;
 pub mod content;
 #[cfg(unix)]
 #[cfg_attr(
-    any(darwin_like, target_os = "android", target_os = "freebsd"),
+    any(
+        darwin_like,
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd"
+    ),
     allow(dead_code)
 )]
 pub mod detail;
 #[cfg(unix)]
 #[cfg_attr(
-    any(darwin_like, target_os = "android", target_os = "freebsd"),
+    any(
+        darwin_like,
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd"
+    ),
     allow(dead_code)
 )]
 pub mod hardware;
 pub mod key_labels;
 #[cfg(unix)]
 #[cfg_attr(
-    any(darwin_like, target_os = "android", target_os = "freebsd"),
+    any(
+        darwin_like,
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd"
+    ),
     allow(dead_code)
 )]
 pub mod network;
 #[cfg(unix)]
 #[cfg_attr(
-    any(darwin_like, target_os = "android", target_os = "freebsd"),
+    any(
+        darwin_like,
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd"
+    ),
     allow(dead_code)
 )]
 pub mod peripherals;
 #[cfg(unix)]
 #[cfg_attr(
-    any(darwin_like, target_os = "android", target_os = "freebsd"),
+    any(
+        darwin_like,
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd"
+    ),
     allow(dead_code)
 )]
 pub mod system;
 #[cfg(unix)]
 #[cfg_attr(
-    any(darwin_like, target_os = "android", target_os = "freebsd"),
+    any(
+        darwin_like,
+        target_os = "android",
+        target_os = "freebsd",
+        target_os = "netbsd"
+    ),
     allow(dead_code)
 )]
 pub mod visual;
@@ -1288,6 +1318,73 @@ pub fn freebsd_unavailable(id: &str) -> bool {
     )
 }
 
+/// Modules with no readable NetBSD source in this backend:
+/// battery and CPU temperature live behind the envsys proplib
+/// interface on `/dev/sysmon`, not a sysctl node; the chassis
+/// type is only in the raw SMBIOS table, since
+/// `machdep.dmi.chassis-type` repeats the chassis vendor;
+/// desktop, peripheral and Linux-specific rows have no
+/// base-system interface. `board`, `bios`, `host`, `packages`
+/// and `swap` are implemented but stay in the list like on
+/// FreeBSD, so preset runs stay quiet when firmware or pkgsrc
+/// data is absent. An explicit `-m` selection and
+/// `--show-errors` still report them.
+#[cfg(any(target_os = "netbsd", test))]
+pub fn netbsd_unavailable(id: &str) -> bool {
+    matches!(
+        id,
+        "board"
+            | "bios"
+            | "chassis"
+            | "tpm"
+            | "bootmgr"
+            | "host"
+            | "packages"
+            | "terminalfont"
+            | "terminaltheme"
+            | "wmtheme"
+            | "cpucache"
+            | "cputemp"
+            | "gpu"
+            | "gpudriver"
+            | "npu"
+            | "vulkan"
+            | "opengl"
+            | "opencl"
+            | "swap"
+            | "physicaldisk"
+            | "physicalmemory"
+            | "diskio"
+            | "brightness"
+            | "battery"
+            | "poweradapter"
+            | "powerprofile"
+            | "display"
+            | "resolution"
+            | "keyboard"
+            | "mouse"
+            | "touchpad"
+            | "camera"
+            | "gamepad"
+            | "bluetooth"
+            | "bluetoothradio"
+            | "monitor"
+            | "audioserver"
+            | "sound"
+            | "netadapter"
+            | "wifi"
+            | "netio"
+            | "btrfs"
+            | "zpool"
+            | "codec"
+            | "lm"
+            | "containers"
+            | "top"
+            | "media"
+            | "player"
+    )
+}
+
 pub fn find_module(id: &str) -> Option<&'static ModuleInfo> {
     // Fast path: IDs reaching here are normally already lowercase
     // (normalised in CLI/config parsing), so a match on the string
@@ -1442,6 +1539,14 @@ mod tests {
         }
         for id in ["os", "cpu", "memory", "disk", "kernel", "uptime"] {
             assert!(!freebsd_unavailable(id), "{id}");
+        }
+        for id in [
+            "gpu", "wifi", "media", "top", "packages", "chassis", "battery",
+        ] {
+            assert!(netbsd_unavailable(id), "{id}");
+        }
+        for id in ["os", "cpu", "memory", "disk", "kernel", "uptime"] {
+            assert!(!netbsd_unavailable(id), "{id}");
         }
         assert_eq!(available_on_host("btrfs"), cfg!(target_os = "linux"));
         assert_eq!(available_on_host("loadavg"), cfg!(unix));
