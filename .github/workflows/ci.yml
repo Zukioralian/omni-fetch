@@ -55,6 +55,8 @@ jobs:
     runs-on: macos-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -152,6 +154,14 @@ jobs:
             shasum -a 256 "$f" | awk '{print $1"  "$2}' > "$f.sha256"
           done
           ls -lh omni-fetch-macos-${{ matrix.arch }}.*
+
+      - name: Attest artifacts
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            omni-fetch-macos-${{ matrix.arch }}.tar.gz
+            omni-fetch-macos-${{ matrix.arch }}.pkg
+            omni-fetch-macos-${{ matrix.arch }}.dmg
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -311,6 +321,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -371,6 +383,11 @@ jobs:
           rm -rf dist/*
           ls -lh "$artifact" "$artifact.sha256"
 
+      - name: Attest artifact
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: omni-fetch-android-${{ matrix.arch }}.tar.gz
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -403,6 +420,8 @@ jobs:
     runs-on: macos-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -450,6 +469,11 @@ jobs:
           rm -rf dist/*
           ls -lh "$artifact" "$artifact.sha256"
 
+      - name: Attest artifact
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ matrix.artifact }}
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -479,6 +503,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
 
@@ -554,6 +580,13 @@ jobs:
           sha256sum "omni-fetch-freebsd-x86_64.pkg" \
             > "omni-fetch-freebsd-x86_64.pkg.sha256"
           ls -lh omni-fetch-freebsd-x86_64.*
+
+      - name: Attest artifacts
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            omni-fetch-freebsd-x86_64.tar.gz
+            omni-fetch-freebsd-x86_64.pkg
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -749,6 +782,8 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -829,6 +864,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
 
@@ -837,6 +874,40 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      # SPDX SBOM of the source tree. The crate graph has one
+      # dependency, so the document stays short.
+      - name: Generate SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: dist/omni-fetch-sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Checksum SBOM
+        run: |
+          cd dist
+          sha256sum omni-fetch-sbom.spdx.json > omni-fetch-sbom.spdx.json.sha256
+          ls -lh
+
+      # Sigstore-signed build provenance for the Linux and
+      # Windows artifacts this job uploads. Verify with:
+      # gh attestation verify <file> --repo Zukioralian/omni-fetch
+      - name: Attest artifacts
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/omni-fetch-linux-*.tar.gz
+            dist/omni-fetch-windows-*.zip
+            dist/omni-fetch-windows-*.msi
+
+      - name: Attest SBOM
+        uses: actions/attest-sbom@v2
+        with:
+          subject-path: dist/omni-fetch-linux-x86_64-musl-stable.tar.gz
+          sbom-path: dist/omni-fetch-sbom.spdx.json
 
       - name: Create or update release
         env:
