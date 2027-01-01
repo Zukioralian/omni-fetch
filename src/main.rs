@@ -327,6 +327,20 @@ fn colors_value(no_color: bool) -> &'static str {
     }
 }
 
+/// Title user name: the environment first (`USER` and friends),
+/// then the passwd entry for the real uid, so an empty
+/// environment (`env -i`) still titles `root@host`, not
+/// `user@host`. Both sources are external text and sanitised.
+fn title_user(env_user: Option<&str>, passwd_name: Option<&str>) -> String {
+    for candidate in [env_user, passwd_name].into_iter().flatten() {
+        let clean = utils::sanitize_external_text(candidate);
+        if !clean.is_empty() {
+            return clean;
+        }
+    }
+    "user".to_string()
+}
+
 /// Short host name: the part before the first dot.
 fn short_host(host: &str) -> &str {
     host.split('.').next().unwrap_or(host)
@@ -2332,18 +2346,26 @@ fn main() {
             );
             continue;
         } else if mod_id == "title" {
-            let user = utils::env_string(c"USER")
-                .or_else(|| utils::env_string(c"USERNAME"))
-                .unwrap_or_else(|| "user".to_string());
+            let env_user = utils::env_trimmed_str(c"USER")
+                .or_else(|| utils::env_trimmed_str(c"USERNAME"))
+                .or_else(|| utils::env_trimmed_str(c"LOGNAME"));
+            let user = title_user(
+                env_user,
+                env_user
+                    .is_none()
+                    .then(|| utils::passwd_entry().name.as_deref())
+                    .flatten(),
+            );
             let host = utils::uname_nodename()
                 .map(str::to_owned)
                 .or_else(|| utils::read_first_line("/etc/hostname"))
                 .unwrap_or_else(|| "localhost".to_string());
             let fmt = cfg.format.get("title");
-            // The FQDN lookup (/etc/hosts) and the GECOS lookup
-            // (getpwuid) run only when actually requested: by
-            // `title_fqdn`, or by a template naming the variable.
-            // The default title pays neither.
+            // The FQDN lookup (/etc/hosts) runs only when actually
+            // requested: by `title_fqdn`, or by a template naming
+            // the variable. The passwd snapshot above is shared
+            // with users/shell and only paid when the environment
+            // names no user.
             let fqdn = if cfg.title_fqdn || fmt.is_some_and(|fmt| fmt.contains("fqdn")) {
                 resolve_fqdn(&host)
             } else {
@@ -3462,6 +3484,14 @@ mod tests {
         assert!(!colors_value(true).contains('\x1b'));
         assert_eq!(colors_value(true).chars().count(), 16);
         assert!(colors_value(false).contains("\x1b[30m"));
+    }
+
+    #[test]
+    fn title_user_falls_back_to_passwd() {
+        assert_eq!(title_user(Some("ryan"), Some("root")), "ryan");
+        assert_eq!(title_user(None, Some("root")), "root");
+        assert_eq!(title_user(Some("  "), Some("root")), "root");
+        assert_eq!(title_user(None, None), "user");
     }
 
     #[test]
