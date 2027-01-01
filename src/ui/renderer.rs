@@ -353,6 +353,15 @@ fn push_spaces(out: &mut String, mut n: usize) {
 }
 
 #[inline]
+/// Append the colour reset after a logo line, unless the line
+/// already ends with one (`$0` in the art, or the trailing reset
+/// `push_colorized` adds): one reset per line, never a duplicate.
+fn push_logo_reset(out: &mut String, reset: &str) {
+    if !reset.is_empty() && !out.ends_with(reset) {
+        out.push_str(reset);
+    }
+}
+
 fn push_dashes(out: &mut String, mut n: usize) {
     // 32 box-drawing dashes (3 bytes each), pushed in chunks instead of
     // one `push(char)` per cell.
@@ -653,7 +662,7 @@ impl<'a> Renderer<'a> {
                     }
                     None => 0,
                 };
-                out.push_str(reset);
+                push_logo_reset(out, reset);
                 push_spaces(
                     out,
                     max_logo_width.saturating_sub(width) + self.logo_padding_right,
@@ -792,7 +801,7 @@ impl<'a> Renderer<'a> {
         for (line_idx, raw) in logo.lines().enumerate() {
             push_spaces(out, self.logo_padding_left);
             self.write_logo_line(out, raw, line_idx, logo.line_count, color, logo.has_dollar);
-            out.push_str(reset);
+            push_logo_reset(out, reset);
             out.push('\n');
         }
         // `logo_padding_right` is the side-layout gap and has no top
@@ -1207,6 +1216,27 @@ mod tests {
             side.starts_with('╭'),
             "side logo stays suppressed: {side:?}"
         );
+    }
+
+    #[test]
+    fn custom_logo_line_ends_with_one_reset() {
+        // $0 in the art, the colouriser's trailing reset and the
+        // renderer's own reset must collapse to a single reset,
+        // with and without an explicit $0.
+        let cfg = Config::parse("");
+        let mut renderer = Renderer::new(&cfg, None, None);
+        renderer.custom_logo = Some(Logo::from_static_text("$1abc$0\n$2def"));
+        let items = vec![ModuleOutput {
+            id: "os",
+            key: "OS".into(),
+            value: "TestOS".into(),
+            raw_data: FastMap::new(),
+        }];
+        let mut out = String::new();
+        renderer.write_table(&mut out, "ubuntu", &items);
+        assert!(out.contains("\x1b[31mabc\x1b[0m"), "{out:?}");
+        assert!(out.contains("\x1b[32mdef\x1b[0m"), "{out:?}");
+        assert!(!out.contains("\x1b[0m\x1b[0m"), "{out:?}");
     }
 
     #[test]

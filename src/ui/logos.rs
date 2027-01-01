@@ -432,7 +432,8 @@ pub fn push_stripped(out: &mut String, line: &str) -> usize {
 /// Appends the line with `$<digit>` placeholders turned into ANSI colours;
 /// returns its visible width. A line without `$` gets `default_color`
 /// prepended and no trailing reset; a line with `$` gets a trailing reset
-/// and no default colour (unchanged from the original renderer).
+/// and no default colour (unchanged from the original renderer). A line
+/// already ending in `$0` keeps that single reset, not a second one.
 pub fn push_colorized(out: &mut String, line: &str, default_color: &str) -> usize {
     let bytes = line.as_bytes();
     let Some(mut pos) = crate::utils::find_byte(bytes, b'$') else {
@@ -476,7 +477,9 @@ pub fn push_colorized(out: &mut String, line: &str, default_color: &str) -> usiz
             }
         }
     }
-    out.push_str("\x1b[0m");
+    if !out.ends_with("\x1b[0m") {
+        out.push_str("\x1b[0m");
+    }
     width
 }
 
@@ -577,6 +580,10 @@ mod tests {
         let mut out = String::new();
         assert_eq!(push_colorized(&mut out, "$1ab$9c$d", "\x1b[36m"), 5);
         assert_eq!(out, "\x1b[31mabc$d\x1b[0m");
+        // A trailing $0 is the line's one reset, not two.
+        let mut out = String::new();
+        assert_eq!(push_colorized(&mut out, "$1ab$0", "\x1b[36m"), 2);
+        assert_eq!(out, "\x1b[31mab\x1b[0m");
     }
 
     #[test]
