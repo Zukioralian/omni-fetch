@@ -926,7 +926,7 @@ impl<'a> Renderer<'a> {
 
         out.push_str(border_color);
         out.push_str("╰─");
-        push_dashes(out, max_width + 2);
+        push_dashes(out, max_width + 1);
         out.push('╯');
         out.push_str(reset);
         out.push('\n');
@@ -1246,13 +1246,11 @@ mod tests {
         let mut out = String::new();
         renderer.write_table(&mut out, "ubuntu", &items);
         let widths: Vec<usize> = out.lines().map(string_cell_width).collect();
-        // Top edge and rows align; the bottom edge is one cell wider in
-        // the original renderer too (preserved byte-for-byte).
+        // Every edge and row of the frame has the same width.
         assert!(
-            widths[..3].iter().all(|&w| w == widths[0]),
+            widths.iter().all(|&w| w == widths[0]),
             "{out:?} {widths:?}"
         );
-        assert_eq!(widths[3], widths[0] + 1, "{out:?} {widths:?}");
     }
 
     fn render_with_image(config: &str, cols: usize, rows: usize, item_count: usize) -> String {
