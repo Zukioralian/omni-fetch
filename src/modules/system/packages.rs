@@ -1441,11 +1441,6 @@ impl<'a> SqliteDb<'a> {
         if reserved >= page_size {
             return None;
         }
-        // Text encoding (bytes 56..60): only UTF-8 (1) is decoded;
-        // a UTF-16 database would silently miscount, so refuse it.
-        if main.len() >= 60 && u32::from_be_bytes(main[56..60].try_into().unwrap()) != 1 {
-            return None;
-        }
         let mut db = SqliteDb {
             main,
             wal: None,
@@ -1455,6 +1450,16 @@ impl<'a> SqliteDb<'a> {
         };
         if let Some(wal) = wal {
             db.apply_wal(wal);
+        }
+        // Text encoding (bytes 56..60 of page 1): only UTF-8 (1)
+        // is decoded; a UTF-16 database would silently miscount,
+        // so refuse it. Read it from the effective page 1: a
+        // database that has never been checkpointed keeps an
+        // unfinished header (encoding 0) in the main file, with
+        // the real page 1 only in the WAL.
+        let page1 = db.page(1)?;
+        if u32::from_be_bytes(page1[56..60].try_into().unwrap()) != 1 {
+            return None;
         }
         Some(db)
     }
@@ -1907,6 +1912,27 @@ fn count_rpm_table(db: &SqliteDb<'_>) -> Option<usize> {
 
 fn count_rpm_db(path: &[u8]) -> Option<usize> {
     with_sqlite_db(path, count_rpm_table)
+}
+
+/// All rows of table `table` in an already parsed database.
+#[cfg(any(target_os = "freebsd", test))]
+fn count_sqlite_rows(db: &SqliteDb<'_>, table: &str) -> Option<usize> {
+    let (root, _) = db.table(table)?;
+    let mut count = 0usize;
+    db.for_each_row(root, &mut |_| {
+        count += 1;
+        true
+    })?;
+    Some(count)
+}
+
+/// Rows of table `table` in the SQLite database at `path`, WAL
+/// sidecar included. Used by the FreeBSD backend for pkg's
+/// `local.sqlite`, whose `packages` table holds one row per
+/// installed package.
+#[cfg(target_os = "freebsd")]
+pub(crate) fn count_sqlite_table_rows(path: &[u8], table: &str) -> Option<usize> {
+    with_sqlite_db(path, |db| count_sqlite_rows(db, table))
 }
 
 /// moss (AerynOS): selections of the newest state.
@@ -3069,6 +3095,122 @@ mod tests {
 
         // Garbage is rejected, not guessed.
         assert!(SqliteDb::new(b"not a database at all", None).is_none());
+    }
+
+    /// Database whose rowid table `packages` (root page 2, the
+    /// FreeBSD pkg layout) is the given page image, plus extra
+    /// pages after it.
+    fn test_pkg_db(packages_page: Vec<u8>, extra_pages: &[Vec<u8>]) -> Vec<u8> {
+        let sql = b"CREATE TABLE packages (id INTEGER PRIMARY KEY, origin TEXT, \
+                    name TEXT, version TEXT)";
+        let schema_record = test_record(&[
+            TestVal::Text(b"table"),
+            TestVal::Text(b"packages"),
+            TestVal::Text(b"packages"),
+            TestVal::Int(2),
+            TestVal::Text(sql),
+        ]);
+        let mut schema_cell = test_varint(schema_record.len() as u64);
+        schema_cell.extend(test_varint(1)); // rowid
+        schema_cell.extend(schema_record);
+        let mut db = test_page(0x0d, &[schema_cell], None, true);
+        db[..16].copy_from_slice(b"SQLite format 3\0");
+        db[16..18].copy_from_slice(&(TEST_PAGE as u16).to_be_bytes());
+        db[28..32].copy_from_slice(&((2 + extra_pages.len()) as u32).to_be_bytes());
+        db[56..60].copy_from_slice(&1u32.to_be_bytes()); // UTF-8 encoding
+        db.extend(packages_page);
+        for page in extra_pages {
+            db.extend(page);
+        }
+        db
+    }
+
+    fn package_record(rowid: u64, name: &[u8]) -> Vec<u8> {
+        // id is the rowid alias, so its record value is NULL; the
+        // synthetic record carries a small int instead, which the
+        // row counter does not inspect.
+        let record = test_record(&[
+            TestVal::Int(rowid as i64),
+            TestVal::Text(b"ports-mgmt/pkg"),
+            TestVal::Text(name),
+            TestVal::Text(b"2.9.2"),
+        ]);
+        let mut cell = test_varint(record.len() as u64);
+        cell.extend(test_varint(rowid));
+        cell.extend(record);
+        cell
+    }
+
+    #[test]
+    fn sqlite_counts_pkg_packages_rows() {
+        // Leaf table B-tree.
+        let leaf = test_page(
+            0x0d,
+            &[
+                package_record(1, b"pkg"),
+                package_record(2, b"FreeBSD-runtime"),
+                package_record(3, b"FreeBSD-clibs"),
+            ],
+            None,
+            false,
+        );
+        let db = test_pkg_db(leaf, &[]);
+        let parsed = SqliteDb::new(&db, None).unwrap();
+        assert_eq!(count_sqlite_rows(&parsed, "packages"), Some(3));
+        // A missing table is unavailable, not zero.
+        assert_eq!(count_sqlite_rows(&parsed, "deps"), None);
+
+        // Interior table page: cells are child pointers with
+        // rowid keys and hold no row themselves.
+        let mut interior_cell = 3u32.to_be_bytes().to_vec();
+        interior_cell.extend(test_varint(2));
+        let interior = test_page(0x05, &[interior_cell], Some(4), false);
+        let left = test_page(
+            0x0d,
+            &[package_record(1, b"pkg"), package_record(2, b"bash")],
+            None,
+            false,
+        );
+        let right = test_page(0x0d, &[package_record(3, b"vim")], None, false);
+        let db = test_pkg_db(interior, &[left, right]);
+        let parsed = SqliteDb::new(&db, None).unwrap();
+        assert_eq!(count_sqlite_rows(&parsed, "packages"), Some(3));
+    }
+
+    #[test]
+    fn sqlite_wal_page1_supplies_text_encoding() {
+        // A database that has never been checkpointed keeps an
+        // unfinished header in the main file (encoding 0); the
+        // real page 1, encoding included, is only in the WAL.
+        let leaf = test_page(0x0d, &[package_record(1, b"pkg")], None, false);
+        let mut db = test_pkg_db(leaf, &[]);
+        let page1 = db[..TEST_PAGE].to_vec();
+        db[56..60].copy_from_slice(&0u32.to_be_bytes());
+        assert!(SqliteDb::new(&db, None).is_none());
+
+        let mut wal = vec![0u8; 32];
+        wal[0..4].copy_from_slice(&0x377f_0682u32.to_be_bytes());
+        wal[4..8].copy_from_slice(&3_007_000u32.to_be_bytes());
+        wal[8..12].copy_from_slice(&(TEST_PAGE as u32).to_be_bytes());
+        wal[16..20].copy_from_slice(&7u32.to_be_bytes());
+        wal[20..24].copy_from_slice(&9u32.to_be_bytes());
+        let mut checksum = sqlite_wal_checksum(&wal[..24], (0, 0), false);
+        wal[24..28].copy_from_slice(&checksum.0.to_be_bytes());
+        wal[28..32].copy_from_slice(&checksum.1.to_be_bytes());
+        let mut frame = Vec::new();
+        frame.extend(1u32.to_be_bytes()); // page 1
+        frame.extend(2u32.to_be_bytes()); // commit, 2 pages total
+        frame.extend(7u32.to_be_bytes());
+        frame.extend(9u32.to_be_bytes());
+        checksum = sqlite_wal_checksum(&frame[..8], checksum, false);
+        checksum = sqlite_wal_checksum(&page1, checksum, false);
+        frame.extend(checksum.0.to_be_bytes());
+        frame.extend(checksum.1.to_be_bytes());
+        frame.extend(page1);
+        wal.extend(frame);
+
+        let parsed = SqliteDb::new(&db, Some(&wal)).unwrap();
+        assert_eq!(count_sqlite_rows(&parsed, "packages"), Some(1));
     }
 
     #[test]
