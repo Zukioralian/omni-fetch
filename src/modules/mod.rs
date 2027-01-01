@@ -12,7 +12,8 @@ pub mod content;
         target_os = "netbsd",
         target_os = "openbsd",
         target_os = "dragonfly",
-        target_os = "illumos"
+        target_os = "illumos",
+        target_os = "haiku"
     ),
     allow(dead_code)
 )]
@@ -26,7 +27,8 @@ pub mod detail;
         target_os = "netbsd",
         target_os = "openbsd",
         target_os = "dragonfly",
-        target_os = "illumos"
+        target_os = "illumos",
+        target_os = "haiku"
     ),
     allow(dead_code)
 )]
@@ -41,7 +43,8 @@ pub mod key_labels;
         target_os = "netbsd",
         target_os = "openbsd",
         target_os = "dragonfly",
-        target_os = "illumos"
+        target_os = "illumos",
+        target_os = "haiku"
     ),
     allow(dead_code)
 )]
@@ -55,7 +58,8 @@ pub mod network;
         target_os = "netbsd",
         target_os = "openbsd",
         target_os = "dragonfly",
-        target_os = "illumos"
+        target_os = "illumos",
+        target_os = "haiku"
     ),
     allow(dead_code)
 )]
@@ -69,7 +73,8 @@ pub mod peripherals;
         target_os = "netbsd",
         target_os = "openbsd",
         target_os = "dragonfly",
-        target_os = "illumos"
+        target_os = "illumos",
+        target_os = "haiku"
     ),
     allow(dead_code)
 )]
@@ -83,6 +88,7 @@ pub mod system;
         target_os = "openbsd",
         target_os = "dragonfly",
         target_os = "illumos",
+        target_os = "haiku",
         windows
     ),
     allow(dead_code)
@@ -1598,6 +1604,73 @@ pub fn illumos_unavailable(id: &str) -> bool {
     )
 }
 
+/// Modules with no readable Haiku source in this backend:
+/// board, BIOS and chassis data live behind the SMBIOS device
+/// interface, battery and CPU temperature behind device
+/// nodes, peripheral data has no base-system interface in
+/// this backend, loadavg lives in libbsd, and Linux-specific
+/// sources do not exist. `host`, `packages` and `swap` are
+/// implemented or may be absent and
+/// stay in the list like on FreeBSD, so preset runs stay quiet
+/// when platform or package data is absent. An explicit `-m`
+/// selection and `--show-errors` still report them.
+#[cfg(any(target_os = "haiku", test))]
+pub fn Haiku_unavailable(id: &str) -> bool {
+    matches!(
+        id,
+        "loadavg"
+            | "board"
+            | "bios"
+            | "chassis"
+            | "tpm"
+            | "bootmgr"
+            | "host"
+            | "packages"
+            | "terminalfont"
+            | "terminaltheme"
+            | "wmtheme"
+            | "cpucache"
+            | "cputemp"
+            | "gpu"
+            | "gpudriver"
+            | "npu"
+            | "vulkan"
+            | "opengl"
+            | "opencl"
+            | "swap"
+            | "physicaldisk"
+            | "physicalmemory"
+            | "diskio"
+            | "brightness"
+            | "battery"
+            | "poweradapter"
+            | "powerprofile"
+            | "display"
+            | "resolution"
+            | "keyboard"
+            | "mouse"
+            | "touchpad"
+            | "camera"
+            | "gamepad"
+            | "bluetooth"
+            | "bluetoothradio"
+            | "monitor"
+            | "audioserver"
+            | "sound"
+            | "netadapter"
+            | "wifi"
+            | "netio"
+            | "btrfs"
+            | "zpool"
+            | "codec"
+            | "lm"
+            | "containers"
+            | "top"
+            | "media"
+            | "player"
+    )
+}
+
 pub fn find_module(id: &str) -> Option<&'static ModuleInfo> {
     // Fast path: IDs reaching here are normally already lowercase
     // (normalised in CLI/config parsing), so a match on the string
@@ -1784,6 +1857,14 @@ mod tests {
         }
         for id in ["os", "cpu", "memory", "disk", "kernel", "uptime"] {
             assert!(!illumos_unavailable(id), "{id}");
+        }
+        for id in [
+            "gpu", "wifi", "media", "top", "packages", "chassis", "battery", "loadavg",
+        ] {
+            assert!(haiku_unavailable(id), "{id}");
+        }
+        for id in ["os", "cpu", "memory", "disk", "kernel", "uptime"] {
+            assert!(!haiku_unavailable(id), "{id}");
         }
         assert_eq!(available_on_host("btrfs"), cfg!(target_os = "linux"));
         assert_eq!(available_on_host("loadavg"), cfg!(unix));
