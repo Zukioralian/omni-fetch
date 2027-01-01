@@ -1590,9 +1590,7 @@ fn normalize_cli_args(
     if seen_flags.iter().any(|seen| seen == "--json") {
         for flag in ["--border", "--border-title", "--export"] {
             if seen_flags.iter().any(|seen| seen == flag) {
-                return Err(cli_error(format!(
-                    "--json cannot be combined with {flag}"
-                )));
+                return Err(cli_error(format!("--json cannot be combined with {flag}")));
             }
         }
     }
@@ -3809,14 +3807,8 @@ mod tests {
                 vec!["--json", "--border-title", "left"],
                 "cannot be combined",
             ),
-            (
-                vec!["--json", "--export", "out.png"],
-                "cannot be combined",
-            ),
-            (
-                vec!["--export", "out.png", "--json"],
-                "cannot be combined",
-            ),
+            (vec!["--json", "--export", "out.png"], "cannot be combined"),
+            (vec!["--export", "out.png", "--json"], "cannot be combined"),
             (vec!["--gen-config-force"], "requires --gen-config"),
             (
                 vec!["--json", "--gen-config-force"],
@@ -3912,10 +3904,7 @@ mod tests {
             config_notices(&diagnostics, None, false),
         ] {
             assert_eq!(notices.len(), 1);
-            assert!(
-                !notices[0].chars().any(char::is_control),
-                "{notices:?}"
-            );
+            assert!(!notices[0].chars().any(char::is_control), "{notices:?}");
             assert!(notices[0].contains("\\r"), "{notices:?}");
             assert!(notices[0].contains("\\n"), "{notices:?}");
             assert!(notices[0].contains("\\t"), "{notices:?}");

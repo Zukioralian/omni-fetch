@@ -426,9 +426,8 @@ fn swap_used_bytes(page: u64) -> Option<u64> {
     let devices = sysctl_u64(c"vm.nswapdev")?;
     let mut mib = [0 as libc::c_int; libc::CTL_MAXNAME as usize];
     let mut mib_len = mib.len();
-    let rc = unsafe {
-        libc::sysctlnametomib(c"vm.swap_info".as_ptr(), mib.as_mut_ptr(), &mut mib_len)
-    };
+    let rc =
+        unsafe { libc::sysctlnametomib(c"vm.swap_info".as_ptr(), mib.as_mut_ptr(), &mut mib_len) };
     if rc != 0 || mib_len == 0 || mib_len >= mib.len() {
         return None;
     }

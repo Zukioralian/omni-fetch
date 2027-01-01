@@ -237,10 +237,7 @@ mod tests {
         assert_eq!(sanitize_external_text("\x1bXhidden\x1b\\name"), "name");
         assert_eq!(sanitize_external_text("\x1b_Gunterminated"), "");
         // 8-bit C1 introducers: CSI, OSC and APC payloads go too.
-        assert_eq!(
-            sanitize_external_text("\u{9b}31mC1RED\u{9b}0m"),
-            "C1RED"
-        );
+        assert_eq!(sanitize_external_text("\u{9b}31mC1RED\u{9b}0m"), "C1RED");
         assert_eq!(
             sanitize_external_text("\u{9d}8;;http://evil\u{9c}CLICK"),
             "CLICK"

@@ -113,8 +113,7 @@ mod tests {
         {
             assert!(validate_quotes_file(std::path::Path::new("/dev/zero")).is_err());
             let fifo = dir.join("quotes.fifo");
-            let c_path =
-                std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+            let c_path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
             assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
             assert!(validate_quotes_file(&fifo).is_err());
         }
