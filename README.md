@@ -80,6 +80,8 @@ Ready-made archives are on the [releases page](https://github.com/Zukioralian/om
 
 GNU and musl Linux builds, plus checksums, sit on the same page.
 
+The release page also carries packages. Linux gets `.deb`, `.rpm` and `.apk` files for amd64 and arm64. FreeBSD gets a `.pkg` for `pkg add`. macOS gets a `.pkg` installer and a `.dmg`. Windows gets an `.msi` installer. The macOS and Windows installers are not code-signed, so the system warns about them. The archives stay the plain download. Every archive and package holds the man page, shell completions and example presets next to the binary. Release files carry Sigstore build provenance. Check one with `gh attestation verify <file> --repo Zukioralian/omni-fetch`. An SPDX SBOM sits on the release page as `omni-fetch-sbom.spdx.json`.
+
 From source:
 
 ```sh
