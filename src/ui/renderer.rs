@@ -927,8 +927,7 @@ impl<'a> Renderer<'a> {
                 _ => tokens.push((unit.2, vec![unit])),
             }
         }
-        let token_width =
-            |group: &[(String, usize, bool)]| -> usize { group.iter().map(|u| u.1).sum() };
+        let token_width = |group: &[Unit]| -> usize { group.iter().map(|u| u.1).sum() };
 
         let mut lines: Vec<String> = Vec::new();
         let mut line = String::new();
@@ -992,6 +991,37 @@ impl<'a> Renderer<'a> {
         lines
     }
 
+    /// One frame row: left edge, one space, the content, padding
+    /// to `max_width`, right edge. A style left open by the
+    /// content (a background colour in the value, say) is reset
+    /// before the padding, so it cannot paint the frame edge;
+    /// the border colour alone only sets the foreground.
+    fn border_line(
+        &self,
+        out: &mut String,
+        border_color: &str,
+        reset: &str,
+        max_width: usize,
+        content_width: usize,
+        fill: impl FnOnce(&mut String),
+    ) {
+        out.push_str(border_color);
+        out.push('│');
+        out.push_str(reset);
+        out.push(' ');
+        let content_start = out.len();
+        fill(out);
+        if out[content_start..].contains('\x1b') {
+            out.push_str("\x1b[0m");
+        }
+        out.push(' ');
+        push_spaces(out, max_width.saturating_sub(content_width));
+        out.push_str(border_color);
+        out.push('│');
+        out.push_str(reset);
+        out.push('\n');
+    }
+
     fn write_border(&self, out: &mut String, items: &[ModuleOutput], key_style: &str, reset: &str) {
         // Row widths on the stack (recomputed per row only past 96 rows);
         // the frame needs the max before the first row can be written.
@@ -1049,51 +1079,98 @@ impl<'a> Renderer<'a> {
                 self.row_width(item)
             };
             if width <= max_width {
-                let pad = max_width.saturating_sub(width);
-                out.push_str(border_color);
-                out.push('│');
-                out.push_str(reset);
-                out.push(' ');
-                self.append_row(out, item, key_style, reset);
-                out.push(' ');
-                push_spaces(out, pad);
-                out.push_str(border_color);
-                out.push('│');
-                out.push_str(reset);
-                out.push('\n');
+                self.border_line(out, border_color, reset, max_width, width, |out| {
+                    self.append_row(out, item, key_style, reset);
+                });
                 continue;
             }
             // Wrapped row: the first line carries the key, the
-            // rest align under the value.
+            // rest align under the value. When the key area alone
+            // leaves no usable budget (a long custom key, a wide
+            // configured key column, a narrow terminal), the key
+            // gets its own lines, wrapped itself if it is wider
+            // than the frame, and the value follows at full width.
+            // No line may pass the right edge.
             let key_area = width - string_cell_width(&item.value);
-            let budget = max_width.saturating_sub(key_area).max(1);
-            for (line_idx, chunk) in Self::wrap_value(&item.value, budget)
-                .into_iter()
-                .enumerate()
-            {
-                let chunk_width = string_cell_width(&chunk);
-                out.push_str(border_color);
-                out.push('│');
-                out.push_str(reset);
-                out.push(' ');
-                if line_idx == 0 {
-                    let first = ModuleOutput {
+            if key_area + 8 <= max_width {
+                let budget = max_width - key_area;
+                for (line_idx, chunk) in Self::wrap_value(&item.value, budget)
+                    .into_iter()
+                    .enumerate()
+                {
+                    let chunk_width = string_cell_width(&chunk);
+                    self.border_line(
+                        out,
+                        border_color,
+                        reset,
+                        max_width,
+                        key_area + chunk_width,
+                        |out| {
+                            if line_idx == 0 {
+                                let first = ModuleOutput {
+                                    id: item.id,
+                                    key: item.key.clone(),
+                                    value: chunk,
+                                    raw_data: Default::default(),
+                                };
+                                self.append_row(out, &first, key_style, reset);
+                            } else {
+                                push_spaces(out, key_area);
+                                out.push_str(&chunk);
+                            }
+                        },
+                    );
+                }
+                continue;
+            }
+            if key_area <= max_width {
+                self.border_line(out, border_color, reset, max_width, key_area, |out| {
+                    let key_only = ModuleOutput {
                         id: item.id,
                         key: item.key.clone(),
-                        value: chunk,
+                        value: String::new(),
                         raw_data: Default::default(),
                     };
-                    self.append_row(out, &first, key_style, reset);
-                } else {
-                    push_spaces(out, key_area);
-                    out.push_str(&chunk);
+                    self.append_row(out, &key_only, key_style, reset);
+                });
+            } else {
+                let key_chunks = Self::wrap_value(&item.key, max_width);
+                let last = key_chunks.len() - 1;
+                for (line_idx, chunk) in key_chunks.into_iter().enumerate() {
+                    let chunk_width = string_cell_width(&chunk);
+                    let separator = if line_idx == last && !self.nerd_only {
+                        self.separator
+                    } else {
+                        ""
+                    };
+                    let separator_width = string_cell_width(separator);
+                    let separator = if chunk_width + separator_width <= max_width {
+                        separator
+                    } else {
+                        ""
+                    };
+                    let content_width = chunk_width + string_cell_width(separator);
+                    self.border_line(out, border_color, reset, max_width, content_width, |out| {
+                        out.push_str(key_style);
+                        out.push_str(&chunk);
+                        out.push_str(reset);
+                        if !separator.is_empty() {
+                            if self.separator_style.is_empty() {
+                                out.push_str(separator);
+                            } else {
+                                out.push_str(&self.separator_style);
+                                out.push_str(separator);
+                                out.push_str(reset);
+                            }
+                        }
+                    });
                 }
-                out.push(' ');
-                push_spaces(out, max_width.saturating_sub(key_area + chunk_width));
-                out.push_str(border_color);
-                out.push('│');
-                out.push_str(reset);
-                out.push('\n');
+            }
+            for chunk in Self::wrap_value(&item.value, max_width) {
+                let chunk_width = string_cell_width(&chunk);
+                self.border_line(out, border_color, reset, max_width, chunk_width, |out| {
+                    out.push_str(&chunk);
+                });
             }
         }
 
@@ -1503,6 +1580,54 @@ mod tests {
         assert_eq!(Renderer::wrap_value("aa   bb", 5), ["aa", "  bb"]);
         // Trailing spaces survive too.
         assert_eq!(Renderer::wrap_value("aa   ", 8), ["aa   "]);
+    }
+
+    #[test]
+    fn border_long_key_wraps_inside_the_frame() {
+        // A custom key wider than the frame used to push the
+        // right edge out: the budget clamped to 1 and the key
+        // itself never wrapped.
+        let cfg = Config::parse("logo = none\nborder = true\ncolor = false\n");
+        let mut renderer = Renderer::new(&cfg, None, None);
+        renderer.terminal_width = Some(40);
+        let items = vec![ModuleOutput {
+            id: "os",
+            key: "verylongcustomkey".repeat(4),
+            value: "some value that also wraps around".into(),
+            raw_data: FastMap::new(),
+        }];
+        let mut out = String::new();
+        renderer.write_table(&mut out, "ubuntu", &items);
+        let widths: Vec<usize> = out.lines().map(string_cell_width).collect();
+        assert!(widths.iter().all(|&w| w == widths[0]), "{out:?} {widths:?}");
+        assert!(out.contains("verylongcustomkey"), "{out:?}");
+        assert!(out.contains("wraps around"), "{out:?}");
+    }
+
+    #[test]
+    fn border_resets_value_style_before_the_right_edge() {
+        // A background colour left open by a wrapped value must
+        // not paint the padding or the frame edge.
+        let cfg = Config::parse("logo = none\nborder = true\ncolor = true\n");
+        let mut renderer = Renderer::new(&cfg, None, None);
+        renderer.terminal_width = Some(40);
+        let items = vec![ModuleOutput {
+            id: "os",
+            key: "OS".into(),
+            value: format!("\x1b[41m{}", "word ".repeat(20)),
+            raw_data: FastMap::new(),
+        }];
+        let mut out = String::new();
+        renderer.write_table(&mut out, "ubuntu", &items);
+        for line in out.lines().filter(|l| l.contains("word")) {
+            let edge_at = line.rfind('│').expect("right edge present");
+            let reset_at = line[..edge_at].rfind("\x1b[0m").expect("reset present");
+            assert!(reset_at < edge_at, "{line:?}");
+            assert!(
+                !line[reset_at..edge_at].contains("\x1b[41m"),
+                "background reopened after reset: {line:?}"
+            );
+        }
     }
 
     fn render_with_image(config: &str, cols: usize, rows: usize, item_count: usize) -> String {
