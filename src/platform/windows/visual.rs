@@ -155,13 +155,8 @@ pub(super) fn terminaltheme() -> Collected {
 
 pub(super) fn editor() -> Collected {
     let ed = utils::env_trimmed_str(c"VISUAL").or_else(|| utils::env_trimmed_str(c"EDITOR"))?;
-    let bin = ed.split_whitespace().next()?;
-    let name = Path::new(bin).file_name()?.to_string_lossy().to_string();
-    if name.is_empty() {
-        None
-    } else {
-        display_only(name)
-    }
+    // Shared with the unix collector: sanitizes escapes in $EDITOR.
+    display_only(crate::modules::visual::editor::editor_name(ed)?)
 }
 
 fn light_theme() -> bool {
