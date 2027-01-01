@@ -257,9 +257,34 @@ fn read_kenv(name: &str) -> Option<String> {
     (!s.is_empty() && s != "To be filled by O.E.M.").then(|| utils::sanitize_external_text(s))
 }
 
+/// Process count from the returned length of a kern.proc.all
+/// table fetch. DragonFly has no kern.nprocs node. The table
+/// holds one struct kinfo_proc per process; asking for the
+/// size with a null buffer avoids copying the whole table.
+fn proc_table_count(bytes: usize, record: usize) -> Option<u64> {
+    if record == 0 || bytes == 0 || !bytes.is_multiple_of(record) {
+        return None;
+    }
+    u64::try_from(bytes / record)
+        .ok()
+        .filter(|&count| count > 0)
+}
+
 fn processes() -> Collected {
-    // kern.nprocs is the current process count.
-    let count = sysctl_u64(c"kern.nprocs").filter(|&count| count > 0)?;
+    let mut len = 0usize;
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"kern.proc.all".as_ptr(),
+            std::ptr::null_mut(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc != 0 {
+        return None;
+    }
+    let count = proc_table_count(len, size_of::<libc::kinfo_proc>())?;
     with_vars(
         count.to_string(),
         &[("count", count.to_string()), ("n", count.to_string())],
@@ -625,7 +650,7 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
 
 #[cfg(test)]
 mod tests {
-    use super::{bios_display, chassis_type_name, decode_sysctl_i64, disk_usage};
+    use super::{bios_display, chassis_type_name, decode_sysctl_i64, disk_usage, proc_table_count};
 
     #[test]
     fn sysctl_i64_sign_extends_int_nodes() {
@@ -662,6 +687,14 @@ mod tests {
         assert_eq!(chassis_type_name("10"), "Notebook");
         assert_eq!(chassis_type_name("Notebook"), "Notebook");
         assert_eq!(chassis_type_name(" 3 "), "Desktop");
+    }
+
+    #[test]
+    fn proc_table_count_divides_records() {
+        assert_eq!(proc_table_count(98 * 1024, 1024), Some(98));
+        assert_eq!(proc_table_count(1000, 1024), None);
+        assert_eq!(proc_table_count(0, 1024), None);
+        assert_eq!(proc_table_count(1024, 0), None);
     }
 
     #[test]
