@@ -315,6 +315,24 @@ fn empty_module_reason(
     })
 }
 
+/// `--show-errors` reason for a module skipped on a fresh
+/// negative-cache entry: the actual absence reason first (on
+/// FreeBSD, "not available on FreeBSD" for the known-absence
+/// list), with the cache note after it. The cache fact alone
+/// hid why the module has no value.
+fn negative_cache_reason(
+    mod_id: &str,
+    mod_info: Option<&ModuleInfo>,
+    network_enabled: bool,
+    media_enabled: bool,
+    ttl_secs: u64,
+) -> std::borrow::Cow<'static, str> {
+    let reason = empty_module_reason(mod_id, mod_info, network_enabled, media_enabled);
+    std::borrow::Cow::Owned(format!(
+        "{reason} (negative cache, TTL {ttl_secs}s; --no-cache rechecks now)"
+    ))
+}
+
 /// The `colors` row value: ANSI blocks only when colour output
 /// is actually on. JSON, `--no-color`, `NO_COLOR` and
 /// `TERM=dumb` get plain blocks, so no escape leaks into data
@@ -2729,10 +2747,13 @@ fn main() {
                         }) =>
                     {
                         let reason = cfg.show_errors.then(|| {
-                            std::borrow::Cow::Owned(format!(
-                                "skipped: negative cache entry is still fresh (TTL {}s); --no-cache rechecks now",
-                                negative_cache_ttl(mod_id).unwrap_or(0)
-                            ))
+                            negative_cache_reason(
+                                mod_id,
+                                mod_info,
+                                network_enabled,
+                                media_enabled,
+                                negative_cache_ttl(mod_id).unwrap_or(0),
+                            )
                         });
                         (None, None, false, None, reason)
                     }
@@ -3523,6 +3544,19 @@ mod tests {
         // `--all --show-errors` and default runs keep it too.
         assert!(!should_bypass_negative_cache(false, true));
         assert!(!should_bypass_negative_cache(false, false));
+    }
+
+    #[test]
+    fn negative_cache_reason_leads_with_absence_reason() {
+        // `--all --show-errors` on a repeat run: the reason is why
+        // the module is absent, the cache note only follows it.
+        let info = find_module("gpu");
+        let reason = negative_cache_reason("gpu", info, false, false, 60);
+        assert!(
+            reason.starts_with("no value: no GPU found"),
+            "{reason}"
+        );
+        assert!(reason.contains("negative cache, TTL 60s"), "{reason}");
     }
 
     #[test]
