@@ -353,11 +353,14 @@ fn push_spaces(out: &mut String, mut n: usize) {
 }
 
 #[inline]
-/// Append the colour reset after a logo line, unless the line
-/// already ends with one (`$0` in the art, or the trailing reset
-/// `push_colorized` adds): one reset per line, never a duplicate.
-fn push_logo_reset(out: &mut String, reset: &str) {
-    if !reset.is_empty() && !out.ends_with(reset) {
+/// Append the colour reset after a logo line that actually
+/// emitted colour (the segment from `line_start` holds an ESC),
+/// unless it already ends with one (`$0` in the art, or the
+/// trailing reset `push_colorized` adds): one reset per coloured
+/// line, never a duplicate, and none after plain art whose raw
+/// escapes were stripped at load.
+fn push_logo_reset(out: &mut String, reset: &str, line_start: usize) {
+    if !reset.is_empty() && out[line_start..].contains('\x1b') && !out.ends_with(reset) {
         out.push_str(reset);
     }
 }
@@ -648,6 +651,7 @@ impl<'a> Renderer<'a> {
             let item = rows.next();
             if max_logo_width > 0 {
                 push_spaces(out, self.logo_padding_left);
+                let line_start = out.len();
                 let width = match raw {
                     Some(raw) => {
                         let art_idx = line_idx - self.logo_padding_top;
@@ -662,7 +666,7 @@ impl<'a> Renderer<'a> {
                     }
                     None => 0,
                 };
-                push_logo_reset(out, reset);
+                push_logo_reset(out, reset, line_start);
                 push_spaces(
                     out,
                     max_logo_width.saturating_sub(width) + self.logo_padding_right,
@@ -800,8 +804,9 @@ impl<'a> Renderer<'a> {
         }
         for (line_idx, raw) in logo.lines().enumerate() {
             push_spaces(out, self.logo_padding_left);
+            let line_start = out.len();
             self.write_logo_line(out, raw, line_idx, logo.line_count, color, logo.has_dollar);
-            push_logo_reset(out, reset);
+            push_logo_reset(out, reset, line_start);
             out.push('\n');
         }
         // `logo_padding_right` is the side-layout gap and has no top
@@ -1237,6 +1242,13 @@ mod tests {
         assert!(out.contains("\x1b[31mabc\x1b[0m"), "{out:?}");
         assert!(out.contains("\x1b[32mdef\x1b[0m"), "{out:?}");
         assert!(!out.contains("\x1b[0m\x1b[0m"), "{out:?}");
+        // Plain art with only literal $ signs emits no colour, so
+        // no reset tail either.
+        renderer.custom_logo = Some(Logo::from_static_text("$99 lone $ $$ INJ"));
+        let mut out = String::new();
+        renderer.write_table(&mut out, "ubuntu", &items);
+        assert!(out.contains("$99 lone $ $$ INJ"), "{out:?}");
+        assert!(!out.contains("INJ\x1b[0m"), "{out:?}");
     }
 
     #[test]
