@@ -213,11 +213,11 @@ pub fn packages() -> Collected {
 }
 
 /// Installed package count. Modern pkg stores the database in
-/// /var/db/pkg/local.sqlite; counting its rows needs a SQLite
-/// parser, and spawning pkg breaks the no-process rule for a
-/// default module. Older pkgng layouts keep one directory per
-/// package in /var/db/pkg; count those when present and return
-/// None otherwise instead of a wrong number.
+/// /var/db/pkg/local.sqlite with one row per package in its
+/// `packages` table; the shared read-only SQLite parser counts
+/// those rows, WAL sidecar included, without spawning pkg.
+/// Older pkgng layouts keep one directory per package in
+/// /var/db/pkg; count those when there is no database file.
 fn count_pkg_database() -> Option<u64> {
     let mut count = 0u64;
     let mut has_sqlite = false;
@@ -233,14 +233,18 @@ fn count_pkg_database() -> Option<u64> {
             count += 1;
         }
     });
-    // The SQLite database is authoritative on modern pkg; its
-    // row count is not readable without a SQLite parser, so
-    // report unavailable instead of counting directory entries
-    // such as triggers as one package.
-    if !opened || has_sqlite || count == 0 {
+    if !opened {
         return None;
     }
-    Some(count)
+    // The SQLite database is authoritative on modern pkg. If
+    // it cannot be parsed, report unavailable instead of
+    // counting directory entries such as triggers as packages.
+    if has_sqlite {
+        let rows =
+            system::packages::count_sqlite_table_rows(b"/var/db/pkg/local.sqlite", "packages")?;
+        return u64::try_from(rows).ok().filter(|&rows| rows > 0);
+    }
+    (count > 0).then_some(count)
 }
 
 fn initsystem() -> Collected {
