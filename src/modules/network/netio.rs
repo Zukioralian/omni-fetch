@@ -67,6 +67,9 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
         display.push_str(&rx_fmt);
         display.push_str(" | TX: ");
         display.push_str(&tx_fmt);
+        if cfg!(target_os = "linux") && !crate::modules::collect_needs_vars() {
+            return Some((display, FastMap::new()));
+        }
         let mut vars = FastMap::with_capacity(3);
         vars.insert("rx".into(), rx_fmt);
         vars.insert("tx".into(), tx_fmt);

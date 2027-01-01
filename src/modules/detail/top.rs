@@ -57,7 +57,22 @@ fn rss_leader(proc_dir: &Path) -> Option<(Leader, usize)> {
     rss_leader_with_budget(proc_dir, crate::utils::local_worker_budget())
 }
 
-fn rss_leader_with_budget(proc_dir: &Path, budget: usize) -> Option<(Leader, usize)> {
+// Keep the directory open for relative statm/comm reads. Enumeration is
+// complete before the RSS scan, so processes never waits for those reads.
+pub struct ProcSnapshot {
+    fd: i32,
+    pids: Vec<u32>,
+    #[cfg(target_os = "linux")]
+    pub(crate) numeric_entries: u64,
+}
+
+impl Drop for ProcSnapshot {
+    fn drop(&mut self) {
+        unsafe { libc::close(self.fd) };
+    }
+}
+
+pub(crate) fn enumerate(proc_dir: &Path) -> Option<ProcSnapshot> {
     let prefix = proc_dir.as_os_str().as_encoded_bytes();
     let mut dir_cstr = Vec::with_capacity(prefix.len() + 1);
     dir_cstr.extend_from_slice(prefix);
@@ -72,32 +87,59 @@ fn rss_leader_with_budget(proc_dir: &Path, budget: usize) -> Option<(Leader, usi
         return None;
     }
 
-    let mut pids: Vec<u32> = Vec::with_capacity(512);
+    let mut snapshot = ProcSnapshot {
+        fd,
+        pids: Vec::with_capacity(512),
+        #[cfg(target_os = "linux")]
+        numeric_entries: 0,
+    };
     crate::utils::scan_dir_fd_typed_while(fd, |name, _, _| {
-        if name.is_empty() || name.len() > 10 {
+        if name.is_empty() || !name.iter().all(u8::is_ascii_digit) {
             return true;
         }
-        let mut pid = 0u32;
-        let mut valid = true;
-        for &digit in name {
-            if !digit.is_ascii_digit() {
-                valid = false;
-                break;
-            }
-            let Some(next) = pid
-                .checked_mul(10)
-                .and_then(|value| value.checked_add((digit - b'0') as u32))
-            else {
-                valid = false;
-                break;
-            };
-            pid = next;
+        #[cfg(target_os = "linux")]
+        {
+            snapshot.numeric_entries += 1;
         }
-        if valid && pid > 0 {
-            pids.push(pid);
+        if name.len() <= 10 {
+            let pid = name.iter().fold(0u64, |n, b| n * 10 + (b - b'0') as u64);
+            if pid > 0 && pid <= u32::MAX as u64 {
+                snapshot.pids.push(pid as u32);
+            }
         }
         true
     });
+    Some(snapshot)
+}
+
+#[cfg(test)]
+fn rss_leader_with_budget(proc_dir: &Path, budget: usize) -> Option<(Leader, usize)> {
+    rss_leader_in(&enumerate(proc_dir)?, budget)
+}
+
+fn read_statm(fd: i32, buf: &mut [u8]) -> usize {
+    #[cfg(target_os = "linux")]
+    {
+        let n = crate::utils::read_fd(fd, buf.as_mut_ptr(), buf.len());
+        if n <= 0 {
+            return 0;
+        }
+        let n = n as usize;
+        // Normal statm is one newline-terminated record. A short prefix
+        // without the terminator must still be read through EOF.
+        if buf[n - 1] == b'\n' {
+            return n;
+        }
+        let rest = &mut buf[n..];
+        n + crate::utils::read_fd_full(fd, rest.as_mut_ptr(), rest.len())
+    }
+    #[cfg(not(target_os = "linux"))]
+    crate::utils::read_fd_full(fd, buf.as_mut_ptr(), buf.len())
+}
+
+fn rss_leader_in(snapshot: &ProcSnapshot, budget: usize) -> Option<(Leader, usize)> {
+    let fd = snapshot.fd;
+    let pids = snapshot.pids.as_slice();
     let scan_chunk = |chunk: &[u32]| -> (Option<Leader>, usize) {
         let mut rel_path = [0u8; 32];
         let mut buf = [0u8; 256];
@@ -121,7 +163,7 @@ fn rss_leader_with_budget(proc_dir: &Path, budget: usize) -> Option<(Leader, usi
             if sfd < 0 {
                 continue;
             }
-            let n = crate::utils::read_fd_full(sfd as i32, buf.as_mut_ptr(), buf.len());
+            let n = read_statm(sfd as i32, &mut buf);
             unsafe { crate::utils::raw_sys::sys_close(sfd as i64) };
             if n == 0 {
                 continue;
@@ -166,8 +208,7 @@ fn rss_leader_with_budget(proc_dir: &Path, budget: usize) -> Option<(Leader, usi
 
     let workers = top_workers(pids.len(), budget);
     if workers == 0 {
-        let (leader, count) = scan_chunk(&pids);
-        unsafe { libc::close(fd) };
+        let (leader, count) = scan_chunk(pids);
         return Some((leader?, count));
     }
 
@@ -230,7 +271,6 @@ fn rss_leader_with_budget(proc_dir: &Path, budget: usize) -> Option<(Leader, usi
             }
         }
     });
-    unsafe { libc::close(fd) };
     Some((best_leader?, total_count))
 }
 
@@ -244,13 +284,34 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
 /// `utils::local_worker_budget`); main charges prefetch threads
 /// against the same budget before handing the remainder here.
 pub fn collect_with_budget(budget: usize) -> Option<(String, FastMap<String, String>)> {
+    collect_inner(None, budget)
+}
+
+#[cfg(target_os = "linux")]
+pub fn collect_shared(
+    snapshot: &ProcSnapshot,
+    budget: usize,
+) -> Option<(String, FastMap<String, String>)> {
+    collect_inner(Some(snapshot), budget)
+}
+
+fn collect_inner(
+    snapshot: Option<&ProcSnapshot>,
+    budget: usize,
+) -> Option<(String, FastMap<String, String>)> {
     let page_size = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
         .ok()
         .filter(|size| *size > 0)?;
-    let (leader, count) = rss_leader_with_budget(Path::new("/proc"), budget)?;
+    let (leader, count) = match snapshot {
+        Some(snapshot) => rss_leader_in(snapshot, budget),
+        None => rss_leader_in(&enumerate(Path::new("/proc"))?, budget),
+    }?;
     let rss = leader.pages.checked_mul(page_size)?;
     let formatted = crate::utils::format_bytes(rss);
     let display = format!("{} (PID {}) — {}", leader.name, leader.pid, formatted);
+    if cfg!(target_os = "linux") && !crate::modules::collect_needs_vars() {
+        return Some((display, FastMap::new()));
+    }
     let vars = FastMap::from_array([
         ("name".into(), leader.name),
         ("pid".into(), leader.pid.to_string()),
@@ -295,12 +356,36 @@ mod tests {
                 fs::write(dir.join("comm"), format!("{name}\n")).unwrap();
             }
         }
+        #[cfg(target_os = "linux")]
+        {
+            let snapshot = super::enumerate(&fixture.0).unwrap();
+            assert_eq!(snapshot.numeric_entries, 6);
+            assert_eq!(super::rss_leader_in(&snapshot, 0).unwrap().1, 5);
+        }
         let (leader, count) = rss_leader(&fixture.0).unwrap();
         assert_eq!(
             (leader.pid, leader.pages, leader.name.as_str(), count),
             (8, 40, "RSS winner", 5)
         );
     }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn statm_short_read_does_not_truncate_resident_field() {
+        let mut fds = [0; 2];
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let writer = std::thread::spawn(move || unsafe {
+            libc::write(fds[1], b"100 4".as_ptr().cast(), 5);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            libc::write(fds[1], b"2".as_ptr().cast(), 1);
+            libc::close(fds[1]);
+        });
+        let mut buf = [0; 256];
+        let n = super::read_statm(fds[0], &mut buf);
+        crate::utils::close_fd(fds[0]);
+        writer.join().unwrap();
+        assert_eq!(resident_pages(&buf[..n]), Some(42));
+    }
+
     #[test]
     fn resident_pages_byte_parsing_matches_field_splitting() {
         assert_eq!(resident_pages(b"9000 40 2\n"), Some(40));

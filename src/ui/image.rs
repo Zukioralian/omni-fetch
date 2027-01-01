@@ -34,6 +34,7 @@
 //! (`--image` or the `image` config key); the default run performs no
 //! extra environment lookups, `isatty` calls or file reads.
 
+use std::fmt::{Arguments, Write as _};
 use std::path::{Path, PathBuf};
 
 /// Largest image we will read and base64-encode. A logo bigger than
@@ -158,7 +159,7 @@ impl std::fmt::Display for ImageError {
 ///
 /// Inside tmux the outer terminal is not reliably visible and image
 /// escapes need DCS passthrough, so auto-detection declines; an
-/// explicit protocol choice still works there (see [`wrap_tmux`]).
+/// explicit protocol choice still works there with `allow-passthrough on`.
 pub fn detect_protocol(get: impl Fn(&str) -> Option<String>) -> Option<Protocol> {
     if get("TMUX").is_some_and(|v| !v.is_empty()) {
         return None;
@@ -322,10 +323,51 @@ fn base64_encode_into(data: &[u8], out: &mut String) {
     }
 }
 
+#[allow(dead_code)] // Public library API.
 pub fn base64_encode(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     base64_encode_into(data, &mut out);
     out
+}
+
+/// One complete graphics output, optionally written inside a tmux DCS.
+/// Only protocol ESC bytes need doubling; base64 never contains ESC.
+struct GraphicsEscape {
+    out: String,
+    tmux: bool,
+}
+
+impl GraphicsEscape {
+    fn new(capacity: usize, tmux: bool) -> Self {
+        let mut out = String::with_capacity(capacity + if tmux { 9 } else { 0 });
+        if tmux {
+            out.push_str("\x1bPtmux;");
+        }
+        Self { out, tmux }
+    }
+
+    fn esc(&mut self, suffix: &str) {
+        if self.tmux {
+            self.out.push('\x1b');
+        }
+        self.out.push('\x1b');
+        self.out.push_str(suffix);
+    }
+
+    fn finish(mut self) -> String {
+        if self.tmux {
+            self.out.push_str("\x1b\\");
+        }
+        self.out
+    }
+}
+
+const KITTY_CHUNK_BYTES: usize = 3072;
+
+/// Capacity for one transmission, including the first control header
+/// and space for each continuation's (possibly doubled) APC and ST.
+fn kitty_capacity(bytes: usize) -> usize {
+    bytes.div_ceil(3) * 4 + bytes.div_ceil(KITTY_CHUNK_BYTES).saturating_sub(1) * 11 + 112
 }
 
 /// Append one kitty graphics transmission: `control` is the
@@ -333,56 +375,61 @@ pub fn base64_encode(data: &[u8]) -> String {
 /// is appended here. Payload is base64 in chunks of at most 4096
 /// chars (3072 input bytes, a multiple of 3, so only the final
 /// chunk can carry padding), `m=1` on all but the last chunk.
-fn kitty_transmit(out: &mut String, control: &str, data: &[u8]) {
-    use std::fmt::Write as _;
-    let mut chunks = data.chunks(3072).peekable();
-    let mut first = true;
-    while let Some(chunk) = chunks.next() {
-        let more = u8::from(chunks.peek().is_some());
-        if first {
-            let _ = write!(out, "\x1b_G{control},m={more};");
-            first = false;
-        } else {
-            let _ = write!(out, "\x1b_Gm={more};");
-        }
-        base64_encode_into(chunk, out);
-        out.push_str("\x1b\\");
+fn kitty_transmit(out: &mut GraphicsEscape, control: Arguments<'_>, data: &[u8]) {
+    // Emit the first header even for an empty payload.
+    out.esc("_G");
+    let _ = write!(out.out, "{control},");
+    let mut remaining = data;
+    while remaining.len() > KITTY_CHUNK_BYTES {
+        let (chunk, rest) = remaining.split_at(KITTY_CHUNK_BYTES);
+        out.out.push_str("m=1;");
+        base64_encode_into(chunk, &mut out.out);
+        out.esc("\\");
+        out.esc("_G");
+        remaining = rest;
     }
-    if first {
-        // Empty payload: still emit one well-formed sequence.
-        let _ = write!(out, "\x1b_G{control},m=0;\x1b\\");
-    }
+    out.out.push_str("m=0;");
+    base64_encode_into(remaining, &mut out.out);
+    out.esc("\\");
 }
 
 /// kitty graphics protocol, direct PNG transmission.
 /// `a=T` transmit+display, `f=100` PNG, `t=d` direct, `c`/`r` cell
 /// size, `C=1` do not move the cursor, `q=2` suppress the terminal's
 /// OK/error reply (it would otherwise land in the shell prompt).
+#[allow(dead_code)] // Public library API.
 pub fn kitty_escape(png: &[u8], cols: usize, rows: usize) -> String {
-    let payload_len = png.len().div_ceil(3) * 4;
-    let mut out = String::with_capacity(payload_len + payload_len / 4096 * 16 + 48);
+    kitty_png(png, cols, rows, false)
+}
+
+fn kitty_png(png: &[u8], cols: usize, rows: usize, tmux: bool) -> String {
+    let mut out = GraphicsEscape::new(kitty_capacity(png.len()), tmux);
     kitty_transmit(
         &mut out,
-        &format!("a=T,f=100,t=d,c={cols},r={rows},C=1,q=2"),
+        format_args!("a=T,f=100,t=d,c={cols},r={rows},C=1,q=2"),
         png,
     );
-    out
+    out.finish()
 }
 
 /// kitty graphics protocol, raw RGBA transmission (`f=32`), for
 /// decoded GIF/APNG frames and single-frame fallbacks.
+#[allow(dead_code)] // Public library API.
 pub fn kitty_rgba_escape(image: &super::sixel::RgbaImage, cols: usize, rows: usize) -> String {
-    let payload_len = image.pixels.len().div_ceil(3) * 4;
-    let mut out = String::with_capacity(payload_len + payload_len / 4096 * 16 + 64);
+    kitty_rgba(image, cols, rows, false)
+}
+
+fn kitty_rgba(image: &super::sixel::RgbaImage, cols: usize, rows: usize, tmux: bool) -> String {
+    let mut out = GraphicsEscape::new(kitty_capacity(image.pixels.len()), tmux);
     kitty_transmit(
         &mut out,
-        &format!(
+        format_args!(
             "a=T,f=32,t=d,s={},v={},c={cols},r={rows},C=1,q=2",
             image.width, image.height
         ),
         &image.pixels,
     );
-    out
+    out.finish()
 }
 
 /// Total composited pixels uploaded for one animation. Frames are
@@ -429,55 +476,79 @@ fn animation_frame_size(
 /// keeps animating after omni-fetch exits. `loop_count` follows
 /// GIF/APNG semantics: 0 loops forever, otherwise that many plays
 /// (kitty `v` is plays + 1, with `v=1` meaning forever).
+#[allow(dead_code)] // Public library API.
 pub fn kitty_animation_escape(
     anim: &super::animation::AnimatedImage,
     cols: usize,
     rows: usize,
     image_id: u32,
 ) -> Option<String> {
-    use std::fmt::Write as _;
-    if anim.frames.len() < 2 || image_id == 0 {
+    kitty_animation(anim, cols, rows, image_id, false)
+}
+
+fn kitty_animation(
+    anim: &super::animation::AnimatedImage,
+    cols: usize,
+    rows: usize,
+    image_id: u32,
+    tmux: bool,
+) -> Option<String> {
+    let count = anim.frames.len();
+    if count < 2 || image_id == 0 {
         return None;
     }
-    let (fw, fh) = animation_frame_size(anim.width, anim.height, cols, rows, anim.frames.len());
-    let resized: Vec<super::sixel::RgbaImage> = anim
-        .frames
-        .iter()
-        .map(|frame| super::animation::resize_nearest(&frame.image, fw, fh))
-        .collect::<Option<Vec<_>>>()?;
-    let payload_len: usize = resized
-        .iter()
-        .map(|frame| frame.pixels.len().div_ceil(3) * 4)
-        .sum();
-    let mut out = String::with_capacity(payload_len + payload_len / 4096 * 16 + 256);
-    kitty_transmit(
-        &mut out,
-        &format!("a=T,i={image_id},f=32,t=d,s={fw},v={fh},c={cols},r={rows},C=1,q=2"),
-        &resized[0].pixels,
-    );
-    for (frame, image) in anim.frames.iter().zip(&resized).skip(1) {
-        kitty_transmit(
-            &mut out,
-            &format!(
-                "a=f,i={image_id},f=32,t=d,s={fw},v={fh},z={},X=1,q=2",
-                frame.delay_ms
-            ),
-            &image.pixels,
-        );
+    let (fw, fh) = animation_frame_size(anim.width, anim.height, cols, rows, count);
+    if fw == 0 || fh == 0 {
+        return None;
+    }
+    let frame_bytes = fw as usize * fh as usize * 4;
+    let mut out = GraphicsEscape::new(kitty_capacity(frame_bytes) * count + 96, tmux);
+    for (index, frame) in anim.frames.iter().enumerate() {
+        let image = &frame.image;
+        let resized;
+        let pixels = if (image.width, image.height) == (fw, fh) {
+            if image.pixels.len() != frame_bytes {
+                return None;
+            }
+            &image.pixels
+        } else {
+            resized = super::animation::resize_nearest(image, fw, fh)?;
+            &resized.pixels
+        };
+        if index == 0 {
+            kitty_transmit(
+                &mut out,
+                format_args!("a=T,i={image_id},f=32,t=d,s={fw},v={fh},c={cols},r={rows},C=1,q=2"),
+                pixels,
+            );
+        } else {
+            kitty_transmit(
+                &mut out,
+                format_args!(
+                    "a=f,i={image_id},f=32,t=d,s={fw},v={fh},z={},X=1,q=2",
+                    frame.delay_ms
+                ),
+                pixels,
+            );
+        }
     }
     // Root frame gap, then start looping playback.
+    out.esc("_G");
     let _ = write!(
-        out,
-        "\x1b_Ga=a,i={image_id},r=1,z={},q=2\x1b\\",
+        out.out,
+        "a=a,i={image_id},r=1,z={},q=2",
         anim.frames[0].delay_ms
     );
+    out.esc("\\");
     let loops = if anim.loop_count == 0 {
         1
     } else {
         anim.loop_count.saturating_add(1)
     };
-    let _ = write!(out, "\x1b_Ga=a,i={image_id},s=3,v={loops},q=2\x1b\\");
-    Some(out)
+    out.esc("_G");
+    let _ = write!(out.out, "a=a,i={image_id},s=3,v={loops},q=2");
+    out.esc("\\");
+    Some(out.finish())
 }
 
 /// A fresh kitty image id, so an animated logo does not replace an
@@ -495,35 +566,40 @@ fn fresh_image_id() -> u32 {
 /// `preserveAspectRatio=1` keeps the image unstretched inside the
 /// rectangle. iTerm2 leaves the cursor below the image, so move back
 /// up to the origin row and column 0 to normalize with kitty.
+#[allow(dead_code)] // Public library API.
 pub fn iterm2_escape(data: &[u8], cols: usize, rows: usize) -> String {
-    use std::fmt::Write as _;
-    let mut out = String::with_capacity(data.len() * 4 / 3 + 96);
+    iterm2(data, cols, rows, false)
+}
+
+fn iterm2(data: &[u8], cols: usize, rows: usize, tmux: bool) -> String {
+    let mut out = GraphicsEscape::new(data.len().div_ceil(3) * 4 + 128, tmux);
+    out.esc("]");
     let _ = write!(
-        out,
-        "\x1b]1337;File=inline=1;width={cols};height={rows};preserveAspectRatio=1:"
+        out.out,
+        "1337;File=inline=1;width={cols};height={rows};preserveAspectRatio=1:"
     );
-    out.push_str(&base64_encode(data));
-    out.push('\x07');
+    base64_encode_into(data, &mut out.out);
+    out.out.push('\x07');
     if rows > 1 {
-        let _ = write!(out, "\x1b[{}A", rows - 1);
+        out.esc("[");
+        let _ = write!(out.out, "{}A", rows - 1);
     }
-    out.push('\r');
-    out
+    out.out.push('\r');
+    out.finish()
 }
 
 /// Wrap an escape sequence in tmux DCS passthrough (`ESC` doubled),
 /// for explicit-protocol use inside tmux with `allow-passthrough on`.
 fn wrap_tmux(escape: &str) -> String {
-    let mut out = String::with_capacity(escape.len() + 16);
-    out.push_str("\x1bPtmux;");
-    for ch in escape.chars() {
-        if ch == '\x1b' {
-            out.push('\x1b');
-        }
-        out.push(ch);
+    // Sixel's encoder returns an already assembled escape. Copy the
+    // ESC-free spans as slices, not character by character.
+    let mut spans = escape.split('\x1b');
+    let mut out = GraphicsEscape::new(escape.len() + 4, true);
+    out.out.push_str(spans.next().unwrap_or_default());
+    for span in spans {
+        out.esc(span);
     }
-    out.push_str("\x1b\\");
-    out
+    out.finish()
 }
 
 /// Prepare an image logo, or decide to fall back to ASCII.
@@ -593,6 +669,7 @@ fn prepare_with_env(
     let dimensions = png_dimensions(&data).or_else(|| super::animation::gif_dimensions(&data));
     let (cols, rows) = resolve_size(cols, rows, dimensions);
     let mut text_lines = None;
+    // Auto-detection declines inside tmux (chafa needs no passthrough).
     let escape = match protocol {
         Protocol::Kitty => {
             if animated_format {
@@ -600,22 +677,22 @@ fn prepare_with_env(
                 // Over the decoder caps, the first frame still shows.
                 match super::animation::decode_animation(&data) {
                     Some(anim) if anim.frames.len() > 1 => {
-                        match kitty_animation_escape(&anim, cols, rows, fresh_image_id()) {
+                        match kitty_animation(&anim, cols, rows, fresh_image_id(), in_tmux) {
                             Some(escape) => escape,
                             None => return Err(ImageError::UnsupportedFormat(path, protocol)),
                         }
                     }
-                    Some(anim) => kitty_rgba_escape(&anim.frames[0].image, cols, rows),
+                    Some(anim) => kitty_rgba(&anim.frames[0].image, cols, rows, in_tmux),
                     None => match super::animation::decode_first_frame(&data) {
-                        Some(frame) => kitty_rgba_escape(&frame, cols, rows),
+                        Some(frame) => kitty_rgba(&frame, cols, rows, in_tmux),
                         None => return Err(ImageError::UnsupportedFormat(path, protocol)),
                     },
                 }
             } else {
-                kitty_escape(&data, cols, rows)
+                kitty_png(&data, cols, rows, in_tmux)
             }
         }
-        Protocol::Iterm2 => iterm2_escape(&data, cols, rows),
+        Protocol::Iterm2 => iterm2(&data, cols, rows, in_tmux),
         Protocol::Sixel => {
             let escape = if animated_format {
                 super::animation::decode_first_frame(&data)
@@ -624,6 +701,7 @@ fn prepare_with_env(
                 super::sixel::sixel_escape(&data, cols, rows)
             };
             match escape {
+                Some(escape) if in_tmux => wrap_tmux(&escape),
                 Some(escape) => escape,
                 None => return Err(ImageError::UnsupportedFormat(path, protocol)),
             }
@@ -642,14 +720,6 @@ fn prepare_with_env(
                 None => return Err(ImageError::UnsupportedFormat(path, protocol)),
             }
         }
-    };
-    // Auto-detection declines inside tmux (chafa needs no
-    // passthrough), so this only wraps an explicitly chosen
-    // graphics protocol.
-    let escape = if in_tmux && protocol != Protocol::Chafa {
-        wrap_tmux(&escape)
-    } else {
-        escape
     };
     Ok(Some(ImageLogo {
         escape,
@@ -750,6 +820,10 @@ mod tests {
         out
     }
 
+    fn tmux_reference(escape: &str) -> String {
+        format!("\x1bPtmux;{}\x1b\\", escape.replace('\x1b', "\x1b\x1b"))
+    }
+
     #[test]
     fn kitty_escape_matches_full_base64_reference() {
         // Empty, padding remainders, and both sides of the 3072-byte
@@ -758,10 +832,12 @@ mod tests {
             // Varied bytes, not a constant fill, so any reordering or
             // off-by-one in the direct encoder shows up.
             let data: Vec<u8> = (0..len).map(|i| (i * 37 + 11) as u8).collect();
+            let expected = kitty_escape_reference(&data, 10, 5);
+            assert_eq!(kitty_escape(&data, 10, 5), expected, "len {len}");
             assert_eq!(
-                kitty_escape(&data, 10, 5),
-                kitty_escape_reference(&data, 10, 5),
-                "len {len}"
+                kitty_png(&data, 10, 5, true),
+                tmux_reference(&expected),
+                "tmux len {len}"
             );
         }
     }
@@ -778,6 +854,8 @@ mod tests {
         assert!(esc.ends_with("\x07\x1b[15A\r"), "{esc:?}");
         let one_row = iterm2_escape(PNG_1X1, 32, 1);
         assert!(one_row.ends_with("\x07\r"), "{one_row:?}");
+        assert_eq!(iterm2(PNG_1X1, 32, 1, true), tmux_reference(&one_row));
+        assert_eq!(iterm2(PNG_1X1, 32, 16, true), tmux_reference(&esc));
     }
 
     #[test]
@@ -1005,11 +1083,70 @@ mod tests {
             "{esc:?}"
         );
         assert!(esc.ends_with("\x1b_Ga=a,i=42,s=3,v=1,q=2\x1b\\"), "{esc:?}");
+        assert_eq!(
+            kitty_animation(&anim, 4, 2, 42, true).unwrap(),
+            tmux_reference(&esc)
+        );
+        // Borrowing unchanged pixels must still reject malformed later frames.
+        let mut malformed = anim.clone();
+        malformed.frames[1].image.pixels.pop();
+        assert!(kitty_animation_escape(&malformed, 4, 2, 42).is_none());
         // Single-frame and zero-id animations are rejected.
         let mut one = anim.clone();
         one.frames.truncate(1);
         assert!(kitty_animation_escape(&one, 4, 2, 42).is_none());
         assert!(kitty_animation_escape(&anim, 4, 2, 0).is_none());
+    }
+
+    #[test]
+    fn kitty_animation_resizes_and_chunks_each_frame() {
+        use super::super::animation::{AnimatedImage, Frame};
+        use super::super::sixel::RgbaImage;
+
+        let mut anim = AnimatedImage {
+            width: 80,
+            height: 40,
+            frames: Vec::new(),
+            loop_count: 3,
+        };
+        for delay_ms in [10, 20] {
+            let pixels = (0..40)
+                .flat_map(|y| (0..80).flat_map(move |x| [x, y, delay_ms as u8, 255]))
+                .collect();
+            anim.frames.push(Frame {
+                image: RgbaImage {
+                    width: 80,
+                    height: 40,
+                    pixels,
+                },
+                delay_ms,
+            });
+        }
+
+        let escape = kitty_animation_escape(&anim, 4, 2, 7).unwrap();
+        let mut packets = escape.split_terminator("\x1b\\");
+        for (delay, control) in [
+            (10, "\x1b_Ga=T,i=7,f=32,t=d,s=40,v=20,c=4,r=2,C=1,q=2,m=1;"),
+            (20, "\x1b_Ga=f,i=7,f=32,t=d,s=40,v=20,z=20,X=1,q=2,m=1;"),
+        ] {
+            // Half-size nearest-neighbour selects odd source coordinates.
+            let pixels: Vec<u8> = (1..40)
+                .step_by(2)
+                .flat_map(|y| (1..80).step_by(2).flat_map(move |x| [x, y, delay, 255]))
+                .collect();
+            let payload = base64_encode(&pixels);
+            assert_eq!(
+                packets.next().unwrap(),
+                format!("{control}{}", &payload[..4096])
+            );
+            assert_eq!(
+                packets.next().unwrap(),
+                format!("\x1b_Gm=0;{}", &payload[4096..])
+            );
+        }
+        assert_eq!(packets.next(), Some("\x1b_Ga=a,i=7,r=1,z=10,q=2"));
+        assert_eq!(packets.next(), Some("\x1b_Ga=a,i=7,s=3,v=4,q=2"));
+        assert_eq!(packets.next(), None);
     }
 
     #[test]

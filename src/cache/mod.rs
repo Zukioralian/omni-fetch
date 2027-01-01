@@ -493,11 +493,21 @@ fn parse_record(buf: &[u8], base: usize) -> Option<(RecordLoc, &[u8])> {
 /// Decode metadata from a record's meta section (starting at the
 /// meta_count field). Only called when variables are actually needed.
 fn decode_meta(buf: &[u8]) -> Option<FastMap<String, String>> {
+    decode_fields::<false>(buf)
+}
+
+// Even a projected read must validate every key and value, including
+// fields after `id`. Duplicate keys retain their last value.
+fn decode_fields<const ID_ONLY: bool>(buf: &[u8]) -> Option<FastMap<String, String>> {
     if buf.len() < 2 {
         return None;
     }
     let meta_count = u16::from_le_bytes(buf[0..2].try_into().ok()?) as usize;
-    let mut meta = FastMap::with_capacity(meta_count);
+    let mut meta = FastMap::with_capacity(if ID_ONLY {
+        meta_count.min(1)
+    } else {
+        meta_count
+    });
     let mut p = 2usize;
     for _ in 0..meta_count {
         if p + 2 > buf.len() {
@@ -508,16 +518,18 @@ fn decode_meta(buf: &[u8]) -> Option<FastMap<String, String>> {
         if p + k_len + 2 > buf.len() {
             return None;
         }
-        let k = std::str::from_utf8(&buf[p..p + k_len]).ok()?.to_string();
+        let k = std::str::from_utf8(&buf[p..p + k_len]).ok()?;
         p += k_len;
         let v_len = u16::from_le_bytes(buf[p..p + 2].try_into().ok()?) as usize;
         p += 2;
         if p + v_len > buf.len() {
             return None;
         }
-        let v = std::str::from_utf8(&buf[p..p + v_len]).ok()?.to_string();
+        let v = std::str::from_utf8(&buf[p..p + v_len]).ok()?;
         p += v_len;
-        meta.insert(k, v);
+        if !ID_ONLY || k == "id" {
+            meta.insert(k.to_string(), v.to_string());
+        }
     }
     Some(meta)
 }
@@ -888,6 +900,32 @@ impl CacheManager {
         } else {
             Some(value)
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn get_os_for_logo(
+        &self,
+        slot: Option<usize>,
+        ttl: Option<u64>,
+    ) -> Option<(String, FastMap<String, String>)> {
+        let view = self.view(slot, "os")?;
+        let value = self.view_value(&view);
+        if value.is_empty() || !self.fresh(view.ts(), ttl) {
+            return None;
+        }
+        let meta = match &view {
+            View::Raw(loc) => decode_fields::<true>(
+                &self.raw[loc.meta_off as usize..(loc.off + loc.len) as usize],
+            )?,
+            View::Overlay(entry) => {
+                let mut meta = FastMap::new();
+                if let Some(id) = entry.meta.get("id") {
+                    meta.insert("id".into(), id.clone());
+                }
+                meta
+            }
+        };
+        Some((value.to_string(), meta))
     }
 
     /// Full record with decoded metadata. Use only when a `[format]`
@@ -1516,6 +1554,27 @@ mod tests {
         // By-id fallback without a slot, and a mismatched slot.
         assert_eq!(mgr.get_value_at(None, "kernel", None), Some("6.8"));
         assert_eq!(mgr.get_value_at(Some(0), "os", None), Some("Ubuntu"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn os_logo_validates_skipped_fields_and_honors_overlay() {
+        let fields = b"\x03\0\x02\0id\x01\0a\x02\0id\x01\0b\x01\0x\x01\0y";
+        let meta = decode_fields::<true>(fields).unwrap();
+        assert_eq!(meta.len(), 1);
+        assert_eq!(meta["id"], "b");
+        let mut broken = fields.to_vec();
+        broken.pop();
+        assert!(decode_fields::<true>(&broken).is_none());
+        broken.push(0xff);
+        assert!(decode_fields::<true>(&broken).is_none());
+        let raw = build_file(&[("os", "Old", &[("name", "Old")])], &Header::default());
+        let mut mgr = manager_with(raw, &["os"]);
+        assert!(mgr.get_os_for_logo(Some(0), None).unwrap().1.is_empty());
+        let mut meta = FastMap::new();
+        meta.insert("id".into(), "new".into());
+        mgr.set("os", "New".into(), meta);
+        assert_eq!(mgr.get_os_for_logo(Some(0), None).unwrap().1["id"], "new");
     }
 
     #[test]

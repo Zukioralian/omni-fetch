@@ -258,8 +258,16 @@ pub fn user_preset_file(name: &str) -> Option<PathBuf> {
     find_user_preset_file(stem, &user_preset_dirs(), &[])
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn builtin_preset_exists(name: &str) -> bool {
+    normalize_preset_name(name).and_then(find_preset).is_some()
+}
+
 /// Does a preset name resolve at all (user file or built-in)?
 /// Used by `--check-config`; probes the presets directories.
+/// On Linux the checker probes the user file itself and calls
+/// `builtin_preset_exists`, so this wrapper is non-Linux only.
+#[cfg(not(target_os = "linux"))]
 pub fn preset_exists(name: &str) -> bool {
     match normalize_preset_name(name) {
         Some(stem) => {

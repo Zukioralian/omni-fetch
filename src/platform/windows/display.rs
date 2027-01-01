@@ -5,12 +5,12 @@
 use super::ffi::*;
 use std::mem::MaybeUninit;
 use std::ptr;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 fn user32() -> Option<Handle> {
-    static H: OnceLock<Option<LibHandle>> = OnceLock::new();
-    H.get_or_init(|| load_lib("user32.dll").map(LibHandle::from_raw))
-        .map(LibHandle::as_raw)
+    static H: LazyLock<Option<LibHandle>> =
+        LazyLock::new(|| load_lib("user32.dll").map(LibHandle::from_raw));
+    H.map(LibHandle::as_raw)
 }
 
 pub(super) fn display() -> Collected {
@@ -18,6 +18,11 @@ pub(super) fn display() -> Collected {
 }
 
 pub(super) fn resolution() -> Collected {
+    static RESOLUTION: LazyLock<Option<String>> = LazyLock::new(query_resolution);
+    display_only(RESOLUTION.as_ref()?.clone())
+}
+
+fn query_resolution() -> Option<String> {
     type EnumFn = unsafe extern "system" fn(*const u16, u32, *mut DevModeW) -> i32;
     #[repr(C)]
     struct DevModeW {
@@ -59,12 +64,11 @@ pub(super) fn resolution() -> Collected {
     if mode.pels_w == 0 {
         return None;
     }
-    let display = if mode.display_freq > 1 {
+    Some(if mode.display_freq > 1 {
         format!("{}x{} @ {}Hz", mode.pels_w, mode.pels_h, mode.display_freq)
     } else {
         format!("{}x{}", mode.pels_w, mode.pels_h)
-    };
-    display_only(display)
+    })
 }
 
 /// Monitor names via `EnumDisplayDevicesW`.

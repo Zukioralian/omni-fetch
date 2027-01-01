@@ -257,6 +257,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn capped_read_preserves_bytes_past_size_hint() {
+        let read = |hint, cap| {
+            let mut fds = [0; 2];
+            assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+            unsafe {
+                libc::write(fds[1], b"abcdefgh".as_ptr().cast(), 8);
+                libc::close(fds[1]);
+            }
+            let bytes = super::read_fd_to_vec(fds[0], hint, cap);
+            super::close_fd(fds[0]);
+            bytes
+        };
+        assert_eq!(read(8, 16).unwrap(), b"abcdefgh");
+        assert_eq!(read(2, 8).unwrap(), b"abcdefgh");
+        assert_eq!(read(8, 7), None);
+    }
+
     #[cfg(unix)]
     #[test]
     fn read_fd_full_loops_over_short_reads() {
@@ -991,6 +1010,9 @@ pub fn fstat_size(fd: i32) -> Option<usize> {
 /// not treated as EOF: some filesystems return partial buffers.
 #[cfg(unix)]
 pub fn read_fd_to_vec(fd: i32, hint: usize, max: usize) -> Option<Vec<u8>> {
+    // Leave room for the EOF read when the file size was exact.
+    #[cfg(target_os = "linux")]
+    let hint = hint.saturating_add(1);
     let mut buf = Vec::with_capacity(hint.min(max).max(1));
     loop {
         if buf.len() == buf.capacity() {
@@ -1122,14 +1144,32 @@ pub fn read_to_string<P: AsRef<Path>>(path: P) -> Option<String> {
             let c_path = CString::new(raw).ok()?;
             openat_fd(AT_FDCWD, c_path.as_ptr().cast::<u8>(), O_RDONLY_CLOEXEC)
         };
-        if fd < 0 || fd_is_fifo(fd) {
-            if fd >= 0 {
-                close_fd(fd);
-            }
+        if fd < 0 {
             return None;
         }
-        let hint = fstat_size(fd).unwrap_or(4096);
-        let bytes = read_fd_to_vec(fd, hint, READ_TO_STRING_MAX);
+        #[cfg(target_os = "linux")]
+        let (fifo, size) = {
+            let mut st: libc::stat = unsafe { std::mem::zeroed() };
+            if unsafe { raw_sys::sys_fstat(fd, &mut st) } == 0 {
+                (
+                    st.st_mode as u32 & libc::S_IFMT as u32 == libc::S_IFIFO as u32,
+                    usize::try_from(st.st_size).ok(),
+                )
+            } else {
+                (false, None)
+            }
+        };
+        #[cfg(not(target_os = "linux"))]
+        let (fifo, size) = if fd_is_fifo(fd) {
+            (true, None)
+        } else {
+            (false, fstat_size(fd))
+        };
+        if fifo {
+            close_fd(fd);
+            return None;
+        }
+        let bytes = read_fd_to_vec(fd, size.unwrap_or(4096), READ_TO_STRING_MAX);
         close_fd(fd);
         String::from_utf8(bytes?).ok()
     }
@@ -2581,7 +2621,13 @@ impl NetIface {
 
     #[cfg(unix)]
     pub fn is_up(&self) -> bool {
-        iface_is_up(self.operstate(), self.flags())
+        let state = self.operstate();
+        let flags = if !cfg!(target_os = "linux") || state == Some("unknown") {
+            self.flags()
+        } else {
+            None
+        };
+        iface_is_up(state, flags)
     }
 }
 

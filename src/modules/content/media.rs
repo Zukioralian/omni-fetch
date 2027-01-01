@@ -1016,7 +1016,7 @@ mod imp {
     use std::os::unix::net::{SocketAddr, UnixStream};
     use std::path::PathBuf;
     use std::process::{Command, Stdio};
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     /// Default whole-collection budget when no timeout is configured;
@@ -1026,18 +1026,18 @@ mod imp {
     const PER_CALL_BUDGET: Duration = Duration::from_millis(40);
     const CACHE_TTL: Duration = Duration::from_millis(500);
 
-    static CACHE: Mutex<Option<(Instant, Vec<MediaInfo>)>> = Mutex::new(None);
+    static CACHE: Mutex<Option<(Instant, Arc<[MediaInfo]>)>> = Mutex::new(None);
 
-    pub fn collect_cached(total_budget: Duration) -> Vec<MediaInfo> {
+    pub fn collect_cached(total_budget: Duration) -> Arc<[MediaInfo]> {
         if let Ok(guard) = CACHE.lock()
             && let Some((at, infos)) = guard.as_ref()
             && at.elapsed() < CACHE_TTL
         {
-            return infos.clone();
+            return Arc::clone(infos);
         }
-        let infos = collect_uncached(total_budget);
+        let infos: Arc<[MediaInfo]> = Arc::from(collect_uncached(total_budget));
         if let Ok(mut guard) = CACHE.lock() {
-            *guard = Some((Instant::now(), infos.clone()));
+            *guard = Some((Instant::now(), Arc::clone(&infos)));
         }
         infos
     }
@@ -1218,8 +1218,10 @@ mod imp {
                         return None;
                     }
                     Some(Some(total)) => {
-                        let raw: Vec<u8> = self.buf.drain(..total).collect();
-                        match parse_message(&raw) {
+                        // Parsed fields are owned; only the unread tail must survive.
+                        let message = parse_message(&self.buf[..total]);
+                        self.buf.drain(..total);
+                        match message {
                             Some(message) => return Some(message),
                             None => {
                                 self.broken = true;

@@ -8,6 +8,7 @@ use crate::utils;
 use std::fs;
 use std::mem::MaybeUninit;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 const SHELLS: &[&str] = &[
     "pwsh",
@@ -79,19 +80,22 @@ pub(super) fn terminal() -> Collected {
     display_only("conhost".into())
 }
 
-fn wt_settings() -> Option<String> {
-    let local = std::env::var_os("LOCALAPPDATA")?;
-    let packages = PathBuf::from(local).join(r"Packages");
-    let rd = fs::read_dir(packages).ok()?;
-    for ent in rd.flatten() {
-        let name = ent.file_name();
-        let n = name.to_string_lossy();
-        if n.starts_with("Microsoft.WindowsTerminal") {
-            let p = ent.path().join(r"LocalState\settings.json");
-            return fs::read_to_string(p).ok();
+fn wt_settings() -> Option<&'static str> {
+    static SETTINGS: LazyLock<Option<String>> = LazyLock::new(|| {
+        let local = std::env::var_os("LOCALAPPDATA")?;
+        let packages = PathBuf::from(local).join(r"Packages");
+        let rd = fs::read_dir(packages).ok()?;
+        for ent in rd.flatten() {
+            let name = ent.file_name();
+            let n = name.to_string_lossy();
+            if n.starts_with("Microsoft.WindowsTerminal") {
+                let p = ent.path().join(r"LocalState\settings.json");
+                return fs::read_to_string(p).ok();
+            }
         }
-    }
-    None
+        None
+    });
+    SETTINGS.as_deref()
 }
 
 fn json_string_field(text: &str, key: &str) -> Option<String> {
@@ -107,7 +111,7 @@ fn json_string_field(text: &str, key: &str) -> Option<String> {
 
 pub(super) fn terminalfont() -> Collected {
     if let Some(settings) = wt_settings()
-        && let Some(face) = json_string_field(&settings, "face")
+        && let Some(face) = json_string_field(settings, "face")
     {
         return display_only(face);
     }
@@ -142,7 +146,7 @@ pub(super) fn terminalsize() -> Collected {
 
 pub(super) fn terminaltheme() -> Collected {
     if let Some(settings) = wt_settings()
-        && let Some(scheme) = json_string_field(&settings, "colorScheme")
+        && let Some(scheme) = json_string_field(settings, "colorScheme")
     {
         return display_only(scheme);
     }

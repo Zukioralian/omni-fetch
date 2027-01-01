@@ -1279,7 +1279,44 @@ const SQLITE_MAX_ROWS: usize = 2_000_000;
 const SQLITE_MAX_PAGES_VISITED: usize = 300_000;
 const SQLITE_MAX_DEPTH: usize = 64;
 
-fn sqlite_record(payload: &[u8]) -> Option<Vec<SqlValue<'_>>> {
+fn sqlite_value(payload: &[u8], offset: usize, serial: u64) -> Option<(SqlValue<'_>, usize)> {
+    let (value, len) = match serial {
+        0 => (SqlValue::Null, 0),
+        1..=6 => {
+            let len = [1usize, 2, 3, 4, 6, 8][serial as usize - 1];
+            let raw = payload.get(offset..offset + len)?;
+            let mut int = if raw[0] & 0x80 != 0 { -1i64 } else { 0 };
+            for &byte in raw {
+                int = (int << 8) | i64::from(byte);
+            }
+            (SqlValue::Int(int), len)
+        }
+        7 => (SqlValue::Real, 8),
+        8 => (SqlValue::Int(0), 0),
+        9 => (SqlValue::Int(1), 0),
+        10 | 11 => return None,
+        n if n % 2 == 0 => {
+            let len = usize::try_from((n - 12) / 2).ok()?;
+            let end = offset.checked_add(len)?;
+            (SqlValue::Blob(payload.get(offset..end)?), len)
+        }
+        n => {
+            let len = usize::try_from((n - 13) / 2).ok()?;
+            let end = offset.checked_add(len)?;
+            (SqlValue::Text(payload.get(offset..end)?), len)
+        }
+    };
+    let end = offset.checked_add(len)?;
+    if end > payload.len() {
+        return None;
+    }
+    Some((value, end))
+}
+
+fn sqlite_record(
+    payload: &[u8],
+    callback: &mut dyn FnMut(&[SqlValue<'_>]) -> bool,
+) -> Option<bool> {
     if payload.len() > SQLITE_MAX_PAYLOAD {
         return None;
     }
@@ -1288,54 +1325,56 @@ fn sqlite_record(payload: &[u8]) -> Option<Vec<SqlValue<'_>>> {
     if header_len > payload.len() || header_len < pos {
         return None;
     }
-    let mut serials = Vec::new();
-    while pos < header_len {
-        if serials.len() >= SQLITE_MAX_COLUMNS {
-            return None;
-        }
-        let (serial, next) = sqlite_varint(payload, pos)?;
-        serials.push(serial);
-        pos = next;
-    }
-    if pos != header_len {
-        return None;
-    }
-    let mut values = Vec::with_capacity(serials.len());
     let mut offset = header_len;
-    for serial in serials {
-        let (value, len): (SqlValue<'_>, usize) = match serial {
-            0 => (SqlValue::Null, 0),
-            1..=6 => {
-                let len = [1usize, 2, 3, 4, 6, 8][serial as usize - 1];
-                let raw = payload.get(offset..offset + len)?;
-                let mut int = if raw[0] & 0x80 != 0 { -1i64 } else { 0 };
-                for &byte in raw {
-                    int = (int << 8) | i64::from(byte);
-                }
-                (SqlValue::Int(int), len)
-            }
-            7 => (SqlValue::Real, 8),
-            8 => (SqlValue::Int(0), 0),
-            9 => (SqlValue::Int(1), 0),
-            10 | 11 => return None,
-            n if n % 2 == 0 => {
-                let len = usize::try_from((n - 12) / 2).ok()?;
-                let end = offset.checked_add(len)?;
-                (SqlValue::Blob(payload.get(offset..end)?), len)
-            }
-            n => {
-                let len = usize::try_from((n - 13) / 2).ok()?;
-                let end = offset.checked_add(len)?;
-                (SqlValue::Text(payload.get(offset..end)?), len)
-            }
+
+    #[cfg(target_os = "linux")]
+    {
+        // Each serial takes at least one header byte. Bound the varint reader
+        // to the header so a truncated serial cannot consume the first value.
+        let header = &payload[..header_len];
+        let capacity = (header_len - pos).min(SQLITE_MAX_COLUMNS);
+        let mut inline = [SqlValue::Null; 32];
+        let mut wide;
+        let values = if capacity <= inline.len() {
+            &mut inline[..]
+        } else {
+            wide = vec![SqlValue::Null; capacity];
+            &mut wide[..]
         };
-        offset = offset.checked_add(len)?;
-        if offset > payload.len() {
+        let mut count = 0;
+        while pos < header_len {
+            let slot = values.get_mut(count)?;
+            let (serial, next) = sqlite_varint(header, pos)?;
+            (*slot, offset) = sqlite_value(payload, offset, serial)?;
+            pos = next;
+            count += 1;
+        }
+        // Even an unused trailing column must be valid before exposing the row.
+        Some(callback(&values[..count]))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut serials = Vec::new();
+        while pos < header_len {
+            if serials.len() >= SQLITE_MAX_COLUMNS {
+                return None;
+            }
+            let (serial, next) = sqlite_varint(payload, pos)?;
+            serials.push(serial);
+            pos = next;
+        }
+        if pos != header_len {
             return None;
         }
-        values.push(value);
+        let mut values = Vec::with_capacity(serials.len());
+        for serial in serials {
+            let (value, end) = sqlite_value(payload, offset, serial)?;
+            offset = end;
+            values.push(value);
+        }
+        Some(callback(&values))
     }
-    Some(values)
 }
 
 /// WAL checksum step (SQLite file format spec): `data` length is a multiple
@@ -1630,7 +1669,7 @@ impl<'a> SqliteDb<'a> {
                     let (_, pos) = sqlite_varint(page, pos)?;
                     let payload = self.cell_payload(page, pos, payload_len as usize, false)?;
                     state.row()?;
-                    if !callback(&sqlite_record(&payload)?) {
+                    if !sqlite_record(&payload, callback)? {
                         return Some(false);
                     }
                 }
@@ -1641,7 +1680,7 @@ impl<'a> SqliteDb<'a> {
                     let (payload_len, pos) = sqlite_varint(page, cell + 4)?;
                     let payload = self.cell_payload(page, pos, payload_len as usize, true)?;
                     state.row()?;
-                    if !callback(&sqlite_record(&payload)?) {
+                    if !sqlite_record(&payload, callback)? {
                         return Some(false);
                     }
                     if !self.visit_page(child, budget, depth + 1, state, callback)? {
@@ -1653,7 +1692,7 @@ impl<'a> SqliteDb<'a> {
                     let (payload_len, pos) = sqlite_varint(page, cell)?;
                     let payload = self.cell_payload(page, pos, payload_len as usize, true)?;
                     state.row()?;
-                    if !callback(&sqlite_record(&payload)?) {
+                    if !sqlite_record(&payload, callback)? {
                         return Some(false);
                     }
                 }
@@ -3033,6 +3072,19 @@ mod tests {
     }
 
     #[test]
+    fn rpm_sqlite_rejects_malformed_columns_after_key() {
+        // The key is readable, but the final integer is missing its byte.
+        let truncated = test_index_cell(vec![4, 15, 9, 1, b'x']);
+        let leaf = test_page(0x0a, &[name_record(b"bash", 1), truncated], None, false);
+        let db = test_rpm_db(leaf, &[]);
+        let parsed = SqliteDb::new(&db, None).unwrap();
+        assert_eq!(count_rpm_table(&parsed), None);
+
+        // Reading past the header would turn the last serial into type 9.
+        assert!(sqlite_record(&[3, 15, 0x80, 9], &mut |_| true).is_none());
+    }
+
+    #[test]
     fn rpm_sqlite_wal_overlay_uses_committed_frames_only() {
         let leaf = test_page(0x0a, &[name_record(b"bash", 1)], None, false);
         let db = test_rpm_db(leaf, &[]);
@@ -3088,11 +3140,11 @@ mod tests {
         let mut payload = Vec::new();
         payload.extend(test_varint(3000));
         payload.resize(3000, 0);
-        assert!(sqlite_record(&payload).is_none());
+        assert!(sqlite_record(&payload, &mut |_| true).is_none());
         // Serial type claiming an absurd blob length.
         let mut payload = vec![9u8];
         payload.extend(test_varint(u64::MAX - 1));
-        assert!(sqlite_record(&payload).is_none());
+        assert!(sqlite_record(&payload, &mut |_| true).is_none());
 
         // Self-referential interior page: depth/budget caps stop it.
         let mut cell = 2u32.to_be_bytes().to_vec();
