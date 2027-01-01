@@ -1570,19 +1570,23 @@ fn uname_fields() -> &'static UnameFields {
     static CACHE: std::sync::OnceLock<UnameFields> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| unsafe {
         let mut uts: libc::utsname = std::mem::zeroed();
-        if raw_sys::sys_uname(&mut uts) != 0 {
+        // illumos uname returns 1 on success, not 0. Only a
+        // negative result is an error.
+        if raw_sys::sys_uname(&mut uts) < 0 {
             return UnameFields {
                 release: None,
                 machine: None,
                 nodename: None,
             };
         }
-        let field =
-            |ptr: *const libc::c_char| std::ffi::CStr::from_ptr(ptr).to_string_lossy().into_owned();
+        let field = |ptr: *const libc::c_char| {
+            sanitize_external_text(&std::ffi::CStr::from_ptr(ptr).to_string_lossy())
+        };
+        let nonempty = |value: String| (!value.is_empty()).then_some(value);
         UnameFields {
-            release: Some(field(uts.release.as_ptr())),
-            machine: Some(field(uts.machine.as_ptr())),
-            nodename: Some(field(uts.nodename.as_ptr())),
+            release: nonempty(field(uts.release.as_ptr())),
+            machine: nonempty(field(uts.machine.as_ptr())),
+            nodename: nonempty(field(uts.nodename.as_ptr())),
         }
     })
 }
