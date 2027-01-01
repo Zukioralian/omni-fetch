@@ -156,6 +156,8 @@ mod tests {
         assert_eq!(icon.as_deref(), Some("Yaru"));
         assert_eq!(font.as_deref(), Some("Sans 11"));
         assert_eq!(parse_gtk_content("gtk-theme-name=\n").2, None);
+        let (_, font, _) = parse_gtk_content("gtk-font-name = Noto Sans,  10\n");
+        assert_eq!(font.as_deref(), Some("Noto Sans 10"));
     }
 
     #[test]
@@ -2766,7 +2768,7 @@ fn parse_gtk_content(content: &str) -> GtkFileValues {
             "gtk-font-name" if file_font.is_none() => {
                 let name = value.trim().trim_matches('\'').trim_matches('"');
                 if !name.is_empty() {
-                    file_font = Some(name.to_string());
+                    file_font = Some(normalize_font_name(name));
                 }
             }
             "gtk-theme-name" if file_theme.is_none() => {
@@ -3146,9 +3148,19 @@ fn ini_entries(content: &str) -> impl Iterator<Item = (&str, &str, &str)> {
 
 /// Qt font string (`Noto Sans,10,-1,5,50,0,0,0,0,0`) -> `Noto Sans 10`,
 /// matching the GTK font format (`Sans 11`).
+/// "Noto Sans,  10" -> "Noto Sans 10": Pango-style comma before
+/// the size and doubled spaces collapse to the plain form.
+fn normalize_font_name(name: &str) -> String {
+    name.split_whitespace()
+        .map(|token| token.trim_end_matches(','))
+        .filter(|token| !token.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn format_qt_font(value: &str) -> String {
     let mut parts = value.split(',');
-    let name = parts.next().unwrap_or(value).trim();
+    let name = normalize_font_name(parts.next().unwrap_or(value).trim());
     match parts
         .next()
         .and_then(|size| size.trim().parse::<f64>().ok())
