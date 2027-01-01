@@ -16,7 +16,7 @@
                        Permanent="no" Part="last" Action="set" System="yes" />
         </Component>
         <Directory Id="CompletionsFolder" Name="completions">
-          <Component Id="Completions" Guid="*">
+          <Component Id="Completions" Guid="58799014-F026-5C53-8B27-BECAA7A5700F">
             <File Source="$(Stage)\completions\omni-fetch.ps1" />
             <File Source="$(Stage)\completions\omni-fetch.bash" />
             <File Source="$(Stage)\completions\omni-fetch.fish" />
@@ -24,7 +24,7 @@
           </Component>
         </Directory>
         <Directory Id="ExamplesFolder" Name="examples">
-          <Component Id="Examples" Guid="*">
+          <Component Id="Examples" Guid="0681A28B-84CE-59FF-BA40-4873648AAC64">
             <File Source="$(Stage)\examples\aurora.toml" />
             <File Source="$(Stage)\examples\dev.toml" />
             <File Source="$(Stage)\examples\pocket.toml" />
