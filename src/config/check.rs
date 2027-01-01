@@ -354,7 +354,8 @@ fn known_template_vars(module: &str) -> Option<&'static [&'static str]> {
         ],
         "loadavg" => &["1m", "5m", "15m"],
         "processes" => &["count", "threads"],
-        "packages" => &["count", "termux"],
+        // `pkg`/`manager` come from the FreeBSD collector.
+        "packages" => &["count", "termux", "pkg", "manager"],
         "datetime" => &["datetime"],
         "locale" => &["locale"],
         "users" => &["user"],
@@ -869,6 +870,16 @@ weather_unit = imperial
             errors[0].contains("unclosed conditional block"),
             "{errors:?}"
         );
+    }
+
+    #[test]
+    fn packages_template_manager_and_pkg_are_known() {
+        // The FreeBSD packages collector supplies {pkg} and
+        // {manager}; the template works, so no warning.
+        let (errors, warnings) =
+            diagnostics("[format]\npackages = \"{count} pkgs via {manager} ({pkg})\"\n");
+        assert!(errors.is_empty(), "{errors:?}");
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     #[test]
