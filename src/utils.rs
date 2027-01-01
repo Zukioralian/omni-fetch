@@ -1588,7 +1588,34 @@ pub fn boot_epoch_ns() -> i64 {
             + (realtime.tv_nsec as i128 - boottime.tv_nsec as i128);
         diff_ns.clamp(i64::MIN as i128, i64::MAX as i128) as i64
     }
-    #[cfg(any(darwin_like, target_os = "freebsd", target_os = "netbsd"))]
+    #[cfg(target_os = "netbsd")]
+    {
+        // NetBSD kern.boottime is a struct timespec, where
+        // Darwin and FreeBSD return a struct timeval. Reading
+        // tv_nsec as tv_usec and scaling by 1000 put the boot
+        // time minutes into the future and uptime at zero.
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        let mut size = std::mem::size_of::<libc::timespec>();
+        let mut mib = [libc::CTL_KERN, libc::KERN_BOOTTIME];
+        let rc = unsafe {
+            libc::sysctl(
+                mib.as_mut_ptr(),
+                2,
+                (&raw mut ts).cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if rc != 0 {
+            return 0;
+        }
+        ts.tv_sec * 1_000_000_000 + ts.tv_nsec
+    }
+    #[cfg(any(darwin_like, target_os = "freebsd"))]
     {
         let mut tv = libc::timeval {
             tv_sec: 0,
