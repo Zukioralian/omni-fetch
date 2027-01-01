@@ -1165,6 +1165,19 @@ fn escape_notice_controls(text: &str) -> String {
     out
 }
 
+/// Print one diagnostic line on stderr with control characters
+/// escaped. A diagnostic can carry a module ID, a preset name or
+/// a path from the config file, and none of that may reach the
+/// terminal raw. Privacy scrubbing runs first when enabled.
+fn print_diagnostic(message: &str, privacy: bool) {
+    let message = if privacy {
+        privacy::scrub_diagnostic(message)
+    } else {
+        message.to_string()
+    };
+    eprintln!("{}", escape_notice_controls(&message));
+}
+
 /// Compact rows for ordinary text/export output: one Unavailable
 /// row for every selected module that produced nothing, and one
 /// Warnings row for non-fatal diagnostics collected during the run.
@@ -1191,7 +1204,11 @@ fn summary_rows(
                 "Unavailable"
             }
             .to_string(),
-            value: ids.join(", "),
+            value: ids
+                .iter()
+                .map(|id| escape_notice_controls(id))
+                .collect::<Vec<_>>()
+                .join(", "),
             raw_data: FastMap::new(),
         });
     }
@@ -1646,7 +1663,7 @@ fn main() {
     let args = match normalize_cli_args(first_arg.into_iter().chain(args)) {
         Ok(args) => args,
         Err(message) => {
-            eprintln!("{message}");
+            print_diagnostic(&message, false);
             std::process::exit(2);
         }
     };
@@ -2009,11 +2026,12 @@ fn main() {
     if check_config {
         let outcome = config::check_config(custom_config.as_deref());
         let scrub = |text: &str| {
-            if privacy_arg == Some(true) {
+            let text = if privacy_arg == Some(true) {
                 privacy::scrub_diagnostic(text)
             } else {
                 text.to_string()
-            }
+            };
+            escape_notice_controls(&text)
         };
         // Always name the file that was actually checked (or say
         // honestly that defaults apply), whatever the outcome;
@@ -2027,7 +2045,7 @@ fn main() {
         }
         if outcome.errors.is_empty() {
             if let Some(message) = outcome.message {
-                println!("{message}");
+                println!("{}", scrub(&message));
             }
         } else {
             for error in &outcome.errors {
@@ -2050,11 +2068,7 @@ fn main() {
     let (mut cfg, cfg_path) = match Config::load(custom_config.as_deref()) {
         Ok(loaded) => loaded,
         Err(message) => {
-            if privacy_arg == Some(true) {
-                eprintln!("{}", privacy::scrub_diagnostic(&message));
-            } else {
-                eprintln!("{message}");
-            }
+            print_diagnostic(&message, privacy_arg == Some(true));
             std::process::exit(2);
         }
     };
@@ -2098,19 +2112,11 @@ fn main() {
                     "omni-fetch: unknown preset `{name}` \
                      (no built-in and no user preset file; see --list-presets)"
                 );
-                if privacy_arg.unwrap_or(cfg.privacy) {
-                    eprintln!("{}", privacy::scrub_diagnostic(&message));
-                } else {
-                    eprintln!("{message}");
-                }
+                print_diagnostic(&message, privacy_arg.unwrap_or(cfg.privacy));
                 std::process::exit(2);
             }
             Err(presets::PresetError::Invalid(message)) => {
-                if privacy_arg.unwrap_or(cfg.privacy) {
-                    eprintln!("{}", privacy::scrub_diagnostic(&message));
-                } else {
-                    eprintln!("{message}");
-                }
+                print_diagnostic(&message, privacy_arg.unwrap_or(cfg.privacy));
                 std::process::exit(2);
             }
         }
@@ -2213,11 +2219,7 @@ fn main() {
     // soft fallback at render time.
     let fail_explicit_file = |flag: &str, message: String| -> ! {
         let message = format!("omni-fetch: {flag}: {message}");
-        if cfg.privacy {
-            eprintln!("{}", privacy::scrub_diagnostic(&message));
-        } else {
-            eprintln!("{message}");
-        }
+        print_diagnostic(&message, cfg.privacy);
         std::process::exit(2);
     };
     if logo_file_explicit && let Some(path) = cfg.logo_file.as_deref() {
@@ -2299,11 +2301,7 @@ fn main() {
                     "omni-fetch: module '{id}': {}",
                     empty_module_reason(id, find_module(id), network_enabled, media_enabled)
                 );
-                if cfg.privacy {
-                    eprintln!("{}", privacy::scrub_diagnostic(&line));
-                } else {
-                    eprintln!("{line}");
-                }
+                print_diagnostic(&line, cfg.privacy);
             }
         }
     }
@@ -3014,18 +3012,10 @@ fn main() {
         // reason per empty module, plus every non-fatal notice.
         for (id, reason) in &errors {
             let line = format!("omni-fetch: module '{id}': {reason}");
-            if cfg.privacy {
-                eprintln!("{}", privacy::scrub_diagnostic(&line));
-            } else {
-                eprintln!("{line}");
-            }
+            print_diagnostic(&line, cfg.privacy);
         }
         for notice in &notices {
-            if cfg.privacy {
-                eprintln!("omni-fetch: warning: {}", privacy::scrub_diagnostic(notice));
-            } else {
-                eprintln!("omni-fetch: warning: {notice}");
-            }
+            print_diagnostic(&format!("omni-fetch: warning: {notice}"), cfg.privacy);
         }
     } else if !json_mode {
         // Ordinary text and export output carry the compact
@@ -3077,7 +3067,7 @@ fn main() {
                 match export::export_raster(&rendered, format) {
                     Ok(content) => content,
                     Err(message) => {
-                        eprintln!("omni-fetch: --export: {message}");
+                        print_diagnostic(&format!("omni-fetch: --export: {message}"), cfg.privacy);
                         std::process::exit(2);
                     }
                 }
@@ -3088,11 +3078,7 @@ fn main() {
                     "omni-fetch: --export: unknown format for {}; use .svg, .html, .png, .jpg, .gif, .bmp, .ppm or .txt",
                     target.display()
                 );
-                if cfg.privacy {
-                    eprintln!("{}", privacy::scrub_diagnostic(&message));
-                } else {
-                    eprintln!("{message}");
-                }
+                print_diagnostic(&message, cfg.privacy);
                 std::process::exit(2);
             }
         };
@@ -3109,21 +3095,16 @@ fn main() {
             let _ = std::io::stdout().write_all(&content);
         } else if let Err(e) = write_result {
             let message = format!("Failed to write export to {}: {}", target.display(), e);
-            if cfg.privacy {
-                eprintln!("{}", privacy::scrub_diagnostic(&message));
-            } else {
-                eprintln!("{message}");
-            }
+            print_diagnostic(&message, cfg.privacy);
             std::process::exit(1);
         } else {
-            if cfg.privacy {
-                println!(
-                    "Exported output to {}",
-                    privacy::scrub_diagnostic(&target.display().to_string())
-                );
+            let target = target.display().to_string();
+            let target = if cfg.privacy {
+                privacy::scrub_diagnostic(&target)
             } else {
-                println!("Exported output to {}", target.display());
-            }
+                target
+            };
+            println!("Exported output to {}", escape_notice_controls(&target));
         }
     } else if json_mode {
         renderer.print_json(&output_items);
@@ -3640,6 +3621,12 @@ mod tests {
         assert_eq!(rows[0].value, "battery, btrfs, devenv, dns, editor, git");
         assert_eq!(rows[1].key, "Warnings");
         assert_eq!(rows[1].value, "invalid configuration: x");
+        // An unknown module ID can carry terminal escapes from
+        // the command line or the config file. The Unavailable
+        // row escapes them the same way the Warnings row does.
+        let rows = summary_rows(&["bad_\x1b]0;title\x07"], &[], &[], false);
+        assert!(!rows[0].value.chars().any(char::is_control), "{}", rows[0].value);
+        assert!(rows[0].value.contains("\\u{1b}"), "{}", rows[0].value);
         assert!(summary_rows(&[], &[], &[], false).is_empty());
         let rows = summary_rows(&["battery"], &[], &[], true);
         assert_eq!(rows[0].key, "Недоступно");
