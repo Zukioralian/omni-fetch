@@ -9,7 +9,8 @@ pub mod content;
         darwin_like,
         target_os = "android",
         target_os = "freebsd",
-        target_os = "netbsd"
+        target_os = "netbsd",
+        target_os = "openbsd"
     ),
     allow(dead_code)
 )]
@@ -20,7 +21,8 @@ pub mod detail;
         darwin_like,
         target_os = "android",
         target_os = "freebsd",
-        target_os = "netbsd"
+        target_os = "netbsd",
+        target_os = "openbsd"
     ),
     allow(dead_code)
 )]
@@ -32,7 +34,8 @@ pub mod key_labels;
         darwin_like,
         target_os = "android",
         target_os = "freebsd",
-        target_os = "netbsd"
+        target_os = "netbsd",
+        target_os = "openbsd"
     ),
     allow(dead_code)
 )]
@@ -43,7 +46,8 @@ pub mod network;
         darwin_like,
         target_os = "android",
         target_os = "freebsd",
-        target_os = "netbsd"
+        target_os = "netbsd",
+        target_os = "openbsd"
     ),
     allow(dead_code)
 )]
@@ -54,7 +58,8 @@ pub mod peripherals;
         darwin_like,
         target_os = "android",
         target_os = "freebsd",
-        target_os = "netbsd"
+        target_os = "netbsd",
+        target_os = "openbsd"
     ),
     allow(dead_code)
 )]
@@ -65,7 +70,8 @@ pub mod system;
         darwin_like,
         target_os = "android",
         target_os = "freebsd",
-        target_os = "netbsd"
+        target_os = "netbsd",
+        target_os = "openbsd"
     ),
     allow(dead_code)
 )]
