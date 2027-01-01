@@ -1141,6 +1141,30 @@ fn resolve_slot<'a>(
     slot
 }
 
+/// Escape control characters in a notice before display. A
+/// diagnostic can carry text from the config file, and a raw
+/// carriage return, newline or tab in the Warnings row breaks
+/// the table layout (a raw ESC would reach the terminal). The
+/// escaped form stays readable: `\r`, `\n`, `\t`, `\u{1b}`.
+fn escape_notice_controls(text: &str) -> String {
+    if !text.chars().any(char::is_control) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\r' => out.push_str("\\r"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => {
+                out.push_str(&format!("\\u{{{:x}}}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Compact rows for ordinary text/export output: one Unavailable
 /// row for every selected module that produced nothing, and one
 /// Warnings row for non-fatal diagnostics collected during the run.
@@ -1180,7 +1204,11 @@ fn summary_rows(
                 "Warnings"
             }
             .to_string(),
-            value: notices.join("; "),
+            value: notices
+                .iter()
+                .map(|notice| escape_notice_controls(notice))
+                .collect::<Vec<_>>()
+                .join("; "),
             raw_data: FastMap::new(),
         });
     }
@@ -1262,7 +1290,9 @@ fn config_notices(
     if detailed {
         return diagnostics
             .iter()
-            .map(|diagnostic| format!("invalid configuration: {diagnostic}"))
+            .map(|diagnostic| {
+                escape_notice_controls(&format!("invalid configuration: {diagnostic}"))
+            })
             .collect();
     }
     let Some(first) = diagnostics.first() else {
@@ -1278,6 +1308,7 @@ fn config_notices(
             .unwrap_or(first),
         None => first,
     };
+    let first = escape_notice_controls(first);
     let more = diagnostics.len() - 1;
     vec![if more > 0 {
         format!("invalid configuration: {first} (and {more} more); run --check-config for details")
@@ -3873,6 +3904,25 @@ mod tests {
         assert!(!compact[0].contains("/home/u"), "{compact:?}");
         assert!(compact[0].contains("(and 1 more)"), "{compact:?}");
         assert!(config_notices(&[], Some(path), true).is_empty());
+        // Control characters from the config file are escaped,
+        // never printed raw into the Warnings row or stderr.
+        let diagnostics = vec!["bad\rvalue\nnext\ttab\x1b[31m".to_string()];
+        for notices in [
+            config_notices(&diagnostics, None, true),
+            config_notices(&diagnostics, None, false),
+        ] {
+            assert_eq!(notices.len(), 1);
+            assert!(
+                !notices[0].chars().any(char::is_control),
+                "{notices:?}"
+            );
+            assert!(notices[0].contains("\\r"), "{notices:?}");
+            assert!(notices[0].contains("\\n"), "{notices:?}");
+            assert!(notices[0].contains("\\t"), "{notices:?}");
+            assert!(notices[0].contains("\\u{1b}"), "{notices:?}");
+        }
+        let rows = summary_rows(&[], &[], &["a\rb\nc\td".to_string()], false);
+        assert_eq!(rows[0].value, "a\\rb\\nc\\td");
     }
     #[test]
     fn module_ids_split_on_commas_and_whitespace() {
