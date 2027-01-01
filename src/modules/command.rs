@@ -83,7 +83,9 @@ pub fn collect_with(spec: &str, timeout: Duration) -> Option<(String, FastMap<St
 ///   `hi` early). The one shortcut: once the shell has exited and a
 ///   complete non-empty line is in hand, leftover pipe data is not
 ///   waited for, so `echo hi; sleep 5 &` returns `hi` promptly instead
-///   of blocking on the background job's inherited stdout.
+///   of blocking on the background job's inherited stdout. The
+///   leftover process group is then killed, so the background job
+///   cannot hold the run's own output pipe open after printing.
 pub fn run_command(spec: &str, timeout: Duration) -> Option<String> {
     if spec.trim().is_empty() || timeout.is_zero() {
         return None;
@@ -181,6 +183,15 @@ pub fn run_command(spec: &str, timeout: Duration) -> Option<String> {
                 // Status deliberately ignored (see doc comment).
                 if !stdout_eof {
                     drain_after_exit(&rx, &mut buf);
+                    // The pipe is still held by a background
+                    // grandchild (`echo hi; sleep 5 &`). Kill the
+                    // leftover group: the result is decided, and a
+                    // surviving grandchild holding inherited
+                    // descriptors can keep the caller's capture pipe
+                    // (and with it the whole run) open long after
+                    // the output printed. A grandchild that closed
+                    // stdout gives EOF above and is left alone.
+                    kill_tree(&mut child);
                 }
                 break;
             }
@@ -439,6 +450,16 @@ mod tests {
             "background grandchild blocked for {:?}",
             start.elapsed()
         );
+        // The leftover group is killed, not left holding inherited
+        // descriptors: a grandchild that would write a file after
+        // a delay never gets to.
+        let marker =
+            std::env::temp_dir().join(format!("omni-fetch-grandchild-{}", std::process::id()));
+        let _ = std::fs::remove_file(&marker);
+        let spec = format!("echo hi; (sleep 0.3; touch {}) &", marker.display());
+        assert_eq!(run_command(&spec, GENEROUS).as_deref(), Some("hi"));
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(!marker.exists(), "background grandchild survived");
     }
 
     #[cfg(unix)]
