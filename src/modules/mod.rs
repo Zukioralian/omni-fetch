@@ -9,7 +9,8 @@ pub mod content;
         darwin_like,
         target_os = "android",
         target_os = "freebsd",
-        target_os = "netbsd"
+        target_os = "netbsd",
+        target_os = "openbsd"
     ),
     allow(dead_code)
 )]
@@ -20,7 +21,8 @@ pub mod detail;
         darwin_like,
         target_os = "android",
         target_os = "freebsd",
-        target_os = "netbsd"
+        target_os = "netbsd",
+        target_os = "openbsd"
     ),
     allow(dead_code)
 )]
@@ -32,7 +34,8 @@ pub mod key_labels;
         darwin_like,
         target_os = "android",
         target_os = "freebsd",
-        target_os = "netbsd"
+        target_os = "netbsd",
+        target_os = "openbsd"
     ),
     allow(dead_code)
 )]
@@ -43,7 +46,8 @@ pub mod network;
         darwin_like,
         target_os = "android",
         target_os = "freebsd",
-        target_os = "netbsd"
+        target_os = "netbsd",
+        target_os = "openbsd"
     ),
     allow(dead_code)
 )]
@@ -54,7 +58,8 @@ pub mod peripherals;
         darwin_like,
         target_os = "android",
         target_os = "freebsd",
-        target_os = "netbsd"
+        target_os = "netbsd",
+        target_os = "openbsd"
     ),
     allow(dead_code)
 )]
@@ -65,6 +70,7 @@ pub mod system;
         target_os = "android",
         target_os = "freebsd",
         target_os = "netbsd",
+        target_os = "openbsd",
         windows
     ),
     allow(dead_code)
@@ -1385,6 +1391,71 @@ pub fn netbsd_unavailable(id: &str) -> bool {
     )
 }
 
+/// Modules with no readable OpenBSD source in this backend:
+/// battery and CPU temperature live behind the hw.sensors
+/// interface, not a plain sysctl value; board, BIOS and
+/// chassis data have no sysctl nodes at all; desktop,
+/// peripheral and Linux-specific rows have no base-system
+/// interface. `host`, `packages` and `swap` are implemented
+/// but stay in the list like on FreeBSD, so preset runs stay
+/// quiet when firmware or package data is absent. An explicit `-m` selection and
+/// `--show-errors` still report them.
+#[cfg(any(target_os = "openbsd", test))]
+pub fn openbsd_unavailable(id: &str) -> bool {
+    matches!(
+        id,
+        "board"
+            | "bios"
+            | "chassis"
+            | "tpm"
+            | "bootmgr"
+            | "host"
+            | "packages"
+            | "terminalfont"
+            | "terminaltheme"
+            | "wmtheme"
+            | "cpucache"
+            | "cputemp"
+            | "gpu"
+            | "gpudriver"
+            | "npu"
+            | "vulkan"
+            | "opengl"
+            | "opencl"
+            | "swap"
+            | "physicaldisk"
+            | "physicalmemory"
+            | "diskio"
+            | "brightness"
+            | "battery"
+            | "poweradapter"
+            | "powerprofile"
+            | "display"
+            | "resolution"
+            | "keyboard"
+            | "mouse"
+            | "touchpad"
+            | "camera"
+            | "gamepad"
+            | "bluetooth"
+            | "bluetoothradio"
+            | "monitor"
+            | "audioserver"
+            | "sound"
+            | "netadapter"
+            | "wifi"
+            | "netio"
+            | "btrfs"
+            | "zpool"
+            | "codec"
+            | "lm"
+            | "containers"
+            | "top"
+            | "media"
+            | "player"
+    )
+}
+
 pub fn find_module(id: &str) -> Option<&'static ModuleInfo> {
     // Fast path: IDs reaching here are normally already lowercase
     // (normalised in CLI/config parsing), so a match on the string
@@ -1547,6 +1618,14 @@ mod tests {
         }
         for id in ["os", "cpu", "memory", "disk", "kernel", "uptime"] {
             assert!(!netbsd_unavailable(id), "{id}");
+        }
+        for id in [
+            "gpu", "wifi", "media", "top", "packages", "chassis", "battery",
+        ] {
+            assert!(openbsd_unavailable(id), "{id}");
+        }
+        for id in ["os", "cpu", "memory", "disk", "kernel", "uptime"] {
+            assert!(!openbsd_unavailable(id), "{id}");
         }
         assert_eq!(available_on_host("btrfs"), cfg!(target_os = "linux"));
         assert_eq!(available_on_host("loadavg"), cfg!(unix));

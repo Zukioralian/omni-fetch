@@ -200,7 +200,7 @@ fn is_removable(dev: &str, cache: &mut Vec<(String, bool)>) -> bool {
 /// variables honestly empty instead of inventing a date.
 fn root_birth_time() -> Option<i64> {
     // bionic does not export statx, and stat has no birth time there.
-    #[cfg(any(target_os = "android", target_os = "freebsd"))]
+    #[cfg(any(target_os = "android", target_os = "freebsd", target_os = "openbsd"))]
     {
         None
     }
