@@ -20,6 +20,8 @@ pub mod android;
 pub mod dragonfly;
 #[cfg(target_os = "freebsd")]
 pub mod freebsd;
+#[cfg(target_os = "illumos")]
+pub mod illumos;
 #[cfg(linux_like)]
 pub mod linux;
 #[cfg(darwin_like)]
@@ -70,6 +72,10 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
     {
         dragonfly::collect(id, ctx)
     }
+    #[cfg(target_os = "illumos")]
+    {
+        illumos::collect(id, ctx)
+    }
     #[cfg(not(any(
         linux_like,
         darwin_like,
@@ -77,7 +83,8 @@ pub fn collect(id: &str, ctx: &CollectContext<'_>) -> Collected {
         target_os = "freebsd",
         target_os = "netbsd",
         target_os = "openbsd",
-        target_os = "dragonfly"
+        target_os = "dragonfly",
+        target_os = "illumos"
     )))]
     {
         let _ = (id, ctx);
@@ -110,6 +117,8 @@ pub const LINUX_ONLY_REASON: &str = if cfg!(target_os = "macos") {
     "not available on OpenBSD (Linux only)"
 } else if cfg!(target_os = "dragonfly") {
     "not available on DragonFly (Linux only)"
+} else if cfg!(target_os = "illumos") {
+    "not available on illumos (Linux only)"
 } else {
     "not available on this OS (Linux only)"
 };
@@ -150,6 +159,10 @@ pub fn known_unavailable(id: &str) -> bool {
     {
         crate::modules::dragonfly_unavailable(id)
     }
+    #[cfg(target_os = "illumos")]
+    {
+        crate::modules::illumos_unavailable(id)
+    }
     #[cfg(not(any(
         target_os = "android",
         target_os = "ios",
@@ -157,7 +170,8 @@ pub fn known_unavailable(id: &str) -> bool {
         target_os = "freebsd",
         target_os = "netbsd",
         target_os = "openbsd",
-        target_os = "dragonfly"
+        target_os = "dragonfly",
+        target_os = "illumos"
     )))]
     {
         let _ = id;
@@ -178,6 +192,8 @@ pub const KNOWN_UNAVAILABLE_REASON: &str = if cfg!(target_os = "android") {
     "not available on OpenBSD: no readable data source"
 } else if cfg!(target_os = "dragonfly") {
     "not available on DragonFly: no readable data source"
+} else if cfg!(target_os = "illumos") {
+    "not available on illumos: no readable data source"
 } else {
     "not available on this OS"
 };
@@ -244,6 +260,10 @@ pub fn packages() -> Collected {
     {
         dragonfly::packages()
     }
+    #[cfg(target_os = "illumos")]
+    {
+        illumos::packages()
+    }
     #[cfg(not(any(
         linux_like,
         darwin_like,
@@ -251,7 +271,8 @@ pub fn packages() -> Collected {
         target_os = "freebsd",
         target_os = "netbsd",
         target_os = "openbsd",
-        target_os = "dragonfly"
+        target_os = "dragonfly",
+        target_os = "illumos"
     )))]
     {
         None
@@ -289,7 +310,8 @@ pub fn top(workers: usize) -> Collected {
         target_os = "freebsd",
         target_os = "netbsd",
         target_os = "openbsd",
-        target_os = "dragonfly"
+        target_os = "dragonfly",
+        target_os = "illumos"
     )))]
     {
         let _ = workers;
@@ -299,7 +321,8 @@ pub fn top(workers: usize) -> Collected {
         target_os = "freebsd",
         target_os = "netbsd",
         target_os = "openbsd",
-        target_os = "dragonfly"
+        target_os = "dragonfly",
+        target_os = "illumos"
     ))]
     {
         let _ = workers;
