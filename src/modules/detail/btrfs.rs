@@ -38,9 +38,9 @@ pub fn collect() -> Option<(String, FastMap<String, String>)> {
         #[allow(clippy::useless_conversion, clippy::unnecessary_fallible_conversions)]
         #[cfg(not(target_os = "linux"))]
         let block = u64::try_from(stat.f_bsize).unwrap_or(0);
-        let total = stat.f_blocks * block;
-        let free = stat.f_bfree * block;
-        let avail = stat.f_bavail * block;
+        let total = u64::try_from(stat.f_blocks).unwrap_or(0) * block;
+        let free = u64::try_from(stat.f_bfree).unwrap_or(0) * block;
+        let avail = u64::try_from(stat.f_bavail).unwrap_or(0) * block;
         if total == 0 {
             continue;
         }

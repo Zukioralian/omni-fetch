@@ -1572,7 +1572,7 @@ pub fn boot_epoch_ns() -> i64 {
             + (realtime.tv_nsec as i128 - boottime.tv_nsec as i128);
         diff_ns.clamp(i64::MIN as i128, i64::MAX as i128) as i64
     }
-    #[cfg(darwin_like)]
+    #[cfg(any(darwin_like, target_os = "freebsd"))]
     {
         let mut tv = libc::timeval {
             tv_sec: 0,
@@ -1625,7 +1625,7 @@ pub fn get_uptime() -> Option<u64> {
             None
         }
     }
-    #[cfg(darwin_like)]
+    #[cfg(any(darwin_like, target_os = "freebsd"))]
     {
         let boot = boot_epoch_ns();
         if boot == 0 {
@@ -2085,7 +2085,7 @@ pub fn scan_dir_fd_typed_while(fd: i32, mut f: impl FnMut(&[u8], i32, u8) -> boo
             }
         }
     }
-    #[cfg(darwin_like)]
+    #[cfg(any(darwin_like, target_os = "freebsd"))]
     {
         let dup = unsafe { libc::dup(fd) };
         if dup < 0 {
@@ -3263,7 +3263,7 @@ pub fn mounts_bytes() -> Option<&'static [u8]> {
                     _ => read_to_string("/proc/mounts").map(|s| s.into_bytes().into_boxed_slice()),
                 }
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "freebsd"))]
             {
                 None
             }
@@ -3441,7 +3441,7 @@ pub fn meminfo() -> Option<&'static MemInfo> {
                 }
                 Some(info)
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "freebsd"))]
             {
                 None
             }
@@ -3540,7 +3540,7 @@ pub fn loadavg_bytes() -> Option<&'static [u8]> {
     static CACHE: std::sync::OnceLock<Option<Box<[u8]>>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            #[cfg(darwin_like)]
+            #[cfg(any(darwin_like, target_os = "freebsd"))]
             {
                 let mut avg = [0f64; 3];
                 let n = unsafe { libc::getloadavg(avg.as_mut_ptr(), 3) };
@@ -3577,7 +3577,7 @@ pub fn cpu_online_bytes() -> Option<&'static [u8]> {
     static CACHE: std::sync::OnceLock<Option<Box<[u8]>>> = std::sync::OnceLock::new();
     CACHE
         .get_or_init(|| {
-            #[cfg(darwin_like)]
+            #[cfg(any(darwin_like, target_os = "freebsd"))]
             {
                 let n = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
                 if n <= 0 {
