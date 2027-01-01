@@ -1169,6 +1169,29 @@ fn summary_rows(
     rows
 }
 
+/// Add the flag-gated network modules to a preset/config
+/// selection (`--network --all` and friends). They belong with
+/// the other network rows, after `netio` when the selection has
+/// it, not appended past the trailing `break`/`colors` layout
+/// rows where they fall off the end of the table. An explicit
+/// `-m` list is taken exactly as named and gains nothing.
+fn add_network_modules(modules: &mut Vec<String>, network_enabled: bool, preset_or_config: bool) {
+    if !network_enabled || !preset_or_config {
+        return;
+    }
+    let mut at = modules
+        .iter()
+        .position(|id| id == "netio")
+        .map_or(modules.len(), |pos| pos + 1);
+    for id in ["publicip", "weather"] {
+        if modules.iter().any(|module| module == id) {
+            continue;
+        }
+        modules.insert(at, id.to_string());
+        at += 1;
+    }
+}
+
 /// Module selection priority: `-m` > preset modules (CLI `-p`,
 /// `--all`/`--fast`, or config `preset`/`fast`, already resolved by
 /// the caller) > config `modules`. A settings-only user preset
@@ -2105,13 +2128,7 @@ fn main() {
         git_enabled,
         &mut cfg,
     );
-    if network_enabled && use_config_or_preset {
-        for id in ["publicip", "weather"] {
-            if !modules_to_run.iter().any(|module| module == id) {
-                modules_to_run.push(id.to_string());
-            }
-        }
-    }
+    add_network_modules(&mut modules_to_run, network_enabled, use_config_or_preset);
     if media_enabled && use_config_or_preset {
         for id in ["media", "player"] {
             if !modules_to_run.iter().any(|module| module == id) {
@@ -3657,6 +3674,34 @@ mod tests {
         let mut cfg = config("");
         let (mods, _) = select_modules(Some(vec!["os".into()]), None, false, true, &mut cfg);
         assert_eq!(mods, ["os"]);
+    }
+
+    #[test]
+    fn network_modules_join_all_preset() {
+        let mut cfg = config("");
+        let (mut mods, _) = select_modules(
+            None,
+            builtin_preset_modules("all"),
+            true,
+            false,
+            &mut cfg,
+        );
+        assert!(!mods.iter().any(|id| id == "publicip"));
+        add_network_modules(&mut mods, true, true);
+        let pos = |id: &str| mods.iter().position(|m| m == id).unwrap();
+        assert_eq!(pos("publicip"), pos("netio") + 1, "{mods:?}");
+        assert_eq!(pos("weather"), pos("publicip") + 1, "{mods:?}");
+        assert!(pos("weather") < pos("colors"), "{mods:?}");
+        // No duplicates on a second call, nothing without the flag,
+        // and an explicit -m selection gains nothing.
+        add_network_modules(&mut mods, true, true);
+        assert_eq!(mods.iter().filter(|id| *id == "publicip").count(), 1);
+        let mut explicit = vec!["os".to_string()];
+        add_network_modules(&mut explicit, true, false);
+        assert_eq!(explicit, ["os"]);
+        let mut plain = vec!["os".to_string()];
+        add_network_modules(&mut plain, false, true);
+        assert_eq!(plain, ["os"]);
     }
 
     #[test]
