@@ -76,6 +76,7 @@ Ready-made archives are on the [releases page](https://github.com/Zukioralian/om
 | `omni-fetch-android-aarch64.tar.gz` | Android arm64 (Termux) |
 | `omni-fetch-ios-aarch64.tar.gz` | iOS/iPadOS arm64 (jailbreak) |
 | `omni-fetch-tvos-aarch64.tar.gz` | tvOS arm64 (jailbreak) |
+| `omni-fetch-freebsd-x86_64.tar.gz` | FreeBSD x86-64 |
 
 GNU and musl Linux builds, plus checksums, sit on the same page.
 
