@@ -141,7 +141,7 @@ fn asset_roots(custom: Option<&Path>) -> Vec<PathBuf> {
     if let Some(p) = custom {
         roots.push(p.to_path_buf());
     }
-    if let Ok(exe) = env::current_exe()
+    if let Some(exe) = crate::utils::exe_path()
         && let Some(dir) = exe.parent()
     {
         roots.push(dir.join("assets"));
