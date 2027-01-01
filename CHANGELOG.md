@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.6 - 2027-01-01
+
+### English
+
+- DragonFly port (x86_64). A dedicated backend in `src/platform/dragonfly/` reads sysctl by name: `os` from `kern.osrelease`, `cpu` from `hw.model` and `hw.ncpu`, `memory` from `hw.physmem` and the free, inactive and cache page counters under `vm.stats.vm`, `swap` from the `vm.swap_size` and `vm.swap_free` page counters, `processes` from `kern.nprocs`, `host`, `bios` and `chassis` from SMBIOS kenv variables, `security` from `kern.securelevel`, `initsystem` as rc, `battery` from `hw.acpi.battery`, `cputemp` from `dev.cpu.0.temperature`, and `disk` through statvfs with the df percentage formula. Shell, terminal, editor, locale, users, datetime, load average, uptime, DNS, local IP, git, quote and devenv reuse the shared POSIX collectors. `packages` counts rows in the pkg SQLite database at `/var/db/pkg/local.sqlite` and names pkg as the manager. The session cache honours `XDG_CACHE_HOME`. Rows without a readable source stay empty and join the `Unavailable` row. CI gained a DragonFly job that cross-checks `x86_64-unknown-dragonfly` with tests, building std from source because the target has no prebuilt std.
+
+### Русский
+
+- Порт на DragonFly (x86_64). Отдельный бэкенд в `src/platform/dragonfly/` читает sysctl по имени: `os` из `kern.osrelease`, `cpu` из `hw.model` и `hw.ncpu`, `memory` из `hw.physmem` и счётчиков свободных, неактивных и кэш-страниц под `vm.stats.vm`, `swap` из счётчиков страниц `vm.swap_size` и `vm.swap_free`, `processes` из `kern.nprocs`, `host`, `bios` и `chassis` из SMBIOS-переменных kenv, `security` из `kern.securelevel`, `initsystem` как rc, `battery` из `hw.acpi.battery`, `cputemp` из `dev.cpu.0.temperature`, а `disk` через statvfs с процентом по формуле df. Shell, терминал, редактор, локаль, пользователи, дата и время, load average, uptime, DNS, локальный IP, git, quote и devenv берут общие POSIX-коллекторы. `packages` считает строки в базе pkg в SQLite по пути `/var/db/pkg/local.sqlite` и называет менеджером pkg. Кэш сессии учитывает `XDG_CACHE_HOME`. Строки без читаемого источника остаются пустыми и попадают в строку `Unavailable`. В CI появилась DragonFly-джоба с кросс-проверкой `x86_64-unknown-dragonfly` вместе с тестами, std собирается из исходников, потому что готового std для этого таргета нет.
+
 ## 0.2.5 - 2027-01-01
 
 ### English
