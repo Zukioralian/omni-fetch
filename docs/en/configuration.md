@@ -82,7 +82,7 @@ space_before_unit = true
 | --- | --- | --- |
 | `logo` | `auto` | `auto`, `none`, `mini`, `top`, or a distro ID. `top` places the logo above the table. An oversized normal logo (over 32 lines or 65 cells wide, e.g. Void) is shown as the same distro's mini variant when one exists; on a narrow terminal the mini variant is used too, and dropped when even that leaves no room for the text. |
 | `fast` | `false` | Select the built-in `minimal` module set when no higher-priority selection applies. |
-| `cache` | `true` | Use the module data cache (`/dev/shm/omni-fetch` on Linux, `/tmp/omni-fetch` on macOS, `%TEMP%\omni-fetch` on Windows, `$PREFIX/tmp/omni-fetch` in Termux on Android). `false` disables cache reads and writes. |
+| `cache` | `true` | Use the module data cache (`/dev/shm/omni-fetch` on Linux, `/tmp/omni-fetch` on macOS, `$XDG_CACHE_HOME/omni-fetch` on FreeBSD, NetBSD, OpenBSD, and DragonFly with a `/tmp/omni-fetch` fallback, `%TEMP%\omni-fetch` on Windows, `$PREFIX/tmp/omni-fetch` in Termux on Android). `false` disables cache reads and writes. |
 | `color` | `true` | Emit colors. `--no-color` and a present `NO_COLOR` environment variable also disable them. |
 | `preset` | unset | Select a built-in or user preset. See [Presets](presets.md). |
 | `description` | unset | Description shown for a user preset by `--list-presets`. Ignored in the main config. |
@@ -100,7 +100,7 @@ space_before_unit = true
 | `logo_padding_top` | `0` | Blank lines above the logo, from 0 to 64. |
 | `logo_padding_bottom` | unset | Blank lines below the logo, from 0 to 64. The unset default keeps one blank line below a top logo and none beside the table. |
 | `logo_file` | unset | Path to a custom ASCII logo text file, `$1`..`$7` colour placeholders. `--logo-file` overrides it. See [Export and logos](export.md). |
-| `image` | unset | Path to a logo image. PNG, GIF, and APNG work everywhere; JPEG only on iTerm2. Animated GIF/APNG animate on kitty and iTerm2 and show their first frame on sixel and chafa. An empty value means no image. |
+| `image` | unset | Path to a logo image. PNG, GIF, and APNG work everywhere, interlaced Adam7 PNG included; JPEG only on iTerm2. Animated GIF/APNG animate on kitty and iTerm2 and show their first frame on sixel and chafa. An empty value means no image. |
 | `image_cols` | unset | Image width in terminal cells, from 1 to 200. |
 | `image_rows` | unset | Image height in terminal cells, from 1 to 100. |
 | `image_protocol` | `auto` | `auto`, `kitty`, `iterm2`, `sixel`, `chafa`, or `none`. Auto detects kitty/Ghostty/WezTerm, iTerm2, and sixel terminals such as foot and mlterm, and falls back to chafa (braille/half-block text cells) everywhere else, including tmux. |
@@ -131,7 +131,7 @@ A logo image is shown only in a color terminal table. Piped output, JSON, export
 | `enabled` | `false` | Wrap the table in a Unicode border. |
 | `title_align` | `left` | Title alignment: `left`, `center`, or `right`. |
 
-`--border` enables the border regardless of this setting. `--border-title` overrides the alignment.
+`--border` enables the border regardless of this setting. `--border-title` overrides the alignment. The frame is capped at the terminal width, or 120 cells in a pipe or export. Long values wrap inside the frame, continuation lines align under the value, and a label too wide for the frame wraps or moves its value to the next line. ANSI styling resets before the right edge.
 
 ## `[style]`
 
@@ -216,7 +216,7 @@ These settings affect formatted sizes from modules and from template size filter
 
 ## Cache and privacy
 
-Module data is cached in `/dev/shm/omni-fetch` on Linux, `/tmp/omni-fetch` on macOS, `%TEMP%\omni-fetch` on Windows, and `$PREFIX/tmp/omni-fetch` in Termux on Android (outside Termux it falls back to `$HOME/.cache/omni-fetch`). The Linux path is tmpfs, so it doesn't survive a reboot. Some live modules are always collected fresh. `cache = false` or `--no-cache` disables cache reads and writes; `--no-cache` also skips freshness checks and lets `--network --no-cache` wait for the long network deadline. The cache is tied to the config file and package database state, so editing the config or installing packages invalidates affected records. Cache writes happen before output masking, so a privacy run doesn't store masked values in the cache.
+Module data is cached in `/dev/shm/omni-fetch` on Linux, `/tmp/omni-fetch` on macOS, `$XDG_CACHE_HOME/omni-fetch` on FreeBSD, NetBSD, OpenBSD, and DragonFly (an unset or relative `XDG_CACHE_HOME` falls back to `/tmp/omni-fetch`), `%TEMP%\omni-fetch` on Windows, and `$PREFIX/tmp/omni-fetch` in Termux on Android (outside Termux it falls back to `$HOME/.cache/omni-fetch`, then `/data/local/tmp/omni-fetch`). The Linux path is tmpfs, so it doesn't survive a reboot. Some live modules are always collected fresh. `cache = false` or `--no-cache` disables cache reads and writes; `--no-cache` also skips freshness checks and lets `--network --no-cache` wait for the long network deadline. The cache is tied to the config file and package database state, so editing the config or installing packages invalidates affected records. Cache writes happen before output masking, so a privacy run doesn't store masked values in the cache.
 
 `--privacy` masks the user and host name in `title`, the `users` module, IPv4, IPv6 and MAC addresses, serial numbers and other secret fields such as SSIDs and UUIDs, and home path segments in collected output and template variables. `$HOME` becomes `~`, other `/home/<name>`, `/media/<name>`, and `/run/media/<name>` segments become `***`, `env(USER)`, `env(LOGNAME)`, and `env(HOSTNAME)` become `***`, and `env(HOME)` becomes `~`. Values set directly in `[values]` and arbitrary text in the config aren't masked; `[format] command` output isn't masked either. In a `custom` template, only helper results such as `env()` pass through scrubbing, while literal template text stays as written. Masking applies to table, JSON, and export output. It doesn't hide network requests from the configured endpoints.
 
