@@ -3644,7 +3644,10 @@ mod tests {
         }
         // One hint only: --list-themes, not that plus --help.
         let error = norm(&["--theme", "nope"]).unwrap_err();
-        assert_eq!(error, "omni-fetch: --theme: unknown theme (see --list-themes)");
+        assert_eq!(
+            error,
+            "omni-fetch: --theme: unknown theme (see --list-themes)"
+        );
     }
 
     #[test]
@@ -3679,13 +3682,8 @@ mod tests {
     #[test]
     fn network_modules_join_all_preset() {
         let mut cfg = config("");
-        let (mut mods, _) = select_modules(
-            None,
-            builtin_preset_modules("all"),
-            true,
-            false,
-            &mut cfg,
-        );
+        let (mut mods, _) =
+            select_modules(None, builtin_preset_modules("all"), true, false, &mut cfg);
         assert!(!mods.iter().any(|id| id == "publicip"));
         add_network_modules(&mut mods, true, true);
         let pos = |id: &str| mods.iter().position(|m| m == id).unwrap();

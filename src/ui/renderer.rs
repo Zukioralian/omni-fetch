@@ -1249,10 +1249,7 @@ mod tests {
         renderer.write_table(&mut out, "ubuntu", &items);
         let widths: Vec<usize> = out.lines().map(string_cell_width).collect();
         // Every edge and row of the frame has the same width.
-        assert!(
-            widths.iter().all(|&w| w == widths[0]),
-            "{out:?} {widths:?}"
-        );
+        assert!(widths.iter().all(|&w| w == widths[0]), "{out:?} {widths:?}");
     }
 
     fn render_with_image(config: &str, cols: usize, rows: usize, item_count: usize) -> String {
