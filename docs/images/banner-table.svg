@@ -27,7 +27,7 @@
     <path d="M792 284 h304 a4 4 0 0 1 4 4 v38 a24 24 0 0 1-24 24 h-264 a24 24 0 0 1-24-24 v-38 a4 4 0 0 1 4-4 z" fill="#141414"/>
 
     <text x="816" y="128" font-size="21" font-weight="700" fill="#d4d4d4">Version</text>
-    <text x="1072" y="128" text-anchor="end" font-size="19" fill="#8a8a8a">v0.2.0</text>
+    <text x="1072" y="128" text-anchor="end" font-size="19" fill="#8a8a8a">v0.2.6</text>
 
     <text x="816" y="194" font-size="21" font-weight="700" fill="#d4d4d4">OS</text>
     <text x="1072" y="194" text-anchor="end" font-size="19" fill="#8a8a8a">Linux, macOS, Windows</text>
