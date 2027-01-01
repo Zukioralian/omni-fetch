@@ -880,6 +880,90 @@ impl<'a> Renderer<'a> {
         key_width + string_cell_width(&item.value)
     }
 
+    /// Split a value into lines of at most `budget` visible cells
+    /// for the border frame. Words stay whole when they fit; a
+    /// single word longer than the budget is cut by cells. ANSI
+    /// sequences travel with the character after them and cost no
+    /// width. Only rows that exceed the frame cap come through
+    /// here, so ordinary values keep their exact spacing.
+    fn wrap_value(value: &str, budget: usize) -> Vec<String> {
+        // Units: one visible character plus any ANSI before it.
+        let bytes = value.as_bytes();
+        let mut units: Vec<(String, usize)> = Vec::new();
+        let mut pending = String::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == 0x1B {
+                let end = crate::utils::skip_ansi(bytes, i);
+                pending.push_str(&value[i..end]);
+                i = end;
+                continue;
+            }
+            let ch_len = value[i..].chars().next().map_or(1, char::len_utf8);
+            let ch = value[i..i + ch_len].chars().next().unwrap_or(' ');
+            let mut text = std::mem::take(&mut pending);
+            text.push(ch);
+            units.push((text, char_cell_width(ch)));
+            i += ch_len;
+        }
+        if !pending.is_empty() {
+            match units.last_mut() {
+                Some(last) => last.0.push_str(&pending),
+                None => units.push((pending, 0)),
+            }
+        }
+        // Words between single spaces.
+        let mut words: Vec<Vec<(String, usize)>> = vec![Vec::new()];
+        for unit in units {
+            if unit.0 == " " {
+                words.push(Vec::new());
+            } else {
+                words.last_mut().unwrap().push(unit);
+            }
+        }
+        let mut lines: Vec<String> = Vec::new();
+        let mut line = String::new();
+        let mut line_width = 0usize;
+        for word in words {
+            let word_width: usize = word.iter().map(|u| u.1).sum();
+            if word_width > budget {
+                if !line.is_empty() {
+                    lines.push(std::mem::take(&mut line));
+                }
+                let mut chunk = String::new();
+                let mut chunk_width = 0usize;
+                for (text, width) in word {
+                    if chunk_width + width > budget && chunk_width > 0 {
+                        lines.push(std::mem::take(&mut chunk));
+                        chunk_width = 0;
+                    }
+                    chunk.push_str(&text);
+                    chunk_width += width;
+                }
+                line = chunk;
+                line_width = chunk_width;
+                continue;
+            }
+            let joiner = usize::from(!line.is_empty());
+            if line_width + joiner + word_width > budget && !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+                line_width = 0;
+            }
+            if !line.is_empty() {
+                line.push(' ');
+                line_width += 1;
+            }
+            for (text, _) in word {
+                line.push_str(&text);
+            }
+            line_width += word_width;
+        }
+        if !line.is_empty() || lines.is_empty() {
+            lines.push(line);
+        }
+        lines
+    }
+
     fn write_border(&self, out: &mut String, items: &[ModuleOutput], key_style: &str, reset: &str) {
         // Row widths on the stack (recomputed per row only past 96 rows);
         // the frame needs the max before the first row can be written.
@@ -893,7 +977,17 @@ impl<'a> Renderer<'a> {
             }
             max_width = max_width.max(width);
         }
-        let max_width = if items.is_empty() { 40 } else { max_width }.max(30);
+        // The frame never stretches past the terminal, and past
+        // 120 cells in a pipe or export: a long row (the
+        // Unavailable list under --all) wraps inside the frame
+        // instead of dragging every edge out with it.
+        let cap = match self.terminal_width {
+            Some(width) => width.saturating_sub(4).max(12),
+            None => 116,
+        };
+        let max_width = if items.is_empty() { 40 } else { max_width }
+            .max(30)
+            .min(cap);
 
         let border_color = if self.no_color {
             ""
@@ -926,18 +1020,53 @@ impl<'a> Renderer<'a> {
             } else {
                 self.row_width(item)
             };
-            let pad = max_width.saturating_sub(width);
-            out.push_str(border_color);
-            out.push('│');
-            out.push_str(reset);
-            out.push(' ');
-            self.append_row(out, item, key_style, reset);
-            out.push(' ');
-            push_spaces(out, pad);
-            out.push_str(border_color);
-            out.push('│');
-            out.push_str(reset);
-            out.push('\n');
+            if width <= max_width {
+                let pad = max_width.saturating_sub(width);
+                out.push_str(border_color);
+                out.push('│');
+                out.push_str(reset);
+                out.push(' ');
+                self.append_row(out, item, key_style, reset);
+                out.push(' ');
+                push_spaces(out, pad);
+                out.push_str(border_color);
+                out.push('│');
+                out.push_str(reset);
+                out.push('\n');
+                continue;
+            }
+            // Wrapped row: the first line carries the key, the
+            // rest align under the value.
+            let key_area = width - string_cell_width(&item.value);
+            let budget = max_width.saturating_sub(key_area).max(1);
+            for (line_idx, chunk) in Self::wrap_value(&item.value, budget)
+                .into_iter()
+                .enumerate()
+            {
+                let chunk_width = string_cell_width(&chunk);
+                out.push_str(border_color);
+                out.push('│');
+                out.push_str(reset);
+                out.push(' ');
+                if line_idx == 0 {
+                    let first = ModuleOutput {
+                        id: item.id,
+                        key: item.key.clone(),
+                        value: chunk,
+                        raw_data: Default::default(),
+                    };
+                    self.append_row(out, &first, key_style, reset);
+                } else {
+                    push_spaces(out, key_area);
+                    out.push_str(&chunk);
+                }
+                out.push(' ');
+                push_spaces(out, max_width.saturating_sub(key_area + chunk_width));
+                out.push_str(border_color);
+                out.push('│');
+                out.push_str(reset);
+                out.push('\n');
+            }
         }
 
         out.push_str(border_color);
@@ -1292,6 +1421,43 @@ mod tests {
         let widths: Vec<usize> = out.lines().map(string_cell_width).collect();
         // Every edge and row of the frame has the same width.
         assert!(widths.iter().all(|&w| w == widths[0]), "{out:?} {widths:?}");
+    }
+
+    #[test]
+    fn border_wraps_long_rows_instead_of_stretching() {
+        // The Unavailable list under --all is one long row; the
+        // frame caps at 120 cells in a pipe and wraps the value.
+        let cfg = Config::parse("logo = none\nborder = true\ncolor = false\n");
+        let renderer = Renderer::new(&cfg, None, None);
+        let ids: Vec<String> = (0..60).map(|i| format!("module{i}")).collect();
+        let items = vec![
+            ModuleOutput {
+                id: "os",
+                key: "OS".into(),
+                value: "TestOS".into(),
+                raw_data: FastMap::new(),
+            },
+            ModuleOutput {
+                id: "unavailable",
+                key: "Недоступно".into(),
+                value: ids.join(", "),
+                raw_data: FastMap::new(),
+            },
+        ];
+        let mut out = String::new();
+        renderer.write_table(&mut out, "ubuntu", &items);
+        let widths: Vec<usize> = out.lines().map(string_cell_width).collect();
+        assert!(widths.iter().all(|&w| w == 120), "{out:?} {widths:?}");
+        assert!(out.lines().count() > 5, "{out:?}");
+        for id in &ids {
+            assert!(out.contains(id.as_str()), "{id} lost in {out:?}");
+        }
+        // Continuation lines align under the value.
+        let cont = out
+            .lines()
+            .find(|l| l.contains("module30"))
+            .expect("continuation line");
+        assert!(cont.starts_with("│             module"), "{cont:?}");
     }
 
     fn render_with_image(config: &str, cols: usize, rows: usize, item_count: usize) -> String {

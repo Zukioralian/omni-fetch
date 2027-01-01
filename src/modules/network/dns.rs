@@ -7,18 +7,39 @@ use std::net::IpAddr;
 /// capped so a pathological file cannot flood the row.
 fn parse_resolv(content: &str, servers: &mut Vec<String>) {
     const MAX_SERVERS: usize = 8;
+    // A UTF-8 BOM must not hide the first nameserver line.
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     for line in content.lines() {
         let line = line.split(['#', ';']).next().unwrap_or("").trim();
         let mut parts = line.split_whitespace();
         if parts.next() == Some("nameserver")
             && let Some(ns) = parts.next()
-            && let Ok(ip) = ns.parse::<IpAddr>()
+            && let Some(ip) = parse_nameserver(ns)
+            && servers.len() < MAX_SERVERS
+            && !servers.contains(&ip)
         {
-            let ip = ip.to_string();
-            if servers.len() < MAX_SERVERS && !servers.contains(&ip) {
-                servers.push(ip);
-            }
+            servers.push(ip);
         }
+    }
+}
+
+/// One nameserver value: a literal IP, or an IPv6 address with a
+/// zone ID (`fe80::1%lo0`), which resolv.conf allows on BSD and
+/// Linux. The zone is kept in the display; it names the interface
+/// the link-local address belongs to. Zone characters stay within
+/// interface-name characters, so a crafted file still cannot
+/// inject arbitrary text.
+fn parse_nameserver(ns: &str) -> Option<String> {
+    match ns.split_once('%') {
+        Some((addr, zone)) => {
+            let ip: std::net::Ipv6Addr = addr.parse().ok()?;
+            let zone_ok = !zone.is_empty()
+                && zone
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+            zone_ok.then(|| format!("{ip}%{zone}"))
+        }
+        None => ns.parse::<IpAddr>().ok().map(|ip| ip.to_string()),
     }
 }
 
@@ -108,5 +129,24 @@ mod tests {
             &mut servers,
         );
         assert_eq!(servers, ["1.1.1.1", "2606:4700:4700::1111"]);
+        let mut servers = Vec::new();
+        parse_resolv(
+            "\u{feff}nameserver 1.1.1.1\nnameserver 8.8.8.8\n",
+            &mut servers,
+        );
+        assert_eq!(servers, ["1.1.1.1", "8.8.8.8"]);
+        // Link-local IPv6 with a zone ID is a valid nameserver;
+        // a zone on IPv4, an empty zone and a zone carrying
+        // terminal escapes are not.
+        let mut servers = Vec::new();
+        parse_resolv(
+            "nameserver fe80::1%lo0\n\
+             nameserver fe80::1%eth0.100\n\
+             nameserver 1.1.1.1%lo0\n\
+             nameserver fe80::1%\n\
+             nameserver fe80::1%\x1b[31m\n",
+            &mut servers,
+        );
+        assert_eq!(servers, ["fe80::1%lo0", "fe80::1%eth0.100"]);
     }
 }
